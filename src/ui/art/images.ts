@@ -21,7 +21,7 @@ export const CEREMONY_MEDAL = { x: 219, y: 22, w: 22, h: 37 };
 export const CEREMONY_RIBBON = { x: 220, y: 78, w: 20, h: 7 };
 export const CEREMONY_HEIGHT = 118;
 
-/** A path under public/ as the page can fetch it: './art/x.png' here, '/low-level/art/x.png' online. */
+/** A path under public/ as the page can fetch it: './art/x.png' here, '/forward-edge/art/x.png' online. */
 export function artUrl(path: string): string {
   return import.meta.env.BASE_URL + path.replace(/^\/+/, '');
 }

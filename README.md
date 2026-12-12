@@ -2,7 +2,7 @@
 
 An AH-64A attack helicopter sim that runs in your browser.
 
-## [▶ Play it now](https://cekuhnen.github.io/low-level/)
+## [▶ Play it now](https://cekuhnen.github.io/forward-edge/)
 
 Nothing to install. You need a keyboard.
 
