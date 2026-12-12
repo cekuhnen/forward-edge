@@ -1,6 +1,7 @@
 // three.js side of combat: low-poly ground units (each well under 100 triangles), their
 // wrecks, cannon tracers, rockets and missiles, explosions, dust and smoke.
 
+import { MATE_TIMEOUT } from '../sim/coop';
 import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
 import type { BlastKind, Combat } from '../sim/combat';
@@ -445,6 +446,8 @@ export class CombatView {
   private wrecked: boolean[] = [];
   /** Our wingman's Apache, when one flies with you. */
   private wingMesh: THREE.Group | null = null;
+  /** The other player's Apache in co-op. */
+  private mateMesh: THREE.Group | null = null;
   /** Our scout helicopter, when the mission has one. */
   private scoutMesh: THREE.Group | null = null;
   private tracers: Pool<THREE.Mesh>;
@@ -565,6 +568,26 @@ export class CombatView {
     }
   }
 
+  /** Co-op: the other player's Apache, where their last report puts it. */
+  private syncMate(c: Combat) {
+    const mate = c.coop?.mates[0];
+    if (!mate || mate.age >= MATE_TIMEOUT) {
+      if (this.mateMesh) this.mateMesh.visible = false;
+      return;
+    }
+    if (!this.mateMesh) {
+      this.mateMesh = apacheModel();
+      this.group.add(this.mateMesh);
+    }
+    const m = this.mateMesh;
+    const h = mate.h;
+    m.visible = true;
+    m.position.set(h.x, h.y, h.z);
+    m.rotation.set(h.pitch, -h.heading, -h.roll, 'YXZ');
+    const rotor = m.getObjectByName('rotor');
+    if (rotor) rotor.visible = mate.rotor > 0.05 && !h.crashed;
+  }
+
   /** The model drawn for unit `i`, for the target camera to frame. */
   unitObject(i: number): THREE.Object3D | undefined {
     return this.unitMeshes[i];
@@ -588,6 +611,7 @@ export class CombatView {
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
     this.syncScout(c);
     this.syncWing(c);
+    this.syncMate(c);
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
       // ground units drive to cover and back when their group is hit (react.ts)

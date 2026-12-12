@@ -108,6 +108,8 @@ export interface AirState {
   falling: boolean;
   /** The last burst was at our scout helicopter, not you. */
   onScout?: boolean;
+  /** Co-op: the last burst was at the other player (their mark id). */
+  onMate?: number;
 }
 
 export interface Unit {
@@ -128,8 +130,8 @@ export interface Unit {
   post?: boolean;
   /** A standoff strike's air defence umbrella over the primary (mission.ts): not part of the objective. */
   umbrella?: boolean;
-  /** Destroyed by the wingman (wingman.ts), not by you: half the target points. */
-  killer?: 'wing';
+  /** Destroyed by the wingman (wingman.ts, half the target points) or by the other player in co-op (none of yours). */
+  killer?: 'wing' | 'mate';
 }
 
 export interface UnitGroup {

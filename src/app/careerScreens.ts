@@ -76,6 +76,7 @@ export class SummaryScreen extends Menu {
     else if (code === 'KeyS') this.app.go(new StyleScreen(this.app));
     else if (code === 'KeyR') this.app.go(new RealityScreen(this.app));
     else if (code === 'KeyK') this.app.go(new KeysScreen(this.app, this));
+    else if (code === 'KeyC') this.app.coopRoom();
   }
 
   protected draw(g: Gfx) {
@@ -108,6 +109,9 @@ export class SummaryScreen extends Menu {
     g.text(duty.title.replace(':', ''), x + 50, 64, P.blue, 'body');
     g.text(duty.id === 'training' ? 'Practice targets, not scored' : `vs ${LINE_NAMES[app.roster.line].replace('LINE', 'Line').toLowerCase().replace('line', 'Line')} Enemy`, x + 58, 74, P.blue, 'body');
 
+    // co-op: fly with a friend; while in a room, who with
+    const co = app.coop?.open ? app.coop : null;
+    button(g, this.hits, { x: 222, y: 98, w: 92, h: 22 }, 'CO-OP (C)', () => app.coopRoom(), { style: 'cyan', sub: co?.state === 'ready' ? co.mateName.slice(0, 11) : co ? 'ROOM OPEN' : 'TWO PILOTS' });
     g.text('CURRENT STYLE OF FLYING', x, 94, P.ink, 'bold');
     drawPortrait(g, { x: x + 10, y: 103, w: 24, h: 30 }, app.roster.style);
     g.text(STYLE_TEXT[app.roster.style].title, x + 50, 114, P.blue, 'body');
@@ -132,7 +136,7 @@ export class SummaryScreen extends Menu {
       g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 177, W - 50, P.ink, PAPER_COLORS);
       g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 179, P.text, 'small', 'right');
     }
-    g.text('D DUTY  S STYLE  R REALITY  K KEYS  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
+    g.text('D DUTY  S STYLE  R REALITY  K KEYS  C CO-OP  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
   }
 }
 

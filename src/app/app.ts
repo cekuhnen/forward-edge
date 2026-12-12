@@ -23,6 +23,8 @@ import { drawTurnCard, needsTurn, touchOnly } from './orientation';
 import type { TouchMode } from './touch';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
+import { CoopScreen } from './coopScreen';
+import type { CoopSession, MissionMsg } from '../net/session';
 import { createCombat } from '../sim/combat';
 import { generateMission } from '../sim/mission';
 import { loadSettings, type Settings } from './settings';
@@ -74,6 +76,8 @@ export class App {
   mission: Mission | null = null;
   loadout: Loadout = { ...DEFAULT_LOADOUT };
   risk = 1;
+  /** Co-op: the room you are in with another player (net/session.ts), or null alone. */
+  coop: CoopSession | null = null;
 
   constructor(root: HTMLElement) {
     const settings = loadSettings();
@@ -141,12 +145,65 @@ export class App {
   }
   /** Orders for a fresh mission, then the briefing. */
   newMission() {
+    const co = this.coop?.open ? this.coop : null;
+    // in co-op the lead chooses: the wingman waits in the room for the orders
+    if (co && (co.role === 'guest' || co.state !== 'ready')) return this.coopRoom();
     const seed = Math.floor(Math.random() * 1e6);
     // the enemy keeps north of the pilot's front, and forward bases past it are overrun
-    applyFront(this.ctx.world, this.front?.km ?? null);
+    const frontKm = this.front?.km ?? null;
+    applyFront(this.ctx.world, frontKm);
     const groups = createCombat(this.ctx.world, seed).groups;
     this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: this.ctx.settings.timeOfDay, weather: this.ctx.settings.weather });
+    const s = this.ctx.settings;
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm });
     this.briefing();
+  }
+
+  coopRoom() {
+    this.go(new CoopScreen(this));
+  }
+
+  /** Leave the co-op room; a wingman gets their own region and terrain back. */
+  leaveCoop() {
+    const co = this.coop;
+    if (!co) return;
+    co.close();
+    this.coop = null;
+    const s = this.ctx.settings;
+    if (co.saved && (co.saved.region !== s.region || co.saved.terrain !== s.terrain)) {
+      s.region = co.saved.region;
+      s.terrain = co.saved.terrain;
+      this.rebuildWorld();
+    }
+  }
+
+  /** The lead's orders reach the wingman: the same sector, the same front, the same mission. */
+  private takeCoopMission(m: MissionMsg) {
+    const co = this.coop!;
+    const s = this.ctx.settings;
+    co.saved ??= { region: s.region, terrain: s.terrain };
+    if (s.region !== m.region || s.terrain !== m.terrain) {
+      s.region = m.region;
+      s.terrain = m.terrain;
+      this.rebuildWorld();
+    }
+    applyFront(this.ctx.world, m.frontKm);
+    this.mission = m.mission;
+    this.briefing();
+  }
+
+  /** Between flights: keep the room alive, drop stale flight traffic, take the lead's orders. */
+  private stepCoop() {
+    const co = this.coop;
+    if (!co || this.screen instanceof Game) return;
+    co.takeFlight();
+    const waiting = this.screen instanceof CoopScreen || this.screen instanceof BriefingScreen || this.screen instanceof ChecklistScreen
+      || this.screen instanceof ArmingScreen || this.screen instanceof TransitScreen || this.screen instanceof SummaryScreen;
+    if (co.mission && waiting) {
+      const m = co.mission;
+      co.mission = null;
+      this.takeCoopMission(m);
+    }
   }
   checklist() {
     this.go(new ChecklistScreen(this));
@@ -163,7 +220,8 @@ export class App {
     if (!m) return this.summary();
     const s = this.ctx.settings;
     this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: m.night });
-    this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g))));
+    const co = this.coop?.state === 'ready' ? this.coop : undefined;
+    this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g)), co));
   }
 
   debrief(r: FlightReport) {
@@ -189,6 +247,7 @@ export class App {
         this.ctx.sound.warning(false);
         this.turnClock += dt;
       } else this.screen.update(dt);
+      this.stepCoop();
       input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
       if (upright) drawTurnCard(this.ctx.display.gfx, this.turnClock);

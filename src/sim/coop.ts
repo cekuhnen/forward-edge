@@ -1,0 +1,100 @@
+// Co-op: two players, two computers, one battle (PLAN.md section 15).
+//
+// Each player flies their own helicopter on their own computer and judges their own weapons'
+// hits. The HOST runs the enemy: where the units are, what they see and whom they shoot at.
+// Enemy fire aimed at the guest is not flown on the host: it goes to the guest's computer as
+// an EnemyFire, and the guest plays it against its own helicopter (its own chaff, flares,
+// jammers and damage), as if its own enemy had fired. The guest's hits on units go to the
+// host, which applies them; deaths on the host go back to the guest.
+//
+// This file only holds the shared state on the Combat; the network is in src/net/.
+//
+// Pure simulation: no three.js, no DOM.
+
+import type { CombatSound } from './combat';
+import type { Seeker } from './units';
+import type { Vec3 } from './vec';
+
+/** What the enemy needs to know of a helicopter to see it and aim at it. */
+export interface Body {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  agl: number;
+  crashed: boolean;
+}
+
+/** The other player's helicopter, as their computer last told us. */
+export interface Mate {
+  name: string;
+  h: Body;
+  /** Main rotor turning, 0 to 1 (for the model). */
+  rotor: number;
+  /** Line of sight from it to each unit (host: the enemy needs it to see the mate). */
+  los: boolean[];
+  losNext: number;
+  radarJam: boolean;
+  irJam: boolean;
+  /** Our clock: chaff clouds hide it from radar until then; it fired its gun last at. */
+  chaffUntil: number;
+  firedAt: number;
+  /** State of its aft avionics bay (the jammers), 0 to 2. */
+  aft: number;
+  /** Seconds since its last report; it vanishes if this grows too long. */
+  age: number;
+}
+
+/** Enemy fire at the other player, played on their computer against their helicopter. */
+export type EnemyFire =
+  | { k: 'round'; from: Vec3; sigma: number; harm?: number; dark?: boolean; mg?: boolean; aimV?: Vec3 }
+  | { k: 'shell'; from: Vec3; aimV: Vec3; err: number }
+  | { k: 'missile'; from: Vec3; seeker: Seeker }
+  | { k: 'aaa'; from: Vec3; what: string }
+  | { k: 'sound'; sound: CombatSound; p: Vec3 }
+  | { k: 'alert'; text: string }
+  | { k: 'post'; x: number; z: number };
+
+/** A hit by the guest's weapons on a unit: unit id, weapon, share of a full hit. */
+export type MateHit = [number, 'round' | 'rocket' | 'hellfire' | 'sidewinder', number];
+
+export interface Coop {
+  role: 'host' | 'guest';
+  /** The other helicopter (two players: at most one). */
+  mates: Mate[];
+  /** Host: enemy fire to send to the guest. */
+  fire: EnemyFire[];
+  /** Guest: hits to send to the host. */
+  hits: MateHit[];
+  /** Host: units that died this step, to send to the guest. */
+  deaths: number[];
+}
+
+export function createCoop(role: 'host' | 'guest'): Coop {
+  return { role, mates: [], fire: [], hits: [], deaths: [] };
+}
+
+export function newMate(name: string, units: number): Mate {
+  return {
+    name,
+    h: { x: 0, y: -1000, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, pitch: 0, roll: 0, agl: 0, crashed: false },
+    rotor: 0,
+    los: new Array(units).fill(false),
+    losNext: 0,
+    radarJam: false,
+    irJam: false,
+    chaffUntil: -99,
+    firedAt: -99,
+    aft: 0,
+    // nothing heard yet
+    age: 99,
+  };
+}
+
+/** A mate not heard from for this long is out of the battle (not yet flying, or the link is slow). */
+export const MATE_TIMEOUT = 3;

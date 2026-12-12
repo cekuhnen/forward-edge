@@ -636,7 +636,8 @@ export class TransitScreen extends Menu {
     const P = PAPER;
     paperPage(g);
     g.text('PROCEEDING TO HELIBASE', W / 2, 12, P.ink, 'bold', 'center');
-    const wing = !this.app.ctx.settings.training;
+    // no AI wingman in training, nor in co-op, where a real one flies
+    const wing = !this.app.ctx.settings.training && !this.app.coop?.open;
     // as the flight's hints: the touch buttons first, then the pad, else the keys
     const touch = this.app.ctx.input.touchActive;
     const pad = !touch && this.app.ctx.input.padActive;

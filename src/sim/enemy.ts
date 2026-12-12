@@ -27,6 +27,7 @@
 import { inSearchCone, SEARCH_RANGE, SEARCH_TRACK } from './react';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
+import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
 import { lineOfSight } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
 import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
@@ -164,6 +165,8 @@ export interface ThreatState {
   clip: number;
   clipT: number;
   shotAt: number;
+  /** Co-op: whom it is after, 0 you, 1 the other player (left out: you). */
+  mark?: number;
 }
 
 export interface EnemyMissile {
@@ -180,22 +183,29 @@ export function createThreatStates(units: Unit[]): ThreatState[] {
   return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, sam: u.kind === 'bunker' ? 2 : 0, burst: 0, seen: false, shots: 0, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
 }
 
-export function heliCentre(h: Heli): Vec3 {
+export function heliCentre(h: Body): Vec3 {
   return [h.x, h.y + 2, h.z];
 }
 
 /** Does a jammer work this moment? A damaged aft avionics bay makes it unreliable. */
 export function jammerWorks(c: Combat): boolean {
-  const s = c.damage.systems[SYS.aftAvionics];
-  return s === 0 || (s === 1 && c.rand() < 0.5);
+  return jamWorks(c, c.damage.systems[SYS.aftAvionics]);
+}
+
+function jamWorks(c: Combat, aft: number): boolean {
+  return aft === 0 || (aft === 1 && c.rand() < 0.5);
 }
 
 /** How far enemy eyes reach right now, metres. */
-export function visualRange(c: Combat, h: Heli): number {
+export function visualRange(c: Combat, h: Body): number {
+  return sightRange(c, h, c.firedAt, c.radarJam || c.irJam);
+}
+
+function sightRange(c: Combat, h: Body, firedAt: number, jamming: boolean): number {
   const kt = Math.hypot(h.vx, h.vz) / KT;
   let vis = 0.4 + 0.6 * Math.max(clamp(h.agl / 60, 0, 1), clamp(kt / 140, 0, 1));
-  if (c.time - c.firedAt < 6) vis = Math.max(vis, 1) * 1.4;
-  if (c.radarJam || c.irJam) vis *= 1.3;
+  if (c.time - firedAt < 6) vis = Math.max(vis, 1) * 1.4;
+  if (jamming) vis *= 1.3;
   return VISUAL_RANGE * vis * c.skill.sight * c.airSight * (c.night ? NIGHT_EYES : 1);
 }
 
@@ -210,27 +220,105 @@ export function masked(c: Combat, h: Heli): boolean {
   return true;
 }
 
-function canSee(c: Combat, h: Heli, u: Unit, dist: number, range: number): boolean {
-  if (!c.los[u.id] || dist > range) return false;
-  return !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
+function canSee(m: Mark, u: Unit, dist: number, range: number): boolean {
+  if (!m.los[u.id] || dist > range) return false;
+  return !(m.h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
+}
+
+/**
+ * A helicopter the enemy may see and shoot at: you (id 0), and in co-op on the host the other
+ * player (id 1), whose fire goes to their computer instead of into this battle.
+ */
+interface Mark {
+  id: number;
+  h: Body;
+  los: boolean[];
+  hc: Vec3;
+  hv: Vec3;
+  range: number;
+  kt: number;
+  radarBlocked: boolean;
+  alive: boolean;
+  /** Its own enemy line of fire and its calls go out to this list (the other player); null: here. */
+  out: EnemyFire[] | null;
+}
+
+function makeMark(c: Combat, world: World, id: number, h: Body, los: boolean[], radarJam: boolean, irJam: boolean, chaffUntil: number, firedAt: number, aft: number, out: EnemyFire[] | null): Mark {
+  const range = sightRange(c, h, firedAt, radarJam || irJam) * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1);
+  const kt = Math.hypot(h.vx, h.vz) / KT;
+  const radarBlocked = c.time < chaffUntil || (radarJam && jamWorks(c, aft));
+  return { id, h, los, hc: heliCentre(h), hv: [h.vx, h.vy, h.vz], range, kt, radarBlocked, alive: !h.crashed, out };
+}
+
+/** You, and on a co-op host the other player. */
+function marksFor(c: Combat, h: Heli, world: World): Mark[] {
+  const marks = [makeMark(c, world, 0, h, c.los, c.radarJam, c.irJam, c.chaffUntil, c.firedAt, c.damage.systems[SYS.aftAvionics], null)];
+  const co = c.coop;
+  if (co?.role === 'host') {
+    co.mates.forEach((m, i) => m.age < MATE_TIMEOUT && marks.push(makeMark(c, world, i + 1, m.h, m.los, m.radarJam, m.irJam, m.chaffUntil, m.firedAt, m.aft, co.fire)));
+  }
+  return marks;
+}
+
+/** Fire at a mark: here, or sent to the other player's computer. */
+function shoot(c: Combat, m: Mark, e: EnemyFire) {
+  if (m.out) {
+    m.out.push(e);
+    // the guns are heard here too, wherever they point
+    if (e.k === 'sound') c.events.push({ sound: e.sound, p: e.p });
+  } else enemyFire(c, m.h, e);
+}
+
+/** Enemy fire at helicopter `h`: from this battle, or from the host's at the guest. */
+export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
+  const hc = heliCentre(h);
+  switch (e.k) {
+    case 'round':
+      fireRound(c, e.from, hc, e.aimV ?? [h.vx, h.vy, h.vz], e.sigma, e.harm, e.dark, e.mg);
+      break;
+    case 'shell':
+      fireShell(c, e.from, hc, e.aimV, e.err);
+      break;
+    case 'missile':
+      launchMissile(c, h, e.from, hc, e.seeker);
+      break;
+    case 'aaa':
+      callAaa(c, h, e.from, len(sub(hc, e.from)), e.what);
+      break;
+    case 'sound':
+      c.events.push({ sound: e.sound, p: e.p });
+      break;
+    case 'alert':
+      c.alert = e.text;
+      c.alertAt = c.time;
+      break;
+    case 'post':
+      if (c.time - c.alertAt > 2) {
+        c.alert = `SPOTTED BY OBSERVATION POST ${clockBearing(h, e.x, e.z)}`;
+        c.alertAt = c.time;
+      }
+      break;
+  }
+}
+
+/** Co-op guest: the enemy is the host's; here only its rounds and missiles fly at you. */
+export function stepEnemyShots(c: Combat, h: Heli, world: World, dt: number) {
+  stepEnemyRounds(c, h, world, dt);
+  stepShells(c, h, dt);
+  stepEnemyMissiles(c, h, world, dt);
 }
 
 export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realistic = false) {
-  const hc = heliCentre(h);
-  const hv: Vec3 = [h.vx, h.vy, h.vz];
-  const range = visualRange(c, h) * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1);
-  const kt = Math.hypot(h.vx, h.vz) / KT;
-  const radarBlocked = c.time < c.chaffUntil || (c.radarJam && jammerWorks(c));
-  const alive = !h.crashed;
+  const marks = marksFor(c, h, world);
 
   for (const u of c.units) {
     const st = c.threats[u.id];
     if (u.air) {
-      stepHind(c, h, world, u, st, dt);
+      stepHind(c, h, marks, world, u, st, dt);
       continue;
     }
     if (u.post) {
-      stepPost(c, h, u, st, hc, range, alive, dt);
+      stepPost(c, marks, u, st, dt);
       continue;
     }
     const t = threatOf(u.kind, c.line);
@@ -244,10 +332,37 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       continue;
     }
     const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
-    const dist = len(sub(hc, uc));
-    // a group that was just hit searches hard toward where it thinks the shot came from
-    const cone = inSearchCone(c, u, h.x, h.z);
-    st.seen = alive && canSee(c, h, u, dist, (t.reach && !radarBlocked ? range * t.reach : range) * (cone ? SEARCH_RANGE : 1));
+    const look = (m: Mark) => {
+      const dist = len(sub(m.hc, uc));
+      // a group that was just hit searches hard toward where it thinks the shot came from
+      const cone = inSearchCone(c, u, m.h.x, m.h.z);
+      const seen = m.alive && canSee(m, u, dist, (t.reach && !m.radarBlocked ? m.range * t.reach : m.range) * (cone ? SEARCH_RANGE : 1));
+      return { dist, cone, seen };
+    };
+    // the helicopter it has been after; once that one is out of sight, another it can see
+    let m = marks.find((k) => k.id === (st.mark ?? 0)) ?? marks[0];
+    let v = look(m);
+    if (!v.seen) {
+      for (const o of marks) {
+        if (o === m) continue;
+        const ov = look(o);
+        if (ov.seen) {
+          m = o;
+          v = ov;
+          break;
+        }
+      }
+    }
+    if (m.id !== (st.mark ?? 0)) {
+      st.mark = m.id;
+      st.track = 0;
+      st.stream = 0;
+      st.clip = 0;
+      st.burst = 0;
+    }
+    const { hv, kt, radarBlocked } = m;
+    const { dist, cone } = v;
+    st.seen = v.seen;
     const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
@@ -257,23 +372,23 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
         st.clip = CLIP;
         st.clipT = 0;
         st.aimV = [...hv] as Vec3;
-        callAaa(c, h, uc, dist, '57MM FLAK');
+        shoot(c, m, { k: 'aaa', from: uc, what: '57MM FLAK' });
       } else if (realistic && u.kind === 'zsu') {
         st.cool = (LONG_BURST + LONG_PAUSE) * c.skill.reload;
         st.stream = LONG_BURST;
         st.owed = 1;
         st.aimV = [...hv] as Vec3;
-        callAaa(c, h, uc, dist, 'TRIPLE A');
+        shoot(c, m, { k: 'aaa', from: uc, what: 'TRIPLE A' });
       } else if (u.kind === 'bunker' && st.sam > 0 && dist > BUNKER_SAM_MIN && c.rand() < BUNKER_SAM_CHANCE) {
         st.sam--;
-        launchMissile(c, h, uc, hc, 'poor');
+        shoot(c, m, { k: 'missile', from: uc, seeker: 'poor' });
       } else if (t.weapon === 'gun') {
         st.burst = u.kind === 'zsu' ? ZSU_BURST : BURST;
         st.owed = MG_GAP;
-        c.events.push({ sound: u.kind === 'bunker' ? 'mg' : 'enemyGun', p: uc });
+        shoot(c, m, { k: 'sound', sound: u.kind === 'bunker' ? 'mg' : 'enemyGun', p: uc });
       } else {
         st.ammo--;
-        launchMissile(c, h, uc, hc, t.seeker ?? 'poor');
+        shoot(c, m, { k: 'missile', from: uc, seeker: t.seeker ?? 'poor' });
       }
     }
     // a machine gun rattles its burst out round by round; the cannon get theirs off at once
@@ -282,7 +397,8 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       st.owed -= MG_GAP;
       st.burst--;
       // lead the target; a fast mover is harder to hit
-      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, u.kind === 'bunker' ? MG_HARM : undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0, u.kind === 'bunker');
+      const mg = u.kind === 'bunker';
+      shoot(c, m, { k: 'round', from: uc, sigma: (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, harm: mg ? MG_HARM : undefined, dark: u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0, mg });
     }
     if (st.clip > 0) {
       if (!st.seen) st.clip = 0;
@@ -293,7 +409,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
           st.clip--;
           st.clipT = SHELL_GAP;
           st.shotAt = c.time;
-          fireShell(c, uc, hc, st.aimV, c.skill.spread * (radarBlocked ? 2 : 1));
+          shoot(c, m, { k: 'shell', from: uc, aimV: [...st.aimV] as Vec3, err: c.skill.spread * (radarBlocked ? 2 : 1) });
         }
       }
     }
@@ -306,12 +422,12 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       const k = Math.min(1, dt / AIM_LAG);
       st.aimV = add(st.aimV, sub(hv, st.aimV), k);
       // the gun's ripping sound again every 0.4 s of fire
-      if (Math.floor(st.stream / 0.4) !== Math.floor((st.stream - dt) / 0.4)) c.events.push({ sound: 'enemyGun', p: uc });
+      if (Math.floor(st.stream / 0.4) !== Math.floor((st.stream - dt) / 0.4)) shoot(c, m, { k: 'sound', sound: 'enemyGun', p: uc });
       st.stream -= dt;
       st.owed += LONG_RATE * dt;
       while (st.owed >= 1) {
         st.owed--;
-        fireRound(c, uc, hc, st.aimV, (LONG_SPREAD + LONG_SPREAD_FAST * clamp(kt / 100, 0, 1)) * c.skill.spread, LONG_HARM, st.shots++ % TRACER_EVERY !== 0);
+        shoot(c, m, { k: 'round', from: uc, sigma: (LONG_SPREAD + LONG_SPREAD_FAST * clamp(kt / 100, 0, 1)) * c.skill.spread, harm: LONG_HARM, dark: st.shots++ % TRACER_EVERY !== 0, aimV: [...st.aimV] as Vec3 });
       }
     }
   }
@@ -322,7 +438,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
 }
 
 /** A radio call as the guns open up, so you know where to look. */
-function callAaa(c: Combat, h: Heli, from: Vec3, dist: number, what: string) {
+function callAaa(c: Combat, h: Body, from: Vec3, dist: number, what: string) {
   if (c.time - c.aaaCallAt < AAA_CALL_GAP) return;
   c.aaaCallAt = c.time;
   // a missile call or a hit report that just went out matters more
@@ -407,13 +523,13 @@ function closestOnSegment(a: Vec3, b: Vec3, p: Vec3): { p: Vec3; d: number; t: n
 }
 
 /** "4 O'CLOCK": where a point lies around the helicopter, nose at twelve. */
-export function clockBearing(h: Heli, x: number, z: number): string {
+export function clockBearing(h: Body, x: number, z: number): string {
   const b = Math.atan2(x - h.x, -(z - h.z)) - h.heading;
   const hour = ((Math.round((b / (2 * Math.PI)) * 12) % 12) + 12) % 12;
   return `${hour === 0 ? 12 : hour} O'CLOCK`;
 }
 
-function launchMissile(c: Combat, h: Heli, from: Vec3, hc: Vec3, seeker: Seeker) {
+function launchMissile(c: Combat, h: Body, from: Vec3, hc: Vec3, seeker: Seeker) {
   const dir = norm(add(norm(sub(hc, from)), [0, 0.25, 0]));
   const m: EnemyMissile = { p: [from[0], from[1] + 1.5, from[2]], v: [dir[0] * 60, dir[1] * 60, dir[2] * 60], seeker, decoyed: false, life: MISSILE_LIFE, closest: Infinity, trail: 0 };
   if (c.irJam && jammerWorks(c) && c.rand() < IR_JAM[seeker]) m.decoyed = true;
@@ -516,24 +632,25 @@ export function decoyMissiles(c: Combat) {
 }
 
 /** An observation post: watches, and after a few seconds of you puts its group on the alert. */
-function stepPost(c: Combat, h: Heli, u: Unit, st: ThreatState, hc: Vec3, range: number, alive: boolean, dt: number) {
+function stepPost(c: Combat, marks: Mark[], u: Unit, st: ThreatState, dt: number) {
   if (!u.alive) {
     st.seen = false;
     return;
   }
   const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
-  const dist = len(sub(hc, uc));
-  st.seen = alive && canSee(c, h, u, dist, range * POST_EYES);
+  const by = marks.find((m) => m.alive && canSee(m, u, len(sub(m.hc, uc)), m.range * POST_EYES));
+  st.seen = !!by;
+  st.mark = by?.id ?? 0;
   st.track = st.seen ? st.track + dt : Math.max(0, st.track - dt);
   if (st.track < POST_REPORT * c.skill.track) return;
-  if ((c.alerted[u.group] ?? -99) <= c.time && c.time - c.alertAt > 2) {
-    c.alert = `SPOTTED BY OBSERVATION POST ${clockBearing(h, u.x, u.z)}`;
-    c.alertAt = c.time;
+  if ((c.alerted[u.group] ?? -99) <= c.time) {
+    if (by?.out) by.out.push({ k: 'post', x: u.x, z: u.z });
+    else if (c.time - c.alertAt > 2) enemyFire(c, marks[0].h, { k: 'post', x: u.x, z: u.z });
   }
   c.alerted[u.group] = c.time + ALERT_TIME;
 }
 
-function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt: number) {
+function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
   const a = u.air!;
   if (!u.alive) {
     if (!a.falling) return;
@@ -589,7 +706,21 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
       onWing = true;
     }
   }
-  const other = onScout || onWing;
+  // and the other player in co-op, the same way as you
+  let onMate: Mark | null = null;
+  for (const m of marks) {
+    if (!m.out) continue;
+    const md = len(sub(m.hc, pos));
+    const sees = m.alive && m.los[u.id] && md < Math.min(HIND_SIGHT, m.range * HIND_EYES) && !(m.h.agl < CLUTTER_AGL && md > CLUTTER_RANGE);
+    if (sees && (!(st.seen || onScout || onWing) || md < preyDist)) {
+      prey = m.hc;
+      preyV = m.hv;
+      preyDist = md;
+      onScout = onWing = false;
+      onMate = m;
+    }
+  }
+  const other = onScout || onWing || onMate !== null;
   const seen = st.seen || other;
   // near one of our bases the prey is under its air defence: the Hind turns back
   const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(prey[0] - b.x, prey[2] - b.z) < BASE_COVER);
@@ -603,7 +734,7 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
     if (a.mode === 'wait' && !other) {
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
-    }
+    } else if (a.mode === 'wait' && onMate) onMate.out!.push({ k: 'alert', text: 'HIND IS AIRBORNE' });
     a.mode = 'attack';
     a.modeTime = 0;
   } else if (a.mode === 'return' && homeDist < 120) {
@@ -647,12 +778,16 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
     a.gunCool = 3 * c.skill.reload;
     st.burst = 12;
     a.onScout = other;
+    a.onMate = onMate?.id;
     c.events.push({ sound: 'enemyGun', p: pos });
+    if (onMate) onMate.out!.push({ k: 'sound', sound: 'enemyGun', p: pos });
     if (onScout) hindBurst(c);
     if (onWing) wingBurst(c);
   }
   if (st.burst > 0) {
     st.burst--;
-    fireRound(c, add(pos, fwd, 8), a.onScout ? prey : hc, a.onScout ? preyV : [h.vx, h.vy, h.vz], 0.01 * c.skill.spread);
+    const mate = a.onMate ? marks.find((m) => m.id === a.onMate) : undefined;
+    if (mate) mate.out!.push({ k: 'round', from: add(pos, fwd, 8), sigma: 0.01 * c.skill.spread });
+    else if (!a.onMate) fireRound(c, add(pos, fwd, 8), a.onScout ? prey : hc, a.onScout ? preyV : [h.vx, h.vy, h.vz], 0.01 * c.skill.spread);
   }
 }

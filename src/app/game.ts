@@ -1,6 +1,9 @@
 // One mission's flight: start up at the home base, fly to the objectives, fight, and land
 // again. The app (app.ts) runs the screens around it and gets a report when it ends.
 
+import { createCoop, MATE_TIMEOUT } from '../sim/coop';
+import { CoopFlight, type Gone } from '../net/coopFlight';
+import type { CoopSession } from '../net/session';
 import { FULL_SCREEN } from './display';
 import type { AppContext } from './app';
 import { WorldView } from '../render/world';
@@ -191,6 +194,8 @@ export class Game {
     private onDone: (r: FlightReport) => void,
     /** Open the KEYS page from the pause card; it comes back to this flight. */
     private onKeys?: (back: Game) => void,
+    /** Co-op: the room this flight is flown in with another player. */
+    private coop?: CoopSession,
   ) {
     this.world = ctx.world;
     this.night = mission.night;
@@ -282,7 +287,7 @@ export class Game {
 
   /** Units you destroyed so far, enemy only (the wingman's are its own). */
   private kills(): UnitKind[] {
-    return this.combat.units.filter((u) => !u.alive && u.enemy && u.killer !== 'wing').map((u) => u.kind);
+    return this.combat.units.filter((u) => !u.alive && u.enemy && !u.killer).map((u) => u.kind);
   }
 
   private report(): FlightReport {
@@ -313,7 +318,9 @@ export class Game {
 
   private newFlight() {
     const home = this.world.home;
-    this.heli = createHeli(home.x, home.z, 0, terrainHeight(this.world, home.x, home.z));
+    // co-op: the wingman starts beside the lead, not inside it
+    const hx = home.x + (this.coop?.role === 'guest' ? 25 : 0);
+    this.heli = createHeli(hx, home.z, 0, terrainHeight(this.world, hx, home.z));
     this.heli.dryLb = dryWeight(this.loadout);
     this.heli.fuel = fuelTanks(this.loadout);
     this.ending = 'abort';
@@ -345,6 +352,7 @@ export class Game {
     this.combat.airSight = SKIES[this.mission.sky].sight;
     this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
     this.combat.wing = this.settings.wingman && !this.training ? createWingman(this.world, this.heli) : null;
+    this.startCoop();
     this.wingMenuAt = -99;
     this.mouseTold = false;
     this.combat.react.on = this.settings.enemyReactions;
@@ -480,6 +488,7 @@ export class Game {
           }
           else if (code === 'KeyN') {
             this.ending = 'abort';
+            this.coopLeave('left');
             this.onDone(this.report());
             return;
           }
@@ -649,7 +658,50 @@ export class Game {
 
   // ---------------------------------------------------------------- update
 
+  /** Co-op: this flight joins the battle with the other player, unless they have already flown it. */
+  private startCoop() {
+    this.coopFlight?.leave('left');
+    this.coopFlight = null;
+    const co = this.coop;
+    if (!co?.open || co.state !== 'ready' || co.mateEnded === this.mission.seed) return;
+    const c = this.combat;
+    c.coop = createCoop(co.role);
+    // the lead's AI support stays with the lead; no AI wingman with a real one
+    if (co.role === 'guest') c.team = null;
+    c.wing = null;
+    co.takeFlight();
+    this.coopFlight = new CoopFlight(c, this.world, (m) => co.send(m), co.mateName, this.mission.seed);
+    this.radio(co.role === 'host' ? `${co.mateName} FLIES WITH YOU` : `FLYING WITH ${co.mateName}. THE ENEMY IS THEIRS`);
+  }
+
+  /** Co-op traffic in: the other helicopter, enemy fire at you, kills. */
+  private coopIn() {
+    const f = this.coopFlight;
+    if (!f) return;
+    if (!this.coop?.open) f.end('lost');
+    for (const m of this.coop?.takeFlight() ?? []) if (!f.over) f.handle(m, this.heli);
+    for (const line of f.radio.splice(0)) this.radio(line);
+  }
+
+  /** Co-op: the other player's Apache on the sector map, drawn as a wingman is. */
+  private mapMate() {
+    const m = this.combat.coop?.mates[0];
+    return m && m.age < MATE_TIMEOUT ? { x: m.h.x, z: m.h.z, heading: m.h.heading, lost: m.h.crashed } : undefined;
+  }
+
+  /** Co-op traffic out, after the frame's steps. */
+  private coopOut(dt: number) {
+    this.coopFlight?.step(dt, this.heli);
+  }
+
+  /** Co-op: this flight is over; the other player fights on alone. */
+  private coopLeave(why: Gone) {
+    this.coopFlight?.leave(why);
+    this.coopFlight = null;
+  }
+
   update(dt: number) {
+    this.coopIn();
     if (this.input.padConnected) {
       const h = this.heli;
       this.radio(h.onGround && !h.engOn[0] && !h.engOn[1] ? 'CONTROLLER ON. PRESS Y TO START ENGINES' : `${this.input.padConnected.toUpperCase().slice(0, 28)} CONNECTED`);
@@ -663,6 +715,7 @@ export class Game {
     if (this.mode === 'paused' || this.mode === 'challenge' || this.mode === 'landed' || this.mode === 'damage') {
       this.sound.update(null);
       this.sound.warning(false);
+      this.coopOut(dt);
       return;
     }
     // the INS cursor moves with the arrows on the map
@@ -679,7 +732,8 @@ export class Game {
       this.insX = clamp(this.insX, -HALF, HALF);
       this.insZ = clamp(this.insZ, -HALF, HALF);
     }
-    const speed = this.mode === 'map' && this.accelerated ? 2 : 1;
+    // co-op: one clock for both, so no fast time on the map
+    const speed = this.mode === 'map' && this.accelerated && !this.coopFlight ? 2 : 1;
     this.acc += dt * speed;
     let first = true;
     while (this.acc >= STEP) {
@@ -693,6 +747,7 @@ export class Game {
         break;
       }
     }
+    this.coopOut(dt);
     this.sound.update(this.heli);
     this.sound.warning(this.mode === 'flying' && (this.warnings().missile || terrainWarning(this.world, this.heli)));
   }
@@ -798,6 +853,8 @@ export class Game {
 
   /** Terrain-following height hold, while engaged (L). */
   private heightHold: HeightHold | null = null;
+  /** Co-op: the battle shared with the other player this flight (net/coopFlight.ts). */
+  private coopFlight: CoopFlight | null = null;
 
   private pendingEdges: string[] = [];
   /** Hover hold autopilot, while engaged (Z). */
@@ -1016,7 +1073,7 @@ export class Game {
         this.chatter(!u.enemy ? { kind: 'friendlyKill', name: unitName(u.kind) }
           : wing ? { kind: 'wingKill', callsign: WING_CALLSIGN, name: unitName(u.kind) } : { kind: 'kill', name: unitName(u.kind) });
       }
-      if (u.enemy && u.alive && c.threats[i]?.seen && !this.seenBy.has(i)) {
+      if (u.enemy && u.alive && c.threats[i]?.seen && !c.threats[i].mark && !this.seenBy.has(i)) {
         this.seenBy.add(i);
         mark(this.log, { t, x: u.x, z: u.z, kind: 'spotted', label: `SEEN BY ${unitName(u.kind)}` });
         // a Hind that has seen us: the gunner calls it
@@ -1059,7 +1116,7 @@ export class Game {
     let ir = missile;
     c.units.forEach((u, i) => {
       const t = threatOf(u.kind, this.mission.line);
-      if (!u.alive || u.post || !t || !c.threats[i].seen || c.threats[i].track <= 0) return;
+      if (!u.alive || u.post || !t || !c.threats[i].seen || c.threats[i].mark || c.threats[i].track <= 0) return;
       if (t.track === 'radar') radar = true;
       if (t.weapon === 'sam') ir = true;
     });
@@ -1084,6 +1141,7 @@ export class Game {
     if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
+    this.coopLeave(this.combat.downed || crashed ? 'down' : 'landed');
     this.crashed = crashed;
     this.mode = 'ended';
     this.endTimer = 0;
@@ -1111,7 +1169,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : undefined);
+      } : this.mapMate());
       if (this.input.touchActive) drawTouch(mg, this.input.touch);
       return;
     }

@@ -48,12 +48,13 @@ import { DEG, G, rng } from './math';
 import { solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
-import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
+import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import type { Body, Coop } from './coop';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
 
@@ -255,6 +256,8 @@ export interface Combat {
   wing: Wingman | null;
   /** Help asked for this flight: it costs points (scoring.ts). */
   help: Help;
+  /** Co-op with another player (coop.ts); null alone. */
+  coop: Coop | null;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -355,7 +358,7 @@ export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', 
 // ---------------------------------------------------------------- vectors
 
 /** Body (or view) vector to world, same rotation as the cockpit camera: Ry(-hdg) Rx(pitch) Rz(-roll). */
-function toWorld(h: Heli, v: Vec3): Vec3 {
+function toWorld(h: Body, v: Vec3): Vec3 {
   let [x, y, z] = v;
   const r = -h.roll, p = h.pitch, a = -h.heading;
   [x, y] = [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
@@ -380,7 +383,7 @@ export function viewAxes(h: Heli, look: -1 | 0 | 1): Axes {
   };
 }
 
-export function eyePos(h: Heli): Vec3 {
+export function eyePos(h: Body): Vec3 {
   return add([h.x, h.y, h.z], toWorld(h, [0, EYE, 0]));
 }
 
@@ -492,6 +495,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     react: createReactions(),
     wing: null,
     help: { lase: 0, scoutLaunch: 0, scoutMove: 0 },
+    coop: null,
   };
 }
 
@@ -630,13 +634,26 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   const eye = eyePos(h);
   const ax = viewAxes(h, input.look);
   c.react.shooter = eye;
-  stepReactions(c, world, dt);
+  const guest = c.coop?.role === 'guest';
+  // a co-op guest's units move as the host says (net/), smoke and all
+  if (!guest) stepReactions(c, world, dt);
 
   // line of sight, a few units per step
   for (let k = 0; k < 3 && c.units.length; k++) {
     const u = c.units[c.losNext];
     c.los[u.id] = u.alive && lineOfSight(world, eye, unitCentre(u));
     c.losNext = (c.losNext + 1) % c.units.length;
+  }
+  // and on a co-op host from the other helicopter, for the enemy's eyes
+  if (c.coop?.role === 'host') {
+    for (const m of c.coop.mates) {
+      const me = eyePos(m.h);
+      for (let k = 0; k < 3 && c.units.length; k++) {
+        const u = c.units[m.losNext % c.units.length];
+        m.los[u.id] = u.alive && lineOfSight(world, me, unitCentre(u));
+        m.losNext = (m.losNext + 1) % c.units.length;
+      }
+    }
   }
 
   const optics = c.damage.systems[SYS.optics];
@@ -746,7 +763,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   stepMissiles(c, world, dt);
   stepTeam(c, h, world, dt);
   if (c.wing) stepWingman(c, c.wing, h, world, dt);
-  stepEnemies(c, h, world, dt, input.realistic);
+  if (guest) stepEnemyShots(c, h, world, dt);
+  else stepEnemies(c, h, world, dt, input.realistic);
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
   if (reason && !c.downed) c.downed = reason;
@@ -1207,14 +1225,25 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
   }
 }
 
-/** Harm a unit; `by` the wingman marks a kill as its own. */
-export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing') {
+/** Harm a unit; `by` the wingman or the other player in co-op marks a kill as theirs. */
+export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | 'mate') {
+  // a co-op guest's hits go to the host, which runs the battle; here they count at once
+  if (c.coop?.role === 'guest' && by !== 'mate' && u.alive) c.coop.hits.push([u.id, kind, f]);
   u.hp -= DAMAGE[kind][UNIT_TYPES[u.kind].armor] * f;
   if (u.hp > 0 || !u.alive) return;
+  killUnit(c, u, by);
+}
+
+/** A unit is destroyed: by you, the wingman, or the other player in co-op. */
+export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate') {
   u.alive = false;
+  u.hp = Math.min(u.hp, 0);
   if (by) u.killer = by;
-  if (u.enemy) c.kills++;
-  else c.friendlyKills++;
+  if (by !== 'mate') {
+    if (u.enemy) c.kills++;
+    else c.friendlyKills++;
+  }
+  if (c.coop?.role === 'host') c.coop.deaths.push(u.id);
   c.los[u.id] = false;
   if (u.air) u.air.falling = true;
   blast(c, 'kill', unitCentre(u));
@@ -1343,7 +1372,7 @@ export function threatPicture(c: Combat, h: Heli): Blip[] {
       return;
     }
     const need = (THREATS[u.kind]?.trackTime ?? Infinity) * c.skill.track;
-    if (t.track > 0.5 && t.seen) out.push({ ...rel(u.x, u.z), kind: t.track >= need ? 'firing' : 'tracking' });
+    if (t.track > 0.5 && t.seen && !t.mark) out.push({ ...rel(u.x, u.z), kind: t.track >= need ? 'firing' : 'tracking' });
   });
   for (const m of c.enemyMissiles) if (!m.decoyed) out.push({ ...rel(m.p[0], m.p[2]), kind: 'missile' });
   return out;
