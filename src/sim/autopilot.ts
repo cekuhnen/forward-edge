@@ -17,6 +17,8 @@ export interface HoverHold {
   settled: boolean;
   /** Realistic: the lever that holds level flight, learnt as it goes. */
   trimLever: number;
+  /** Easy: last step's sideways ground speed, to damp the turn into the wind. */
+  prevRight: number;
 }
 
 /** Lowest the hold lets you sit above the ground, metres. */
@@ -27,11 +29,13 @@ const MAX_NOSE_DOWN = 10 * DEG;
 const MAX_BANK = 15 * DEG;
 /** Attitude per m/s of ground speed. */
 const SPEED_GAIN = 0.022;
+/** Easy: bank per m/s² of change in sideways drift. */
+const EASY_DRIFT_DAMP = 0.1;
 /** Ground speed under which the craft counts as hovering, m/s. */
 export const HOVER_SPEED = 1;
 
 export function startHover(h: Heli): HoverHold {
-  return { altitude: h.y, trimF: 0, trimR: 0, settled: false, trimLever: h.lever };
+  return { altitude: h.y, trimF: 0, trimR: 0, settled: false, trimLever: h.lever, prevRight: groundSpeed(h).right };
 }
 
 /** Ground speed in knots, forward and to the right. */
@@ -51,7 +55,14 @@ export function hoverControls(hold: HoverHold, h: Heli, s: FlightSettings, dt: n
   }
   // moving forward: nose up; drifting right: bank left
   const pitchWant = clamp(SPEED_GAIN * g.fwd + hold.trimF, -MAX_NOSE_DOWN, MAX_NOSE_UP);
-  const rollWant = clamp(-SPEED_GAIN * g.right - hold.trimR, -MAX_BANK, MAX_BANK);
+  // Easy: a held bank is a steady turn, not a sideways lean, so no bank trim: a sideways drift
+  // turns the nose toward the wind until it comes from ahead, and the pitch trim holds it there.
+  // The drift's rate of change damps that turn, so the nose does not swing past the wind.
+  const dRight = dt > 0 ? (g.right - hold.prevRight) / dt : 0;
+  hold.prevRight = g.right;
+  const rollWant = s.realisticFlight
+    ? clamp(-SPEED_GAIN * g.right - hold.trimR, -MAX_BANK, MAX_BANK)
+    : clamp(-SPEED_GAIN * g.right - EASY_DRIFT_DAMP * dRight, -MAX_BANK, MAX_BANK);
   const pitchRateMax = (s.realisticFlight ? 20 : 14) * DEG;
   const stickY = clamp((-1.6 * (pitchWant - h.pitch)) / pitchRateMax, -1, 1);
   let stickX: number;

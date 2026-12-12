@@ -269,6 +269,21 @@ describe('easy mode', () => {
       expect(Math.abs(ur) / KT).toBeLessThan(2);
     });
   }
+
+  it('turning downwind from a slow crawl into the wind does not throw the wind onto the ground speed', () => {
+    // 20 kt from the north, nose north, 5 kt over the ground: a half turn used to leave 40 kt
+    const windy: Env = { ...env(), windZ: 20 * KT };
+    const h = createFlyingHeli(0, 0, 0, 300 * FT);
+    h.vz = -5 * KT;
+    h.lever = h.coll = 0.8;
+    let fastest = 0;
+    run(h, 7.5, (x) => {
+      fastest = Math.max(fastest, Math.hypot(x.vx, x.vz) / KT);
+      return { stickX: 1 };
+    }, windy, EASY);
+    expect(h.heading / DEG).toBeGreaterThan(150);
+    expect(fastest).toBeLessThan(12);
+  });
 });
 
 describe('tail rotor modes', () => {
