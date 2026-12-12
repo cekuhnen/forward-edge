@@ -200,6 +200,39 @@ describe('landing', () => {
   });
 });
 
+describe('on the ground', () => {
+  const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'hold' };
+  // a strong crosswind, from the left of a north-facing craft
+  const gale: Env = { ...env(), windX: 35 * KT, windZ: 10 * KT };
+
+  it('a parked craft does not drift in the wind', () => {
+    const h = createHeli(0, 0, 0);
+    run(h, 60, () => ({}), gale);
+    expect(Math.hypot(h.x, h.z)).toBeLessThan(0.01);
+  });
+
+  for (const [name, s] of [['realistic', REAL], ['easy', EASY]] as const) {
+    it(`${name}: turning at flat pitch, the skids hold it against the wind`, () => {
+      const h = createFlyingHeli(0, 0, 0, 0);
+      h.onGround = true;
+      h.lever = h.coll = 0;
+      run(h, 60, hold(0, 0, 0), gale, s);
+      expect(h.onGround).toBe(true);
+      expect(Math.hypot(h.x, h.z)).toBeLessThan(0.01);
+    });
+  }
+
+  it('a touchdown with some speed slides to a stop', () => {
+    const h = createFlyingHeli(0, 0, 0, 0.3);
+    h.vy = -0.5;
+    h.vz = -3 * KT;
+    h.lever = h.coll = 0.4;
+    run(h, 3, hold(0, 0, 0.4));
+    expect(h.onGround).toBe(true);
+    expect(Math.hypot(h.vx, h.vz)).toBe(0);
+  });
+});
+
 describe('world', () => {
   it('starts on flat ground at the home base', () => {
     const w = generateWorld(1986);

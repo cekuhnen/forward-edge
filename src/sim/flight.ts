@@ -132,6 +132,10 @@ export const WEATHERVANE = 2.5;
 export const EASY_MAX_CLIMB = 2500 * FPM;
 export const EASY_MAX_SINK = 2000 * FPM;
 export const EASY_CLIMB_TAU = 0.6;
+/** Skids on the ground: the most they can slow the craft, m/s², while its weight rests on them. */
+export const SKID_GRIP = G;
+/** Share of the weight the rotor carries before the skids' grip starts to fade: light on the skids, the wind can push. */
+export const SKID_LIGHT = 0.8;
 export const FUEL_LB_PER_GAL = 6.5;
 
 export const LIMITS = {
@@ -464,6 +468,16 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   h.vx += (fx / mass) * dt;
   h.vy += (fy / mass) * dt;
   h.vz += (fz / mass) * dt;
+  if (h.onGround) {
+    // the skids hold the craft against the wind and the rotor, stopping it outright rather than
+    // only slowing it (a steady wind would win against that); the grip fades only once the rotor
+    // carries nearly all the weight
+    const grip = SKID_GRIP * clamp((1 - h.thrustRatio) / (1 - SKID_LIGHT), 0, 1) * dt;
+    const sp = Math.hypot(h.vx, h.vz);
+    const keep = sp > grip ? (sp - grip) / sp : 0;
+    h.vx *= keep;
+    h.vz *= keep;
+  }
   h.x += h.vx * dt;
   h.y += h.vy * dt;
   h.z += h.vz * dt;
@@ -521,10 +535,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
         ev.liftoff = true;
       }
     } else {
-      // skids hold the aircraft; the wind and rotor push only once nearly airborne
-      const grip = h.thrustRatio > 0.95 ? 0.5 : 8;
-      h.vx *= Math.max(0, 1 - grip * dt);
-      h.vz *= Math.max(0, 1 - grip * dt);
+      // resting on the skids (their grip is applied before the move, above)
       h.vy = 0;
       h.y = g2.h;
     }
