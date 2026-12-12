@@ -2,7 +2,7 @@
 
 import type { FlightSettings } from '../sim/flight';
 import type { TerrainKind } from '../sim/terrain';
-import type { TimeOfDay, WeatherSetting } from '../sim/mission';
+import type { SupportChoice, TimeOfDay, WeatherSetting } from '../sim/mission';
 import type { RegionId } from '../sim/region';
 import { cleanBindings, type Bindings } from './keybinds';
 
@@ -37,6 +37,8 @@ export interface Settings extends FlightSettings {
   mouseInvert: boolean;
   /** Take the AI wingman along (transit screen); it costs points. */
   wingman: boolean;
+  /** Ground team or scout asked for on the transit screen (a standoff strike assigns its own); it costs points. */
+  support: SupportChoice;
   /** Radio messages read aloud by the browser's speech (pause card, radio page). */
   voice: boolean;
   /** Where the pilot serves when not in training (duty page). */
@@ -51,7 +53,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, keys: {}, mouseFlight: false, mouseInvert: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, support: 'none', keys: {}, mouseFlight: false, mouseInvert: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

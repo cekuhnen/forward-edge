@@ -1,5 +1,6 @@
 // The ground team: a forward observer team on high ground overlooking the primary objective,
-// with a laser designator. Not in every mission (mission.ts places one in most).
+// with a laser designator. A standoff strike assigns one (free); on other missions the player
+// may ask for one on the transit screen (it costs points). See mission.ts.
 //
 // G calls them. They lase the player's lock if they can see it (and it is worth a Hellfire),
 // else the first stored target they can see, else the most dangerous armour in their sight.
@@ -17,7 +18,7 @@
 // left for about 40 seconds the team is lost, which counts as one of our own units destroyed. A Hind within 1.5 km
 // makes them go quiet (laser off) until it has gone.
 //
-// Some missions have an OH-58D scout helicopter instead (scout.ts): it lases the same way,
+// The OH-58D scout helicopter is the other kind of support (scout.ts): it lases the same way,
 // but flies where it is sent (J), finds and stores targets itself, and Hinds hunt it.
 //
 // Pure simulation: no three.js, no DOM.
@@ -39,6 +40,8 @@ export interface TeamPlan {
   callsign: string;
   /** The objective a scout watches (x, z). */
   over?: [number, number];
+  /** Part of the mission (a standoff strike): its laser and flights cost no points. */
+  assigned?: boolean;
   x: number;
   z: number;
   grid: string;
@@ -49,6 +52,8 @@ export type TeamState = 'ready' | 'acquiring' | 'lasing' | 'moving' | 'pinned' |
 export interface Team {
   kind: 'ground' | 'scout';
   callsign: string;
+  /** Assigned by the mission: asking it for help costs nothing. */
+  free: boolean;
   /** The scout helicopter's flight, for kind 'scout'. */
   scout?: Scout;
   /** The team's eyes and laser, a little above the ground. */
@@ -93,34 +98,41 @@ const EYE = 2;
 
 const CALLSIGNS = ['SABRE', 'GHOST', 'DAGGER', 'RANGER', 'TALON', 'VIKING'];
 const SCOUT_CALLSIGNS = ['KIOWA', 'WARRIOR', 'COUGAR', 'SHADOW'];
-/** Of the missions with armour at the primary and no ground team, this share get a scout. */
-const SCOUT_SHARE = 0.7;
 
 // ---------------------------------------------------------------- placement
 
-/**
- * Most missions get a team on high ground 1.5 to 2.8 km from the primary, on our side of it,
- * with a clear view of it and well away from every other enemy group; not when the primary
- * has fewer than two targets worth a Hellfire (a supply column, a mostly infantry position).
- * Its own random stream, so the rest of the orders stay the same. Of the others with armour
- * at the primary, most get a scout helicopter instead, waiting at the home base.
- */
-export function placeTeam(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): TeamPlan | null {
+/** What the player can ask for on a mission: a team on a hill if one overlooks the primary, and the scout. */
+export interface SupportOffers {
+  ground: TeamPlan | null;
+  scout: TeamPlan;
+}
+
+/** The primary has at least two kinds worth a Hellfire (not a supply column or a mostly infantry position). */
+export function armouredPrimary(primary: UnitGroup): boolean {
   // the group's kinds, as units.ts deals them out
   const kinds = REGION.themes[primary.id % REGION.themes.length].kinds;
-  if (kinds.filter((k) => UNIT_TYPES[k].armor !== 'soft').length < 2) return null;
-  const ground = placeGround(world, seed, primary, groups);
-  if (ground) return ground;
+  return kinds.filter((k) => UNIT_TYPES[k].armor !== 'soft').length >= 2;
+}
+
+/**
+ * The support a mission can have: a ground team on high ground 1.5 to 2.8 km from the primary,
+ * on our side of it, with a clear view of it and well away from every other enemy group (null
+ * when no hill fits), and a scout helicopter waiting at the home base. Their own random streams,
+ * so the rest of the orders stay the same.
+ */
+export function supportOffers(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): SupportOffers {
   const rand = rng(seed * 19 + 7);
-  if (rand() > SCOUT_SHARE) return null;
   const home = world.home;
   const callsign = `${SCOUT_CALLSIGNS[Math.floor(rand() * SCOUT_CALLSIGNS.length)]} ${1 + Math.floor(rand() * 4)}`;
-  return { kind: 'scout', callsign, x: home.x, z: home.z, grid: gridRef(home.x, home.z), over: [primary.x, primary.z] };
+  return {
+    ground: placeGround(world, seed, primary, groups),
+    scout: { kind: 'scout', callsign, x: home.x, z: home.z, grid: gridRef(home.x, home.z), over: [primary.x, primary.z] },
+  };
 }
 
 function placeGround(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): TeamPlan | null {
   const rand = rng(seed * 17 + 5);
-  if (rand() > 0.6) return null;
+  rand(); // once drawn to decide whether the mission had a team: kept so the hills stay the same
   const home = world.home;
   const toHome = Math.atan2(home.x - primary.x, -(home.z - primary.z));
   const target: Vec3 = [primary.x, terrainHeight(world, primary.x, primary.z) + 1.5, primary.z];
@@ -146,6 +158,7 @@ export function createTeam(world: World, plan: TeamPlan): Team {
   return {
     kind: scout ? 'scout' : 'ground',
     callsign: plan.callsign,
+    free: plan.assigned === true,
     scout,
     p: [plan.x, terrainHeight(world, plan.x, plan.z) + EYE, plan.z],
     state: 'ready', target: null, timer: 0, window: 0, quiet: false, hp: 100, attackers: [],
@@ -216,8 +229,8 @@ export function callTeam(c: Combat, world: World) {
       }
       t.target = id;
       t.state = 'acquiring';
-      // asking for a laser is asking for help: it costs points (scoring.ts)
-      c.help.lase++;
+      // asking for a laser is asking for help: it costs points (scoring.ts), unless the mission sent them
+      if (!t.free) c.help.lase++;
       t.timer = ACQUIRE_MIN + c.rand() * ACQUIRE_MORE;
       t.window = TEAM_WINDOW;
       say(c, t, `WILCO. LASER ON ${unitName(c.units[id].kind)} IN ${Math.ceil(t.timer)} SECONDS`);
@@ -239,9 +252,9 @@ export function teamOn(c: Combat, id: number): boolean {
   return !!t && (t.state === 'acquiring' || t.state === 'lasing') && t.target === id;
 }
 
-/** Armed enemy ground units that can see the team. */
+/** Armed enemy ground units that can see the team. A standoff umbrella's crews watch the sky: they find a scout, not a team on a hill. */
 function watchers(c: Combat, t: Team, world: World): Unit[] {
-  return c.units.filter((u) => u.alive && u.enemy && !u.air && !u.post && (THREATS[u.kind] || u.kind === 'tank' || u.kind === 'btr')
+  return c.units.filter((u) => u.alive && u.enemy && !u.air && !u.post && !(u.umbrella && !t.scout) && (THREATS[u.kind] || u.kind === 'tank' || u.kind === 'btr')
     && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < SPOT_RANGE && lineOfSight(world, unitCentre(u), t.p));
 }
 

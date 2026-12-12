@@ -126,6 +126,8 @@ export interface Unit {
   base?: number;
   /** RUGGED: an observation post on high ground. It does not fight; it spots you and alerts its group. */
   post?: boolean;
+  /** A standoff strike's air defence umbrella over the primary (mission.ts): not part of the objective. */
+  umbrella?: boolean;
   /** Destroyed by the wingman (wingman.ts), not by you: half the target points. */
   killer?: 'wing';
 }

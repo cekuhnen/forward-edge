@@ -159,9 +159,11 @@ export function sendScout(c: Combat, world: World) {
     return;
   }
   const lifting = s.mode === 'pad';
-  // calling the scout forward costs points; moving it again costs less (scoring.ts)
-  if (lifting) c.help.scoutLaunch++;
-  else c.help.scoutMove++;
+  // calling the scout forward costs points; moving it again costs less (scoring.ts); free when the mission sent it
+  if (!t.free) {
+    if (lifting) c.help.scoutLaunch++;
+    else c.help.scoutMove++;
+  }
   t.state = 'ready';
   t.target = null;
   s.dest = station(c, world, s, s.player, null);

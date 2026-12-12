@@ -45,14 +45,14 @@
 
 import type { Heli } from './flight';
 import { DEG, G, rng } from './math';
-import { solidHeight, type World } from './terrain';
+import { solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
-import type { EnemyLine } from './mission';
+import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
@@ -429,8 +429,12 @@ export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
 
 // ---------------------------------------------------------------- setup
 
-export function createCombat(world: World, seed: number): Combat {
+/** The sector's units from the seed, and any the orders add (a standoff strike's umbrella). */
+export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []): Combat {
   const { units, groups } = placeUnits(world, seed);
+  for (const e of extra) {
+    units.push({ id: units.length, kind: e.kind, x: e.x, y: terrainHeight(world, e.x, e.z), z: e.z, heading: e.heading, hp: UNIT_TYPES[e.kind].hp, alive: true, enemy: true, group: e.group, umbrella: true });
+  }
   world.smoke = [];
   return {
     units,

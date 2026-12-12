@@ -5,9 +5,10 @@
 import type { Combat } from './combat';
 import { rng } from './math';
 import { REGION } from './region';
-import { gridRef, type World } from './terrain';
-import type { UnitGroup } from './units';
-import { placeTeam, type TeamPlan } from './team';
+import { gridRef, HALF, onLowland, terrainHeight, type World } from './terrain';
+import type { UnitGroup, UnitKind } from './units';
+import { lineOfSight } from './combat';
+import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
 
 export type EnemyLine = 1 | 2 | 3;
 
@@ -61,9 +62,37 @@ export interface Mission {
   sky: Sky;
   /** Haze limit, metres: past it everything fades into the sky. */
   visibility: number;
-  /** A ground team with a laser designator overlooking the primary, or null (team.ts). */
+  /**
+   * A standoff strike: the primary sits under an air defence umbrella, and the mission assigns
+   * a ground team or the scout to lase it (free), so you can fire from behind the ridge.
+   */
+  standoff: boolean;
+  /** The umbrella's units, added to the primary's group (none on other missions). */
+  umbrella: ExtraUnit[];
+  /** The support the player may ask for on the transit screen (not on a standoff strike). */
+  offers: SupportOffers;
+  /** The support flying with this mission: assigned, asked for (chooseSupport), or null. */
   team: TeamPlan | null;
 }
+
+/** A unit the orders add to the sector (combat.ts places it after the rest). */
+export interface ExtraUnit {
+  kind: UnitKind;
+  x: number;
+  z: number;
+  heading: number;
+  group: number;
+}
+
+/** What the player asks for on the transit screen. */
+export type SupportChoice = 'none' | 'ground' | 'scout';
+
+/** Of the missions with armour at the primary and a way to lase it, this share are standoff strikes. */
+export const STANDOFF_SHARE = 0.35;
+/** The umbrella over a standoff primary, and how far out it stands. */
+const UMBRELLA: UnitKind[] = ['sa9', 'sa9', 'zsu'];
+const UMBRELLA_MIN = 500;
+const UMBRELLA_MAX = 1100;
 
 const TASKS: Record<string, string> = {
   ARMOR: 'DESTROY ENEMY ARMOR',
@@ -135,13 +164,62 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     night,
     sky: kind,
     visibility: SKIES[kind].visibility,
-    team: placeTeam(world, seed, primary, groups),
+    ...support(world, seed, primary, groups),
   };
 }
 
-/** An objective is achieved once three quarters of its group's ground units are destroyed (observation posts aside). */
+/** A standoff strike or not, its umbrella, and the support on offer. Their own random streams. */
+function support(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): Pick<Mission, 'standoff' | 'umbrella' | 'offers' | 'team'> {
+  const offers = supportOffers(world, seed, primary, groups);
+  const rand = rng(seed * 23 + 11);
+  const standoff = armouredPrimary(primary) && rand() < STANDOFF_SHARE;
+  if (!standoff) return { standoff, umbrella: [], offers, team: null };
+  const team: TeamPlan = { ...(offers.ground ?? offers.scout), assigned: true };
+  return { standoff, umbrella: placeUmbrella(world, seed, primary, team), offers, team };
+}
+
+/**
+ * The umbrella: each unit on the highest open ground 500 to 1100 m from the primary, apart from
+ * the others, clear of our bases, and out of sight of a ground team's hill so it does not find
+ * them the moment they lase.
+ */
+export function placeUmbrella(world: World, seed: number, primary: UnitGroup, team: TeamPlan | null): ExtraUnit[] {
+  const rand = rng(seed * 29 + 13);
+  const out: ExtraUnit[] = [];
+  const hill = team && team.kind !== 'scout' ? [team.x, terrainHeight(world, team.x, team.z) + 2, team.z] as [number, number, number] : null;
+  for (const kind of UMBRELLA) {
+    let best: { x: number; z: number; y: number } | null = null;
+    let any: { x: number; z: number; y: number } | null = null;
+    for (let k = 0; k < 60; k++) {
+      const a = rand() * Math.PI * 2;
+      const d = UMBRELLA_MIN + rand() * (UMBRELLA_MAX - UMBRELLA_MIN);
+      const x = primary.x + Math.sin(a) * d, z = primary.z - Math.cos(a) * d;
+      if (Math.abs(x) > HALF - 300 || Math.abs(z) > HALF - 300) continue;
+      if (!onLowland(world, x, z)) continue;
+      if (out.some((u) => Math.hypot(u.x - x, u.z - z) < 300)) continue;
+      if (world.bases.some((b) => b.friendly && Math.hypot(b.x - x, b.z - z) < 3000)) continue;
+      const y = terrainHeight(world, x, z);
+      if (!any || y > any.y) any = { x, z, y };
+      if (hill && lineOfSight(world, [x, y + 3, z], hill)) continue;
+      if (!best || y > best.y) best = { x, z, y };
+    }
+    const at = best ?? any;
+    if (!at) continue;
+    // facing out, the way an attack would come
+    out.push({ kind, x: at.x, z: at.z, heading: Math.atan2(at.x - primary.x, -(at.z - primary.z)), group: primary.id });
+  }
+  return out;
+}
+
+/** The player's choice of support, on any mission but a standoff strike (which has its own). */
+export function chooseSupport(m: Mission, choice: SupportChoice) {
+  if (m.standoff) return;
+  m.team = choice === 'ground' ? m.offers.ground : choice === 'scout' ? m.offers.scout : null;
+}
+
+/** An objective is achieved once three quarters of its group's ground units are destroyed (observation posts and the umbrella aside). */
 export function objectiveDone(c: Combat, group: number): boolean {
-  const units = c.units.filter((u) => u.group === group && !u.air && !u.post);
+  const units = c.units.filter((u) => u.group === group && !u.air && !u.post && !u.umbrella);
   if (units.length === 0) return false;
   return units.filter((u) => !u.alive).length / units.length >= 0.75;
 }

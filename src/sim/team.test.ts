@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, eyePos, lineOfSight, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { generateMission } from './mission';
-import { createTeam, placeTeam, teamSpot, TEAM_MOVE, TEAM_WINDOW } from './team';
+import { chooseSupport, generateMission, objectiveDone } from './mission';
+import { armouredPrimary, createTeam, supportOffers, teamSpot, TEAM_MOVE, TEAM_WINDOW } from './team';
 import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
 import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 
@@ -48,44 +48,100 @@ function step(c: Combat, h: Heli, world: World, input: Partial<CombatInput>) {
   stepCombat(c, h, world, { ...idle(), ...input }, DT);
 }
 
-describe('ground team placement', () => {
+describe('support placement', () => {
   const world = generateWorld(1986);
   const { groups } = placeUnits(world, 1986);
 
-  it('most missions have one, overlooking the primary from 1.5 to 2.8 km, clear of other groups', () => {
-    let teams = 0, scouts = 0;
+  it('a ground team on offer overlooks the primary from 1.5 to 2.8 km, clear of other groups', () => {
+    let teams = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const m = generateMission(seed, world, groups, 3);
-      if (!m.team) continue;
-      if (m.team.kind === 'scout') {
-        // the others with armour at the primary mostly get a scout, waiting at home
-        scouts++;
-        expect([m.team.x, m.team.z]).toEqual([world.home.x, world.home.z]);
-        continue;
-      }
+      // the scout is always on offer, waiting at home
+      expect([m.offers.scout.x, m.offers.scout.z]).toEqual([world.home.x, world.home.z]);
+      const g = m.offers.ground;
+      if (!g) continue;
       teams++;
       const p = groups[m.primary.group];
-      const d = Math.hypot(m.team.x - p.x, m.team.z - p.z);
+      const d = Math.hypot(g.x - p.x, g.z - p.z);
       expect(d).toBeGreaterThanOrEqual(1500);
       expect(d).toBeLessThanOrEqual(2800);
-      for (const g of groups) if (g.id !== p.id) expect(Math.hypot(m.team.x - g.x, m.team.z - g.z)).toBeGreaterThan(2000);
-      const t = createTeam(world, m.team);
+      for (const o of groups) if (o.id !== p.id) expect(Math.hypot(g.x - o.x, g.z - o.z)).toBeGreaterThan(2000);
+      const t = createTeam(world, g);
       expect(lineOfSight(world, t.p, [p.x, terrainHeight(world, p.x, p.z) + 1.5, p.z])).toBe(true);
     }
     expect(teams).toBeGreaterThan(10);
-    expect(teams).toBeLessThan(35);
-    expect(scouts).toBeGreaterThan(2);
   });
 
-  it('only where the primary has armour to lase', () => {
-    for (let seed = 1; seed <= 40; seed++) {
+  it('no support comes at random: only a standoff strike assigns it, free', () => {
+    let standoffs = 0, armoured = 0;
+    for (let seed = 1; seed <= 80; seed++) {
       const m = generateMission(seed, world, groups, 3);
-      if (m.team) expect(['ARMOR', 'AIR DEFENSE', 'BUNKERS']).toContain(m.primary.label);
+      if (armouredPrimary(groups[m.primary.group])) armoured++;
+      if (!m.standoff) {
+        expect(m.team).toBeNull();
+        expect(m.umbrella).toEqual([]);
+        continue;
+      }
+      standoffs++;
+      expect(['ARMOR', 'AIR DEFENSE', 'BUNKERS']).toContain(m.primary.label);
+      expect(m.team?.assigned).toBe(true);
+      // the team on its hill when there is one, else the scout
+      expect(m.team?.kind ?? 'ground').toBe(m.offers.ground ? 'ground' : 'scout');
+      expect(createTeam(world, m.team!).free).toBe(true);
+    }
+    // about a third of the armoured primaries
+    expect(standoffs).toBeGreaterThan(armoured * 0.15);
+    expect(standoffs).toBeLessThan(armoured * 0.6);
+  });
+
+  it('the umbrella stands 500 to 1100 m from the primary, outside the objective', () => {
+    let checked = 0;
+    for (let seed = 1; seed <= 80 && checked < 6; seed++) {
+      const m = generateMission(seed, world, groups, 3);
+      if (!m.standoff) continue;
+      checked++;
+      expect(m.umbrella.length).toBeGreaterThanOrEqual(2);
+      const p = groups[m.primary.group];
+      for (const u of m.umbrella) {
+        const d = Math.hypot(u.x - p.x, u.z - p.z);
+        expect(d).toBeGreaterThanOrEqual(500);
+        expect(d).toBeLessThanOrEqual(1100);
+        expect(u.group).toBe(p.id);
+      }
+      const c = createCombat(world, seed, m.umbrella);
+      const extra = c.units.filter((u) => u.umbrella);
+      expect(extra.map((u) => u.kind)).toEqual(m.umbrella.map((u) => u.kind));
+      // destroying the whole umbrella achieves nothing; the group itself does
+      for (const u of extra) u.alive = false;
+      expect(objectiveDone(c, p.id)).toBe(false);
+      for (const u of c.units) if (u.group === p.id && !u.post && !u.air) u.alive = false;
+      expect(objectiveDone(c, p.id)).toBe(true);
+    }
+    expect(checked).toBeGreaterThan(2);
+  });
+
+  it('the player picks the support on other missions', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const m = generateMission(seed, world, groups, 3);
+      if (m.standoff) {
+        const was = m.team;
+        chooseSupport(m, 'none');
+        expect(m.team).toBe(was);
+        continue;
+      }
+      chooseSupport(m, 'scout');
+      expect(m.team).toBe(m.offers.scout);
+      expect(m.team!.assigned).toBeUndefined();
+      chooseSupport(m, 'ground');
+      expect(m.team).toBe(m.offers.ground);
+      chooseSupport(m, 'none');
+      expect(m.team).toBeNull();
     }
   });
 
   it('is the same for the same seed', () => {
-    expect(placeTeam(world, 77, groups[0], groups)).toEqual(placeTeam(world, 77, groups[0], groups));
+    expect(supportOffers(world, 77, groups[0], groups)).toEqual(supportOffers(world, 77, groups[0], groups));
+    expect(generateMission(77, world, groups, 3).umbrella).toEqual(generateMission(77, world, groups, 3).umbrella);
   });
 });
 
@@ -228,6 +284,20 @@ describe('ground team', () => {
         expect(c.friendlyKills).toBe(1);
         expect(c.alert).toBe('CONTACT LOST WITH SABRE 2');
       }
+    }
+  });
+
+  it('a standoff umbrella watches the sky: it does not find the team', () => {
+    for (const umbrella of [false, true]) {
+      const world = flatWorld();
+      // the tank they lase is beyond spotting range (3.3 km); an SA-9 and a ZSU stand 2 km off
+      const { c, h } = setup(world, [['tank', 0, -4000], ['sa9', 700, -2800], ['zsu', -700, -2800]], [700, -800]);
+      c.units[1].umbrella = umbrella;
+      c.units[2].umbrella = umbrella;
+      c.rand = () => 0;
+      step(c, h, world, { callTeam: true });
+      run(c, h, world, 12);
+      expect(c.team!.state === 'pinned').toBe(!umbrella);
     }
   });
 

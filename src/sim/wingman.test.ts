@@ -5,7 +5,8 @@ import { createFlyingHeli, createHeli, type Heli } from './flight';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { createWingman, orderWing, stepWingman, WING_BURST, wingSpot, hurtWing } from './wingman';
-import { FRIENDLY_PENALTY, HELP_COST, helpCost, scoreMission, TARGET_VALUE } from './scoring';
+import { FRIENDLY_PENALTY, HELP_COST, helpCost, scoreMission, TARGET_VALUE, UNSEEN_BONUS } from './scoring';
+import { sendScout } from './scout';
 import { callTeam, createTeam } from './team';
 
 const DT = 1 / 30;
@@ -136,5 +137,25 @@ describe('help costs points', () => {
     // standing them down is free
     callTeam(c, world);
     expect(c.help.lase).toBe(1);
+  });
+  it('support the mission assigns costs nothing', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -1000]]);
+    c.team = createTeam(world, { kind: 'ground', callsign: 'DAGGER 1', x: 0, z: -200, grid: '', assigned: true });
+    c.team.p = [0, 5, -200];
+    callTeam(c, world);
+    expect(c.team.state).toBe('acquiring');
+    expect(c.help.lase).toBe(0);
+    c.team = createTeam(world, { kind: 'scout', callsign: 'KIOWA 1', x: 0, z: 500, grid: '', over: [0, -1000], assigned: true });
+    sendScout(c, world);
+    expect(c.team.scout!.mode).toBe('transit');
+    expect(c.help).toEqual({ lase: 0, scoutLaunch: 0, scoutMove: 0 });
+  });
+
+  it('a standoff strike flown unseen earns the bonus, only with the primary', () => {
+    const base = { secondary: false, elapsed: 600, ending: 'base' as const, risk: 1, kills: [] };
+    expect(scoreMission({ ...base, primary: true, unseen: true }).total - scoreMission({ ...base, primary: true }).total).toBe(UNSEEN_BONUS);
+    expect(scoreMission({ ...base, primary: true, unseen: true }).bonus).toBe(UNSEEN_BONUS);
+    expect(scoreMission({ ...base, primary: false, unseen: true }).bonus).toBe(0);
   });
 });

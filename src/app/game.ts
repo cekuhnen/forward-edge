@@ -11,7 +11,7 @@ import {
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
 import { createWingman, orderWing, ORDER_NAMES, WING_CALLSIGN, WING_ORDERS } from '../sim/wingman';
-import type { HelpUsed } from '../sim/scoring';
+import { UNSEEN_BONUS, type HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
 import { actionFor, withKeys } from './keybinds';
@@ -105,6 +105,8 @@ export interface FlightReport {
   wingKills: UnitKind[];
   /** Help asked for: it costs points. */
   help: HelpUsed;
+  /** A standoff strike's primary achieved without the umbrella ever seeing you: a bonus. */
+  unseen: boolean;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -293,6 +295,7 @@ export class Game {
       kills: this.kills(),
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
+      unseen: this.unseen(),
       elapsed: this.heli.time,
       hits: this.combat.damage.hits,
       friendlyKills: this.combat.friendlyKills,
@@ -301,6 +304,11 @@ export class Game {
       status: this.fate.status,
       log: this.log,
     };
+  }
+
+  /** A standoff strike flown as meant: the primary achieved and no unit of the umbrella ever saw you. */
+  private unseen(): boolean {
+    return this.mission.standoff && this.primaryDone && ![...this.seenBy].some((i) => this.combat.units[i].umbrella);
   }
 
   private newFlight() {
@@ -323,7 +331,7 @@ export class Game {
     this.endTimer = 0;
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
-    this.combat = createCombat(this.world, this.mission.seed);
+    this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella);
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -1073,6 +1081,7 @@ export class Game {
     // the pilot's fate goes straight after how it ended
     if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
     const team = this.combat.team;
+    if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.crashed = crashed;

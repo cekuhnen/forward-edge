@@ -9,7 +9,8 @@ import { clamp } from '../sim/math';
 import {
   loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Pod,
 } from '../sim/loadout';
-import type { Mission } from '../sim/mission';
+import { chooseSupport, type Mission, type SupportChoice } from '../sim/mission';
+import type { TeamPlan } from '../sim/team';
 import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
 import { threatOf, unitName, type UnitKind } from '../sim/units';
@@ -285,9 +286,12 @@ export class BriefingScreen extends Menu {
       y += 9;
       y += g.rich(body, x + 8, y, w - 8, P.text, PAPER_COLORS) + 3;
     };
-    section('OBJECTIVES:', `Primary: {blue:${sentence(m.primary.task)}} at grid {blue:${m.primary.grid}}. ` +
+    section('OBJECTIVES:', `${m.standoff ? '{red:STANDOFF STRIKE.} ' : ''}Primary: {blue:${sentence(m.primary.task)}} at grid {blue:${m.primary.grid}}. ` +
       `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.` +
-      (m.team?.kind === 'scout' ? ` Scout {blue:${m.team.callsign}} at home: {blue:J} sends it, {blue:G} lases.`
+      (m.standoff ? (m.team?.kind === 'scout'
+        ? ` Scout {blue:${m.team.callsign}}: {blue:J}, {blue:G}. {red:Fire from cover.}`
+        : ` Team {blue:${m.team?.callsign}} lases on {blue:G}: {red:fire from cover.}`)
+        : m.team?.kind === 'scout' ? ` Scout {blue:${m.team.callsign}} at home: {blue:J} sends it, {blue:G} lases.`
         : m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : ''));
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
@@ -304,7 +308,7 @@ export class BriefingScreen extends Menu {
     g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
     const s = this.app.ctx.settings;
     const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
-    const units = createCombat(this.app.ctx.world, m.seed).units.filter((u) => u.enemy);
+    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella).units.filter((u) => u.enemy);
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
@@ -332,7 +336,7 @@ export class BriefingScreen extends Menu {
     const m = this.app.mission!;
     const world = this.app.ctx.world;
     // intelligence knows where the enemy is at the start
-    this.troops ??= troopsFrom(createCombat(world, m.seed).units);
+    this.troops ??= troopsFrom(createCombat(world, m.seed, m.umbrella).units);
     drawSectorPage(g, {
       world, clock: this.clock, troops: this.troops, markHome: true,
       objectives: [
@@ -586,16 +590,43 @@ export class ArmingScreen extends Menu {
 // ------------------------------------------------------------------------------ transit
 
 export class TransitScreen extends Menu {
+  constructor(app: App) {
+    super(app);
+    // a standoff strike brings its own; otherwise the support asked for last time
+    if (app.mission) chooseSupport(app.mission, this.supportChoices()[this.supportIndex()]);
+  }
+
   protected key(code: string) {
+    const training = this.app.ctx.settings.training;
     if (code === 'Escape') this.app.arming();
     else if (code === 'Enter' || code === 'Space') this.app.fly();
-    else if (code === 'KeyW' && !this.app.ctx.settings.training) this.setWing(!this.app.ctx.settings.wingman);
-    else if ((code === 'ArrowUp' || code === 'ArrowDown') && !this.app.ctx.settings.training) this.setWing(code === 'ArrowDown');
+    else if (code === 'KeyW' && !training) this.setWing(!this.app.ctx.settings.wingman);
+    else if ((code === 'ArrowUp' || code === 'ArrowDown') && !training) this.setWing(code === 'ArrowDown');
+    else if (code === 'KeyS' && !this.app.mission?.standoff) {
+      const list = this.supportChoices();
+      this.setSupport(list[(this.supportIndex() + 1) % list.length]);
+    }
   }
 
   private setWing(on: boolean) {
     this.app.ctx.settings.wingman = on;
     saveSettings(this.app.ctx.settings);
+  }
+
+  /** What can be asked for here: no ground team when no hill overlooks the primary. */
+  private supportChoices(): SupportChoice[] {
+    return this.app.mission?.offers.ground ? ['none', 'ground', 'scout'] : ['none', 'scout'];
+  }
+
+  /** The saved choice in this mission's list (a ground team asked for where there is none: none). */
+  private supportIndex(): number {
+    return Math.max(0, this.supportChoices().indexOf(this.app.ctx.settings.support));
+  }
+
+  private setSupport(choice: SupportChoice) {
+    this.app.ctx.settings.support = choice;
+    saveSettings(this.app.ctx.settings);
+    if (this.app.mission) chooseSupport(this.app.mission, choice);
   }
 
   protected draw(g: Gfx) {
@@ -605,12 +636,30 @@ export class TransitScreen extends Menu {
     paperPage(g);
     g.text('PROCEEDING TO HELIBASE', W / 2, 12, P.ink, 'bold', 'center');
     const wing = !this.app.ctx.settings.training;
-    // room for the wingman choice: a smaller picture
-    drawIcon(g, wing ? { x: W / 2 - 20, y: 22, w: 40, h: 30 } : { x: W / 2 - 30, y: 26, w: 60, h: 44 }, 'fly');
-    let y = wing ? 58 : 80;
-    y += g.rich('Your AH-64A is armed and fueled at home base. Start {blue:both engines} (1 and 2), engage the {blue:rotor} (3) and take off.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
-    y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 6;
-    y += g.rich('The INS is set on the primary. {blue:P} pauses and lists the controls.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    // the choices need the room: a small picture in training only
+    if (!wing) drawIcon(g, { x: W / 2 - 20, y: 22, w: 40, h: 30 }, 'fly');
+    let y = wing ? 24 : 58;
+    y += g.rich('Your AH-64A is armed and fueled at home base. Start {blue:both engines} (1 and 2), engage the {blue:rotor} (3) and take off.', 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    y += g.rich('The INS is set on the primary. {blue:P} pauses and lists the controls.', 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    if (m.standoff && m.team) {
+      g.text('STANDOFF STRIKE:', 14, y, P.red, 'bold');
+      y += 9;
+      y += g.rich(`An air defence umbrella covers the primary. {blue:${supportName(m.team)}} is assigned, {blue:free}: ${supportKeys(m.team)} Stay out of the umbrella's sight and fire from behind the ridge for the {blue:UNSEEN} bonus.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 5;
+    } else {
+      g.text('SUPPORT (S):', 14, y, P.ink, 'bold');
+      const labels: Record<SupportChoice, string> = {
+        none: 'None',
+        ground: supportName(m.offers.ground),
+        scout: supportName(m.offers.scout),
+      };
+      const list = this.supportChoices();
+      y += radioStack(g, this.hits, 104, y, 200, list.map((c) => labels[c]), this.supportIndex(), (i) => this.setSupport(list[i])) + 2;
+      const cost = m.team?.kind === 'scout' ? `{blue:J} sends it: {red:-${HELP_COST.scoutLaunch}}, then {red:-${HELP_COST.scoutMove}} a move. {blue:G} lases: {red:-${HELP_COST.lase}} a call.`
+        : `On the hill at {blue:${m.team?.grid}}. {blue:G} lases: {red:-${HELP_COST.lase}} a call.`;
+      if (m.team) y += g.rich(cost, 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 3;
+      else y += 2;
+    }
     if (wing) {
       g.text('WINGMAN (W):', 14, y, P.ink, 'bold');
       radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
@@ -620,6 +669,17 @@ export class TransitScreen extends Menu {
     button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'BACK', () => this.app.arming(), { style: 'grey' });
     button(g, this.hits, { x: 180, y: 182, w: 136, h: 14 }, 'MAN THE AIRCRAFT', () => this.app.fly(), { style: 'green' });
   }
+}
+
+/** "Ground team SABRE 2" or "Scout KIOWA 1". */
+function supportName(t: TeamPlan | null): string {
+  if (!t) return 'None';
+  return `${t.kind === 'scout' ? 'Scout' : 'Ground team'} ${t.callsign}`;
+}
+
+/** How to use it in flight. */
+function supportKeys(t: TeamPlan): string {
+  return t.kind === 'scout' ? 'In flight {blue:J} sends the scout forward, {blue:G} lases.' : `On the hill at {blue:${t.grid}}. {blue:G} lases.`;
 }
 
 // ------------------------------------------------------------------------------ checklist
