@@ -30,7 +30,8 @@ export function drawTurnCard(g: Gfx, clock: number) {
   if (side) {
     // the game on its screen: sky over a green strip
     g.rect(cx - tw / 2, cy + th / 2 - 8, tw, 8, '#2a7a30');
-    g.text('LOW LEVEL', cx, cy - 6, METAL.title, 'small', 'center');
+    g.text('FORWARD', cx, cy - 10, METAL.title, 'small', 'center');
+    g.text('EDGE', cx, cy - 3, METAL.title, 'small', 'center');
   }
-  g.text('LOW LEVEL FLIES IN LANDSCAPE. THE GAME WAITS', W / 2, y + h - 14, '#ffffff', 'small', 'center');
+  g.text('FORWARD EDGE FLIES IN LANDSCAPE. THE GAME WAITS', W / 2, y + h - 14, '#ffffff', 'small', 'center');
 }

@@ -1,4 +1,4 @@
-// The screens around a flight: title, pilot roster, briefing (orders, intel, map), sick call,
+// The screens around a flight: pilot roster, briefing (orders, intel, map), sick call,
 // pre-flight checklist, arming and transit. Career screens are in careerScreens.ts.
 
 import { PAL } from '../render/palette';
@@ -12,19 +12,19 @@ import {
 import { chooseSupport, type Mission, type SupportChoice } from '../sim/mission';
 import type { TeamPlan } from '../sim/team';
 import { riskFactor, riskName } from '../sim/scoring';
-import { gridRef, HALF } from '../sim/terrain';
+import { gridRef } from '../sim/terrain';
 import { threatOf, unitName, type UnitKind } from '../sim/units';
 import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
 import { textWidth } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
-import { drawTerrainMap, troopsFrom, type MapTroop, type MapView } from '../ui/mapdraw';
+import { troopsFrom, type MapTroop } from '../ui/mapdraw';
 import { drawSectorPage, objectiveLines } from '../ui/sectormap';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
 import { area, button, radioStack } from '../ui/widgets';
 import type { App } from './app';
-import { bigText, cycle, DIM, LINE_NAMES, Menu, num, pilotLine } from './menu';
+import { cycle, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
 import { frontTag } from '../sim/front';
 import { WING_CALLSIGN } from '../sim/wingman';
@@ -34,30 +34,6 @@ import { LetterPicker, NAME_CHARS, wantPicker, type PickResult } from './letterP
 import { WING_PAD_NAMES, type PadMode } from './gamepad';
 import { withKeys } from './keybinds';
 
-
-// ------------------------------------------------------------------------------ title
-
-export class TitleScreen extends Menu {
-  protected key() {
-    this.app.rosterScreen();
-  }
-
-  protected draw(g: Gfx) {
-    const scale = (2 * HALF) / W / 1.8;
-    const v: MapView = { x: 0, y: 0, w: W, h: H, cx: Math.sin(this.clock * 0.04) * 3000, cz: Math.cos(this.clock * 0.03) * 2000, scale };
-    drawTerrainMap(g, this.app.ctx.world, v, PAL.grass);
-    g.ctx.globalAlpha = 0.6;
-    g.rect(0, 0, W, H, '#000818');
-    g.ctx.globalAlpha = 1;
-    bigText(g, 'LOW LEVEL', W / 2 + 2, 52, 4, PAL.black);
-    bigText(g, 'LOW LEVEL', W / 2, 50, 4, PAL.yellow);
-    g.text('AH-64A ATTACK HELICOPTER', W / 2, 90, PAL.white, 'bold', 'center');
-    g.text(REGION.name, W / 2, 102, PAL.lightBlue, 'bold', 'center');
-    area(this.hits, { x: 0, y: 0, w: W, h: H }, () => this.app.rosterScreen());
-    if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 150, PAL.white, 'bold', 'center');
-    g.text('O PIXEL LOOK  -  V SOUND  -  P IN FLIGHT FOR CONTROLS', W / 2, 186, DIM, 'small', 'center');
-  }
-}
 
 // ------------------------------------------------------------------------------ roster
 

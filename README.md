@@ -1,4 +1,4 @@
-# LOW LEVEL
+# FORWARD EDGE
 
 An AH-64A attack helicopter sim that runs in your browser.
 
@@ -8,7 +8,7 @@ Nothing to install. You need a keyboard.
 
 ## Getting into the air
 
-1. On the title screen, press any key.
+1. Press any key to start the intro, and any key again to skip it.
 2. In the pilot roster, pick an empty slot, press **Enter**, type a name and press **Enter** to save it. Press **Enter** once more to fly as that pilot.
 3. Press **Enter** to move through assignment, mission orders and arming.
 4. On the transit screen, press **Space** to man the aircraft.

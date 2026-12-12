@@ -1,6 +1,6 @@
 // The application: owns the display, keyboard, sound, settings and pilot roster, runs the
 // frame loop and moves between screens. A mission runs
-//   title -> roster -> assignment -> briefing -> checklist -> arming -> transit -> flight
+//   intro -> roster -> assignment -> briefing -> checklist -> arming -> transit -> flight
 //   -> debrief -> [medal ceremony] -> service record -> what next
 // and "what next" leads back to a new mission, the assignment pages or the roster.
 
@@ -20,10 +20,12 @@ import { hush } from './voice';
 import { KeysScreen } from './keysScreen';
 import { applyFront, newFront, type Front } from '../sim/front';
 import { drawPadPointer } from '../ui/widgets';
+import { H, W } from '../ui/gfx';
 import { drawTurnCard, needsTurn, touchOnly } from './orientation';
 import type { TouchMode } from './touch';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
-import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
+import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TransitScreen } from './menus';
+import { IntroScreen } from './intro';
 import { CoopScreen } from './coopScreen';
 import type { CoopSession, MissionMsg } from '../net/session';
 import { createCombat } from '../sim/combat';
@@ -71,6 +73,8 @@ export class App {
   readonly roster: Roster;
   private screen: Screen;
   private last = 0;
+  /** A colour over the new screen that clears in `total` seconds (the intro's white flash). */
+  private fade: { color: string; left: number; total: number } | null = null;
   /** Time the turn-sideways card has been up, for its little animation. */
   private turnClock = 0;
   /** The mission being prepared or flown. */
@@ -98,7 +102,7 @@ export class App {
     const world = buildWorld(settings);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.roster = loadRoster(localStorage);
-    this.screen = new TitleScreen(this);
+    this.screen = new IntroScreen(this);
   }
 
   /** Rebuild the sector and its 3D view after the terrain or the region changes. */
@@ -134,13 +138,19 @@ export class App {
     return this.screen;
   }
 
+  /** Start the next screen under `color`, clearing over `seconds`. */
+  fadeFrom(color: string, seconds: number) {
+    this.fade = { color, left: seconds, total: seconds };
+  }
+
   go(s: Screen) {
     this.ctx.display.overlay.style.cursor = '';
     this.screen = s;
   }
 
+  /** The intro, which ends on the roster. */
   title() {
-    this.go(new TitleScreen(this));
+    this.go(new IntroScreen(this));
   }
   rosterScreen() {
     this.go(new RosterScreen(this));
@@ -258,6 +268,15 @@ export class App {
       this.stepCoop();
       input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
+      if (this.fade) {
+        const f = this.fade;
+        const g = this.ctx.display.gfx;
+        g.ctx.globalAlpha = Math.max(0, f.left / f.total);
+        g.rect(0, 0, W, H, f.color);
+        g.ctx.globalAlpha = 1;
+        f.left -= dt;
+        if (f.left <= 0) this.fade = null;
+      }
       if (upright) drawTurnCard(this.ctx.display.gfx, this.turnClock);
       else if (input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
       requestAnimationFrame(frame);

@@ -274,6 +274,55 @@ export class Sound {
     this.warnGain = gate;
   }
 
+  /** Sound has been allowed and is playing (the browser lets it start only after a key or click). */
+  get running(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
+  /** A helicopter at flight rpm heard from outside, `level` 0 (silent) to 1 (close by): the intro. */
+  hover(level: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const set = (p: AudioParam, v: number, tau = 0.15) => p.setTargetAtTime(v, t, tau);
+    set(this.thump.playbackRate, 1, 0.05);
+    set(this.tail.playbackRate, 1, 0.05);
+    set(this.thumpGain.gain, 0.6 * level);
+    set(this.thumpFilter.frequency, 450 + 350 * level);
+    set(this.tailGain.gain, 0.07 * level);
+    set(this.whineA.frequency, 3900);
+    set(this.whineB.frequency, 3900 * 1.503);
+    set(this.whineGain.gain, 0.018 * level);
+    set(this.hissFilter.frequency, 3200);
+    set(this.hissGain.gain, 0.035 * level);
+    set(this.windGain.gain, 0);
+  }
+
+  /** The electric whir of the gun turret slewing, for `seconds`. */
+  whir(seconds: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(200, t0);
+    o.frequency.linearRampToValueAtTime(330, t0 + seconds * 0.35);
+    o.frequency.linearRampToValueAtTime(170, t0 + seconds);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 900;
+    bp.Q.value = 1.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.05, t0 + 0.04);
+    g.gain.setValueAtTime(0.05, t0 + Math.max(0.05, seconds - 0.06));
+    g.gain.linearRampToValueAtTime(0, t0 + seconds);
+    o.connect(bp);
+    bp.connect(g);
+    g.connect(this.master);
+    o.start(t0);
+    o.stop(t0 + seconds + 0.02);
+  }
+
   /** Missile warning tone on or off. */
   warning(on: boolean) {
     if (!this.ctx || !this.warnGain) return;

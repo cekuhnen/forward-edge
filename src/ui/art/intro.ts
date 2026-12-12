@@ -1,0 +1,842 @@
+// Our own painting for the opening: a dusk sky over a treeline, the AH-64A seen head-on with its
+// chin gun, the title in heavy letters, Hellfires flying at the viewer and the fireball.
+//
+// The Apache is drawn in metres (y up, centre line at x = 0) under a transform, so it keeps the
+// real aircraft's proportions: 14.6 m rotor, 5.2 m stub wings, 2 m wheel track. In that space
+// circles come out round on screen, so the painting needs no aspect correction.
+
+import { clamp, rng } from '../../sim/math';
+import { H, PIXEL_ASPECT, W, type Gfx } from '../gfx';
+
+/** Logical pixels per metre across. */
+export const M = 40;
+const TAU = Math.PI * 2;
+
+const C = {
+  body: '#3d4233',
+  bodyHi: '#6f6d51',
+  bodyLo: '#1b1e16',
+  edge: '#0b0c09',
+  rim: 'rgba(255,172,96,0.8)',
+  glassTop: '#2c4c5a',
+  glassBot: '#091318',
+  glassSun: 'rgba(255,150,72,0.5)',
+  metal: '#3a3d40',
+  metalHi: '#8c9196',
+  metalLo: '#141618',
+  tire: '#151515',
+  tireHi: '#3e3e3e',
+  missile: '#6a7048',
+  missileHi: '#b2b882',
+  missileLo: '#30331f',
+  pod: '#454c34',
+  podHi: '#7a8460',
+  tube: '#0b0c09',
+};
+
+/** Where the helicopter is and what it is doing, for one frame. */
+export interface HeliPose {
+  /** Logical x of the centre line. */
+  x: number;
+  /** Logical y of the bottom of the wheels. */
+  ground: number;
+  /** Rotor blade angle, radians. */
+  rotor: number;
+  /**
+   * The chin gun: azimuth (right of straight ahead) and elevation (up), radians, and how far
+   * the barrel is back in its recoil, metres.
+   */
+  gun: { az: number; el: number; recoil: number };
+  /** Hellfires gone from the lower inner rail of the left and right launchers. */
+  firedL: boolean;
+  firedR: boolean;
+}
+
+/** A point on the helicopter, metres from the centre line and the ground, in logical pixels. */
+export function heliPoint(p: HeliPose, mx: number, my: number): [number, number] {
+  return [p.x + mx * M, p.ground - (my * M) / PIXEL_ASPECT];
+}
+
+/** The chin gun turns about this point under the nose (metres). */
+export const GUN: [number, number] = [0, 0.7];
+/** Along the gun from the pivot, metres: receiver back and front, barrel to the muzzle brake, muzzle. */
+const RECEIVER: [number, number] = [-0.32, 0.16];
+const BRAKE = 1.3;
+const MUZZLE = 1.46;
+
+/** The gun's direction: x right, y up, z towards the viewer. */
+function gunDir(p: HeliPose): [number, number, number] {
+  const { az, el } = p.gun;
+  return [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+}
+
+/** A point `s` metres along the gun, recoil included, as metres on the picture. */
+function alongGun(p: HeliPose, s: number): [number, number] {
+  const d = gunDir(p);
+  const k = s - p.gun.recoil;
+  return [GUN[0] + d[0] * k, GUN[1] + d[1] * k];
+}
+
+/** The muzzle, logical pixels: where the flash is. */
+export function muzzle(p: HeliPose): [number, number] {
+  const [x, y] = alongGun(p, MUZZLE);
+  return heliPoint(p, x, y);
+}
+
+/** Where spent cases drop out under the receiver, logical pixels. */
+export function caseChute(p: HeliPose): [number, number] {
+  const [x, y] = alongGun(p, 0);
+  return heliPoint(p, x, y - 0.1);
+}
+
+/** The lower inner Hellfire of the left (-1) or right (+1) launcher, logical pixels. */
+export function hellfireRail(p: HeliPose, side: -1 | 1): [number, number] {
+  return heliPoint(p, side * 1.26, 0.94);
+}
+
+// ---------------------------------------------------------------- the land and sky
+
+/** The horizon behind the hills, logical y. */
+const HORIZON = 168;
+const SUN: [number, number] = [232, 160];
+
+export function paintSky(g: Gfx) {
+  const c = g.ctx;
+  const sky = c.createLinearGradient(0, 0, 0, HORIZON);
+  sky.addColorStop(0, '#1a0710');
+  sky.addColorStop(0.3, '#4e1220');
+  sky.addColorStop(0.6, '#b0341c');
+  sky.addColorStop(0.84, '#ec7426');
+  sky.addColorStop(1, '#ffb452');
+  c.fillStyle = sky;
+  // a margin all round, for when the blast shakes the picture
+  c.fillRect(-8, -8, W + 16, H + 16);
+  // the low sun, mostly down behind the hills
+  const [sx, sy] = SUN;
+  const glow = c.createRadialGradient(sx, sy, 0, sx, sy, 90);
+  glow.addColorStop(0, 'rgba(255,236,170,0.75)');
+  glow.addColorStop(0.25, 'rgba(255,190,100,0.35)');
+  glow.addColorStop(1, 'rgba(255,140,60,0)');
+  c.fillStyle = glow;
+  c.fillRect(0, 0, W, H);
+  g.circle(sx, sy, 15, '#ffe6a8');
+  // a few thin clouds lit from below
+  c.fillStyle = 'rgba(255,150,90,0.18)';
+  for (const [x, y, w] of [[40, 52, 90], [190, 38, 120], [120, 84, 70], [250, 96, 60]]) {
+    c.beginPath();
+    c.ellipse(x, y, w / 2, 1.6, 0, 0, TAU);
+    c.fill();
+  }
+}
+
+/** Ridge profiles, built once: x step 4, logical y. */
+let ridges: { far: number[]; near: number[] } | null = null;
+
+function ridgeLines() {
+  if (ridges) return ridges;
+  const r = rng(1986);
+  const line = (base: number, amp: number) => {
+    const out: number[] = [];
+    let a = 0;
+    let b = 0;
+    for (let x = 0; x <= W + 4; x += 4) {
+      a += (r() - 0.5) * 0.9;
+      a *= 0.9;
+      b = b * 0.8 + a * 0.2;
+      out.push(base + b * amp + Math.sin(x * 0.021) * amp * 0.6);
+    }
+    return out;
+  };
+  ridges = { far: line(156, 6), near: line(166, 4) };
+  return ridges;
+}
+
+function fillRidge(g: Gfx, ys: number[], color: string) {
+  const c = g.ctx;
+  c.fillStyle = color;
+  c.beginPath();
+  c.moveTo(-8, H + 8);
+  c.lineTo(-8, ys[0]);
+  ys.forEach((y, i) => c.lineTo(i * 4, y));
+  c.lineTo(W + 8, ys[ys.length - 1]);
+  c.lineTo(W + 8, H + 8);
+  c.closePath();
+  c.fill();
+}
+
+/** Hazy hills behind the helicopter. */
+export function paintHills(g: Gfx) {
+  const { far, near } = ridgeLines();
+  fillRidge(g, far, 'rgba(120,36,40,0.75)');
+  fillRidge(g, near, '#4a1418');
+}
+
+type Tree = { x: number; base: number; h: number; w: number; pine: boolean };
+let trees: Tree[] | null = null;
+
+/** The treeline in front of the helicopter: it rises from behind these. */
+export function paintTrees(g: Gfx) {
+  if (!trees) {
+    const r = rng(7);
+    trees = [];
+    for (let x = -6; x < W + 8; x += 4 + r() * 6) {
+      const pine = r() < 0.55;
+      trees.push({ x, base: 186 + r() * 4, h: pine ? 14 + r() * 16 : 9 + r() * 8, w: pine ? 7 + r() * 5 : 6 + r() * 5, pine });
+    }
+  }
+  const c = g.ctx;
+  const dark = '#140a0a';
+  for (const t of trees) {
+    if (t.pine) {
+      // a fir: three stacked tiers
+      for (let k = 0; k < 3; k++) {
+        const top = t.base - t.h + (k * t.h) / 4;
+        const half = (t.w / 2) * (0.55 + k * 0.25);
+        g.poly([[t.x, top], [t.x + half, top + t.h * 0.42], [t.x - half, top + t.h * 0.42]], dark);
+      }
+    } else {
+      g.circle(t.x, t.base - t.h * 0.6, t.w * 0.6, dark);
+      g.circle(t.x - t.w * 0.35, t.base - t.h * 0.35, t.w * 0.45, dark);
+      g.circle(t.x + t.w * 0.4, t.base - t.h * 0.4, t.w * 0.45, dark);
+    }
+  }
+  c.fillStyle = dark;
+  c.fillRect(-8, 184, W + 16, H - 184 + 8);
+}
+
+// ---------------------------------------------------------------- the Apache, head-on
+
+type Ctx = CanvasRenderingContext2D;
+
+function vgrad(c: Ctx, bottom: number, top: number, stops: [number, string][]) {
+  const gr = c.createLinearGradient(0, top, 0, bottom);
+  for (const [o, col] of stops) gr.addColorStop(o, col);
+  return gr;
+}
+
+function bodyGrad(c: Ctx, bottom: number, top: number) {
+  return vgrad(c, bottom, top, [[0, C.bodyHi], [0.35, C.body], [1, C.bodyLo]]);
+}
+
+function rrect(c: Ctx, x0: number, y0: number, x1: number, y1: number, r: number, fill: string | CanvasGradient) {
+  c.beginPath();
+  c.roundRect(Math.min(x0, x1), y0, Math.abs(x1 - x0), y1 - y0, r);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function poly(c: Ctx, pts: [number, number][], fill: string | CanvasGradient) {
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.closePath();
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function disc(c: Ctx, x: number, y: number, r: number, fill: string | CanvasGradient) {
+  c.beginPath();
+  c.arc(x, y, r, 0, TAU);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function stroke(c: Ctx, pts: [number, number][], color: string, width: number) {
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.stroke();
+}
+
+function rotor(c: Ctx, angle: number) {
+  const HUB = 3.88;
+  const R = 7.3;
+  c.fillStyle = 'rgba(28,18,16,0.2)';
+  c.beginPath();
+  c.ellipse(0, HUB, R, 0.09, 0, 0, TAU);
+  c.fill();
+  // four blades, each with two fading copies behind it for the blur of their turn
+  for (let k = 0; k < 4; k++) {
+    for (let ghost = 2; ghost >= 0; ghost--) {
+      const a = angle + (k * Math.PI) / 2 - ghost * 0.14;
+      c.strokeStyle = ghost ? `rgba(22,22,20,${0.32 / ghost})` : '#1a1b18';
+      c.lineWidth = 0.07;
+      c.beginPath();
+      c.moveTo(0, HUB);
+      c.lineTo(Math.cos(a) * R, HUB + Math.sin(a) * 0.09);
+      c.stroke();
+    }
+  }
+  // mast, swashplate and hub
+  rrect(c, -0.09, 3.3, 0.09, 3.84, 0.02, vgrad(c, 3.3, 3.84, [[0, C.metalHi], [1, C.metalLo]]));
+  rrect(c, -0.22, 3.52, 0.22, 3.6, 0.02, C.metal);
+  rrect(c, -0.36, 3.79, 0.36, 3.98, 0.05, vgrad(c, 3.79, 3.98, [[0, C.metalHi], [0.5, C.metal], [1, C.metalLo]]));
+  for (const s of [-1, 1]) stroke(c, [[s * 0.2, 3.6], [s * 0.26, 3.8]], C.metalLo, 0.03);
+}
+
+function engines(c: Ctx) {
+  // the fairing over the rotor drive, between the engines
+  poly(c, [[-0.44, 2.95], [0.44, 2.95], [0.3, 3.4], [-0.3, 3.4]], bodyGrad(c, 2.95, 3.4));
+  for (const s of [-1, 1]) {
+    rrect(c, s * 0.42, 2.36, s * 1.22, 3.22, 0.22, bodyGrad(c, 2.36, 3.22));
+    const x = s * 0.83;
+    const y = 2.8;
+    disc(c, x, y, 0.31, C.metalHi);
+    const inside = c.createRadialGradient(x - s * 0.06, y + 0.06, 0.02, x, y, 0.28);
+    inside.addColorStop(0, '#2c2a26');
+    inside.addColorStop(1, '#050505');
+    disc(c, x, y, 0.28, inside);
+    for (let k = 0; k < 6; k++) {
+      const a = (k * TAU) / 6 + 0.3;
+      stroke(c, [[x + Math.cos(a) * 0.09, y + Math.sin(a) * 0.09], [x + Math.cos(a) * 0.26, y + Math.sin(a) * 0.26]], '#1c1c1a', 0.025);
+    }
+    disc(c, x, y, 0.1, vgrad(c, y - 0.1, y + 0.1, [[0, C.metalHi], [1, C.metalLo]]));
+    // the sunset catching the top of the cowling
+    c.beginPath();
+    c.arc(x, y, 0.31, 0.25 * Math.PI, 0.75 * Math.PI);
+    c.strokeStyle = C.rim;
+    c.lineWidth = 0.025;
+    c.stroke();
+    stroke(c, [[s * 0.55, 3.21], [s * 1.08, 3.21]], C.rim, 0.025);
+  }
+}
+
+function fuselage(c: Ctx) {
+  // the avionics bays along both sides, then the narrow body over them
+  rrect(c, -0.98, 0.98, 0.98, 1.86, 0.2, bodyGrad(c, 0.98, 1.86));
+  stroke(c, [[-0.8, 1.85], [0.8, 1.85]], C.rim, 0.022);
+  for (const s of [-1, 1]) {
+    // access doors on the bays
+    c.strokeStyle = 'rgba(10,12,8,0.55)';
+    c.lineWidth = 0.018;
+    c.strokeRect(s > 0 ? 0.6 : -0.9, 1.12, 0.3, 0.55);
+    stroke(c, [[s * 0.75, 1.0], [s * 0.75, 1.1]], 'rgba(10,12,8,0.55)', 0.018);
+  }
+  rrect(c, -0.52, 0.84, 0.52, 3.3, 0.18, bodyGrad(c, 0.84, 3.3));
+  for (const s of [-1, 1]) stroke(c, [[s * 0.52, 1.0], [s * 0.52, 3.1]], C.edge, 0.02);
+  stroke(c, [[-0.5, 1.92], [0.5, 1.92]], 'rgba(10,12,8,0.6)', 0.018);
+}
+
+function wings(c: Ctx) {
+  for (const s of [-1, 1]) {
+    poly(c, [[s * 0.9, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.9, 1.96]], bodyGrad(c, 1.74, 1.96));
+    stroke(c, [[s * 0.95, 1.955], [s * 2.56, 1.9]], C.rim, 0.02);
+    rrect(c, s * 2.54, 1.62, s * 2.66, 1.96, 0.02, C.metalLo);
+    // pylons
+    for (const x of [1.45, 2.3]) rrect(c, s * x - 0.06, 1.5, s * x + 0.06, 1.76, 0.02, C.metalLo);
+  }
+}
+
+/** A missile seen nose-on, `r` its body radius, at the origin of a round, y-down space. */
+export function missileFace(c: Ctx, r: number, spin: number) {
+  // the long tail wings, then the body, the small canards and the seeker dome
+  for (let k = 0; k < 4; k++) {
+    const a = spin + Math.PI / 4 + (k * Math.PI) / 2;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    const w = r * 0.13;
+    poly(c, [[ux * r * 0.8 - uy * w, uy * r * 0.8 + ux * w], [ux * r * 2.05 - uy * w * 0.6, uy * r * 2.05 + ux * w * 0.6], [ux * r * 2.05 + uy * w * 0.6, uy * r * 2.05 - ux * w * 0.6], [ux * r * 0.8 + uy * w, uy * r * 0.8 - ux * w]], C.missileLo);
+  }
+  const body = c.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.1, 0, 0, r);
+  body.addColorStop(0, C.missileHi);
+  body.addColorStop(0.6, C.missile);
+  body.addColorStop(1, C.missileLo);
+  disc(c, 0, 0, r, body);
+  for (let k = 0; k < 4; k++) {
+    const a = spin + Math.PI / 4 + (k * Math.PI) / 2;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    const w = r * 0.1;
+    poly(c, [[ux * r * 0.85 - uy * w, uy * r * 0.85 + ux * w], [ux * r * 1.45 - uy * w * 0.5, uy * r * 1.45 + ux * w * 0.5], [ux * r * 1.45 + uy * w * 0.5, uy * r * 1.45 - ux * w * 0.5], [ux * r * 0.85 + uy * w, uy * r * 0.85 - ux * w]], C.missile);
+  }
+  const dome = c.createRadialGradient(-r * 0.2, -r * 0.22, r * 0.05, 0, 0, r * 0.62);
+  dome.addColorStop(0, '#6a8494');
+  dome.addColorStop(0.5, '#22323c');
+  dome.addColorStop(1, '#070b0e');
+  disc(c, 0, 0, r * 0.62, dome);
+  c.beginPath();
+  c.arc(0, 0, r * 0.62, 0, TAU);
+  c.strokeStyle = C.missileLo;
+  c.lineWidth = r * 0.08;
+  c.stroke();
+  disc(c, -r * 0.2, -r * 0.24, r * 0.12, 'rgba(255,240,220,0.85)');
+}
+
+function stores(c: Ctx, p: HeliPose) {
+  for (const s of [-1, 1] as const) {
+    // Hellfire launcher: four rails, two by two
+    const x0 = s * 1.45;
+    rrect(c, x0 - 0.05, 0.82, x0 + 0.05, 1.52, 0.02, C.metalLo);
+    rrect(c, x0 - 0.28, 1.19, x0 + 0.28, 1.24, 0.01, C.metal);
+    rrect(c, x0 - 0.28, 0.86, x0 + 0.28, 0.91, 0.01, C.metal);
+    for (const dx of [-0.19, 0.19]) {
+      for (const y of [1.27, 0.94]) {
+        const inner = Math.sign(dx) === -s && y < 1;
+        if (inner && (s < 0 ? p.firedL : p.firedR)) continue;
+        c.save();
+        c.translate(x0 + dx, y);
+        c.scale(1, -1);
+        missileFace(c, 0.09, 0);
+        c.restore();
+      }
+    }
+    // rocket pod: nineteen tubes in a hexagon
+    const px = s * 2.3;
+    const py = 1.3;
+    disc(c, px, py, 0.22, vgrad(c, py - 0.22, py + 0.22, [[0, C.podHi], [1, C.pod]]));
+    disc(c, px, py, 0.19, '#2a2f20');
+    const rows = [3, 4, 5, 4, 3];
+    rows.forEach((n, i) => {
+      const y = py + (2 - i) * 0.068;
+      for (let k = 0; k < n; k++) disc(c, px + (k - (n - 1) / 2) * 0.075, y, 0.026, C.tube);
+    });
+    stroke(c, [[px - 0.12, py + 0.2], [px + 0.12, py + 0.2]], C.rim, 0.02);
+  }
+}
+
+function pane(c: Ctx, pts: [number, number][], top: number, bottom: number) {
+  poly(c, pts, vgrad(c, bottom, top, [[0, C.glassTop], [1, C.glassBot]]));
+  // the sunset reflected in the glass, as a slanted band
+  c.save();
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.closePath();
+  c.clip();
+  const h = top - bottom;
+  poly(c, [[-1, bottom + h * 0.15], [1, bottom + h * 0.55], [1, bottom + h * 0.8], [-1, bottom + h * 0.4]], C.glassSun);
+  c.restore();
+}
+
+function canopies(c: Ctx) {
+  // the pilot sits behind and higher, so his windscreen shows over the gunner's
+  poly(c, [[-0.45, 2.48], [0.45, 2.48], [0.34, 3.2], [-0.34, 3.2]], C.edge);
+  pane(c, [[-0.4, 2.54], [-0.035, 2.54], [-0.035, 3.14], [-0.3, 3.14]], 3.14, 2.54);
+  pane(c, [[0.035, 2.54], [0.4, 2.54], [0.3, 3.14], [0.035, 3.14]], 3.14, 2.54);
+  poly(c, [[-0.51, 1.97], [0.51, 1.97], [0.46, 2.47], [-0.46, 2.47]], C.edge);
+  pane(c, [[-0.46, 2.02], [-0.035, 2.02], [-0.035, 2.42], [-0.42, 2.42]], 2.42, 2.02);
+  pane(c, [[0.035, 2.02], [0.46, 2.02], [0.42, 2.42], [0.035, 2.42]], 2.42, 2.02);
+  stroke(c, [[-0.34, 3.2], [0.34, 3.2]], C.rim, 0.022);
+  // wire cutter on the gunner's canopy
+  stroke(c, [[0, 2.47], [0, 2.8]], C.metalHi, 0.03);
+}
+
+function sensors(c: Ctx) {
+  // night vision turret above, target sight below, both on the nose
+  disc(c, 0, 1.86, 0.15, bodyGrad(c, 1.71, 2.01));
+  rrect(c, -0.075, 1.8, 0.075, 1.92, 0.02, C.glassBot);
+  rrect(c, -0.34, 1.1, 0.34, 1.7, 0.13, bodyGrad(c, 1.1, 1.7));
+  rrect(c, -0.28, 1.2, -0.07, 1.58, 0.03, vgrad(c, 1.2, 1.58, [[0, C.glassTop], [1, C.glassBot]]));
+  rrect(c, 0.07, 1.2, 0.28, 1.58, 0.03, vgrad(c, 1.2, 1.58, [[0, C.glassTop], [1, C.glassBot]]));
+  disc(c, 0.175, 1.39, 0.07, '#05080a');
+  c.beginPath();
+  c.arc(0.175, 1.39, 0.07, 0, TAU);
+  c.strokeStyle = C.metalHi;
+  c.lineWidth = 0.015;
+  c.stroke();
+  disc(c, -0.22, 1.5, 0.025, 'rgba(255,220,180,0.8)');
+  stroke(c, [[-0.24, 1.69], [0.24, 1.69]], C.rim, 0.02);
+  // wire cutter under the chin
+  stroke(c, [[0, 1.1], [0, 0.9]], C.metalHi, 0.03);
+}
+
+/** A ring of radius `r` facing along the gun, `s` metres out: round end-on, a sliver side-on. */
+function gunRing(c: Ctx, p: HeliPose, s: number, r: number, fill: string | CanvasGradient) {
+  const d = gunDir(p);
+  const [x, y] = alongGun(p, s);
+  c.beginPath();
+  c.ellipse(x, y, Math.max(0.002, r * Math.abs(d[2])), r, Math.atan2(d[1], d[0]), 0, TAU);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+/** A length of the gun, `s0` to `s1` metres out, as a cylinder of radius `r` seen from in front. */
+function gunTube(c: Ctx, p: HeliPose, s0: number, s1: number, r: number, color: string) {
+  const a = alongGun(p, s0);
+  const b = alongGun(p, s1);
+  c.beginPath();
+  c.moveTo(a[0], a[1]);
+  c.lineTo(b[0], b[1]);
+  c.strokeStyle = color;
+  c.lineWidth = r * 2;
+  c.lineCap = 'butt';
+  c.stroke();
+}
+
+/**
+ * The M230 chain gun in its turret under the chin, drawn from its real shape turned in 3D: a
+ * boxy receiver in the cradle, a long thin barrel and the muzzle brake. Pointed at the viewer
+ * it is a set of rings; turned away the barrel shows its length.
+ */
+function gun(c: Ctx, p: HeliPose) {
+  // the turret ring under the fuselage and the yoke the gun hangs from
+  c.beginPath();
+  c.ellipse(GUN[0], GUN[1] + 0.11, 0.21, 0.06, 0, 0, TAU);
+  c.fillStyle = C.metalLo;
+  c.fill();
+  rrect(c, -0.11, GUN[1] - 0.04, 0.11, GUN[1] + 0.12, 0.03, vgrad(c, GUN[1] - 0.04, GUN[1] + 0.12, [[0, C.metal], [1, C.metalLo]]));
+  // the ammunition chute from the magazine, into the side of the receiver
+  const feed = alongGun(p, -0.05);
+  stroke(c, [[-0.28, 0.88], [feed[0] - 0.08, feed[1] + 0.02]], '#202219', 0.06);
+  const d = gunDir(p);
+  const towards = d[2] >= 0;
+  const receiver = () => {
+    gunRing(c, p, RECEIVER[0], 0.1, C.metalLo);
+    gunTube(c, p, RECEIVER[0], RECEIVER[1], 0.1, C.metal);
+    gunTube(c, p, RECEIVER[0], RECEIVER[1], 0.04, C.metalHi);
+    gunRing(c, p, RECEIVER[1], 0.1, vgrad(c, GUN[1] - 0.1, GUN[1] + 0.1, [[0, C.metalHi], [1, C.metal]]));
+  };
+  const barrel = () => {
+    gunTube(c, p, RECEIVER[1], BRAKE, 0.032, C.metalLo);
+    gunTube(c, p, BRAKE, MUZZLE, 0.05, C.metal);
+    gunRing(c, p, MUZZLE, 0.05, C.metalHi);
+    gunRing(c, p, MUZZLE, 0.022, '#000');
+  };
+  // the nearer end goes on top
+  if (towards) {
+    receiver();
+    barrel();
+  } else {
+    barrel();
+    receiver();
+  }
+}
+
+function gear(c: Ctx) {
+  for (const s of [-1, 1]) {
+    stroke(c, [[s * 0.7, 1.0], [s * 1.0, 0.33]], C.metalLo, 0.07);
+    stroke(c, [[s * 0.95, 1.0], [s * 1.02, 0.45]], C.metal, 0.045);
+    c.beginPath();
+    c.ellipse(s * 1.02, 0.3, 0.11, 0.3, 0, 0, TAU);
+    c.fillStyle = vgrad(c, 0, 0.6, [[0, C.tireHi], [0.4, C.tire], [1, '#050505']]);
+    c.fill();
+    c.beginPath();
+    c.ellipse(s * 1.02, 0.3, 0.05, 0.1, 0, 0, TAU);
+    c.fillStyle = C.metal;
+    c.fill();
+  }
+}
+
+/** The whole helicopter for one frame. */
+export function paintApache(g: Gfx, p: HeliPose) {
+  const c = g.ctx;
+  c.save();
+  c.translate(p.x, p.ground);
+  c.scale(M, -M / PIXEL_ASPECT);
+  rotor(c, p.rotor);
+  engines(c);
+  fuselage(c);
+  wings(c);
+  stores(c, p);
+  canopies(c);
+  sensors(c);
+  gun(c, p);
+  gear(c);
+  c.restore();
+}
+
+// ---------------------------------------------------------------- the title
+
+const TITLE = 'FORWARD EDGE';
+
+/** Heavy capitals for the title only: two-cell strokes, so they read big and bold. */
+const GLYPHS: Record<string, string[]> = {
+  F: ['######', '######', '##....', '#####.', '##....', '##....', '##....'],
+  O: ['.####.', '######', '##..##', '##..##', '##..##', '######', '.####.'],
+  R: ['#####.', '######', '##..##', '#####.', '####..', '##.##.', '##..##'],
+  W: ['##...##', '##...##', '##.#.##', '##.#.##', '#######', '###.###', '##...##'],
+  A: ['.####.', '######', '##..##', '######', '######', '##..##', '##..##'],
+  D: ['#####.', '######', '##..##', '##..##', '##..##', '######', '#####.'],
+  E: ['######', '######', '##....', '#####.', '##....', '######', '######'],
+  G: ['.#####', '######', '##....', '##.###', '##..##', '######', '.#####'],
+  ' ': ['...', '...', '...', '...', '...', '...', '...'],
+};
+
+export interface TitleLetter {
+  /** Lit cells of the glyph, [column, row]. */
+  cells: [number, number][];
+  /** Glyph width in cells, and its left edge and centre in logical pixels. */
+  w: number;
+  /** Which word of the title it is in, from 0. */
+  word: number;
+  x: number;
+  cx: number;
+  cy: number;
+}
+
+let layout: { letters: TitleLetter[]; cell: number; top: number; rows: number } | null = null;
+
+/** The title's letters (spaces left out), sized to fill the width of the screen. */
+export function titleLayout() {
+  if (layout) return layout;
+  const glyphs = [...TITLE].map((ch) => GLYPHS[ch]);
+  const gap = 1;
+  const units = glyphs.reduce((s, gl) => s + gl[0].length + gap, 0) - gap;
+  const cell = Math.min(4, 296 / units);
+  const rows = 7;
+  const top = 165;
+  let x = (W - units * cell) / 2;
+  const letters: TitleLetter[] = [];
+  let word = 0;
+  glyphs.forEach((gl, i) => {
+    const w = gl[0].length;
+    if (TITLE[i] === ' ') word++;
+    else {
+      const cells: [number, number][] = [];
+      gl.forEach((line, row) => [...line].forEach((ch, col) => ch === '#' && cells.push([col, row])));
+      letters.push({ cells, w, word, x, cx: x + (w * cell) / 2, cy: top + (rows * cell) / 2 });
+    }
+    x += (w + gap) * cell;
+  });
+  layout = { letters, cell, top, rows };
+  return layout;
+}
+
+/**
+ * The title in heavy yellow letters: `shown(i)` is how much of letter i is written, 0 to 1
+ * from the left; `hot(i)` whitens a letter just hit; `glint` is the x of a shine passing over.
+ */
+export function paintTitle(g: Gfx, shown: (i: number) => number, hot: (i: number) => number, glint: number | null) {
+  const c = g.ctx;
+  const { letters, cell, top, rows } = titleLayout();
+  const face = c.createLinearGradient(0, top, 0, top + rows * cell);
+  face.addColorStop(0, '#fff6b4');
+  face.addColorStop(0.45, '#ffd23c');
+  face.addColorStop(1, '#d4660f');
+  const visible: { L: TitleLetter; cells: [number, number][] }[] = [];
+  letters.forEach((L, i) => {
+    const f = shown(i);
+    if (f <= 0) return;
+    visible.push({ L, cells: f >= 1 ? L.cells : L.cells.filter(([col]) => col < f * L.w) });
+  });
+  const each = (fn: (x: number, y: number, L: TitleLetter, cells: Set<string>, col: number, row: number) => void) => {
+    for (const { L, cells } of visible) {
+      const set = new Set(cells.map(([a, b]) => `${a},${b}`));
+      for (const [col, row] of cells) fn(L.x + col * cell, top + row * cell, L, set, col, row);
+    }
+  };
+  c.fillStyle = 'rgba(0,0,0,0.6)';
+  each((x, y) => c.fillRect(x + 1.3, y + 1.5, cell, cell));
+  c.fillStyle = '#1c0a04';
+  each((x, y) => c.fillRect(x - 0.75, y - 0.75, cell + 1.5, cell + 1.5));
+  c.fillStyle = face;
+  // a little overlap, so no seams show between the cells
+  each((x, y) => c.fillRect(x - 0.15, y - 0.15, cell + 0.3, cell + 0.3));
+  c.fillStyle = 'rgba(255,255,232,0.9)';
+  each((x, y, _L, set, col, row) => {
+    if (!set.has(`${col},${row - 1}`)) c.fillRect(x, y, cell, cell * 0.22);
+  });
+  c.fillStyle = 'rgba(110,36,0,0.7)';
+  each((x, y, _L, set, col, row) => {
+    if (!set.has(`${col},${row + 1}`)) c.fillRect(x, y + cell * 0.78, cell, cell * 0.22);
+  });
+  letters.forEach((L, i) => {
+    const h = hot(i);
+    if (h <= 0 || shown(i) <= 0) return;
+    c.fillStyle = `rgba(255,255,255,${h})`;
+    for (const [col, row] of L.cells) if (col < shown(i) * L.w) c.fillRect(L.x + col * cell - 0.4, top + row * cell - 0.4, cell + 0.8, cell + 0.8);
+  });
+  if (glint === null) return;
+  c.save();
+  c.beginPath();
+  each((x, y) => c.rect(x, y, cell, cell));
+  c.clip();
+  const band = c.createLinearGradient(glint - 14, 0, glint + 14, 0);
+  band.addColorStop(0, 'rgba(255,255,255,0)');
+  band.addColorStop(0.5, 'rgba(255,255,255,0.85)');
+  band.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = band;
+  c.fillRect(glint - 30, top, 60, rows * cell);
+  c.restore();
+}
+
+// ---------------------------------------------------------------- fire
+
+/** A ragged star of flame at the muzzle; `seed` picks its shape. */
+export function paintMuzzleFlash(g: Gfx, x: number, y: number, size: number, seed: number) {
+  const c = g.ctx;
+  const r = rng(seed);
+  const glow = c.createRadialGradient(x, y, 0, x, y, size * 2.2);
+  glow.addColorStop(0, 'rgba(255,240,180,0.9)');
+  glow.addColorStop(1, 'rgba(255,160,60,0)');
+  c.fillStyle = glow;
+  c.fillRect(x - size * 2.5, y - size * 2.5, size * 5, size * 5);
+  const pts: [number, number][] = [];
+  const n = 7;
+  const a0 = r() * TAU;
+  for (let k = 0; k < n * 2; k++) {
+    const a = a0 + (k * Math.PI) / n;
+    const d = k % 2 ? size * (0.3 + r() * 0.2) : size * (0.8 + r() * 0.7);
+    pts.push([x + Math.cos(a) * d, y + (Math.sin(a) * d) / PIXEL_ASPECT]);
+  }
+  g.poly(pts, '#ffe680');
+  g.circle(x, y, size * 0.35, '#ffffff');
+}
+
+/** Sparks thrown off where a round strikes, `age` seconds after. */
+export function paintSparks(g: Gfx, x: number, y: number, age: number, seed: number) {
+  const life = 0.22;
+  if (age < 0 || age > life) return;
+  const r = rng(seed);
+  const k = age / life;
+  if (age < 0.05) g.circle(x, y, 4 - age * 40, 'rgba(255,255,220,0.9)');
+  for (let i = 0; i < 9; i++) {
+    const a = r() * TAU;
+    const v = 18 + r() * 34;
+    const d0 = v * age;
+    const d1 = v * Math.max(0, age - 0.035);
+    const fall = 60 * age * age;
+    const col = k < 0.5 ? '#fff4b0' : '#ffa040';
+    g.line(x + Math.cos(a) * d1, y + Math.sin(a) * d1 / PIXEL_ASPECT + fall * 0.6, x + Math.cos(a) * d0, y + Math.sin(a) * d0 / PIXEL_ASPECT + fall, col, 0.7);
+  }
+}
+
+/** A spent case dropping from the gun, `age` seconds after its round, tumbling as it falls. */
+export function paintCase(g: Gfx, x: number, y: number, age: number, seed: number) {
+  if (age < 0 || age > 1) return;
+  const r = rng(seed);
+  const vx = (r() - 0.5) * 30;
+  const px = x + vx * age;
+  const py = y + 6 * age + 0.5 * ((9.8 * M) / PIXEL_ASPECT) * age * age;
+  const flat = Math.floor(age * 24 + r() * 4) % 2 === 0;
+  g.rect(px, py, flat ? 1.8 : 0.8, flat ? 0.7 : 1.5, '#e8b850');
+}
+
+/** A 30 mm round bursting on the title, `age` seconds after: a flash, sparks and a puff of smoke. */
+export function paintImpact(g: Gfx, x: number, y: number, age: number, seed: number) {
+  if (age < 0) return;
+  if (age < 0.9) g.circle(x + age * 2, y - age * 9, 2 + age * 9, `rgba(70,56,48,${0.5 * (1 - age / 0.9)})`);
+  if (age < 0.07) {
+    const c = g.ctx;
+    const rad = 7 * (1 - age / 0.07) + 2;
+    const glow = c.createRadialGradient(x, y, 0, x, y, rad);
+    glow.addColorStop(0, 'rgba(255,255,230,1)');
+    glow.addColorStop(0.5, 'rgba(255,190,80,0.8)');
+    glow.addColorStop(1, 'rgba(255,120,40,0)');
+    c.fillStyle = glow;
+    c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  paintSparks(g, x, y, age, seed);
+}
+
+/** The flash and puff of a missile leaving its rail, `age` seconds after. */
+export function paintLaunch(g: Gfx, x: number, y: number, age: number) {
+  if (age < 0 || age > 1.2) return;
+  const c = g.ctx;
+  // white smoke that billows and thins
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.9;
+    const d = age * (6 + i * 2);
+    const rad = 3 + age * (10 + i * 3);
+    g.circle(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.5 - age * 4, rad, `rgba(230,214,200,${0.35 * (1 - age / 1.2)})`);
+  }
+  if (age < 0.14) {
+    const s = 14 * (1 - age / 0.14);
+    const glow = c.createRadialGradient(x, y, 0, x, y, s);
+    glow.addColorStop(0, 'rgba(255,255,230,1)');
+    glow.addColorStop(0.4, 'rgba(255,200,90,0.8)');
+    glow.addColorStop(1, 'rgba(255,120,40,0)');
+    c.fillStyle = glow;
+    c.fillRect(x - s, y - s, s * 2, s * 2);
+  }
+}
+
+/** How much a missile flying at the viewer has grown at `u` (0 at launch, 1 at the lens). */
+const GROW = 24;
+export function missileScale(u: number): number {
+  return 1 / (1 - (1 - 1 / GROW) * clamp(u, 0, 1));
+}
+
+/** A Hellfire flying from `from` straight at the viewer, ending big at `to`, with its smoke. */
+export function paintIncoming(g: Gfx, from: [number, number], to: [number, number], u: number, spin: number) {
+  if (u < 0 || u >= 1) return;
+  const c = g.ctx;
+  const at = (k: number): [number, number, number] => {
+    const s = missileScale(k);
+    const f = (s - 1) / (GROW - 1);
+    return [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f, s];
+  };
+  // the smoke behind it: older puffs are further away and smaller
+  for (let i = 0; i < 18; i++) {
+    const k = (u * i) / 18;
+    const [x, y, s] = at(k);
+    g.circle(x, y, 2.2 * s, `rgba(220,200,186,${0.18 + 0.2 * (i / 18)})`);
+  }
+  const [x, y, s] = at(u);
+  const r = 3.6 * s;
+  // the motor's glow round the edge of the body
+  const glow = c.createRadialGradient(x, y, r * 0.8, x, y, r * 1.9);
+  glow.addColorStop(0, 'rgba(255,230,160,0.9)');
+  glow.addColorStop(1, 'rgba(255,140,50,0)');
+  c.fillStyle = glow;
+  c.beginPath();
+  c.ellipse(x, y, r * 1.9, (r * 1.9) / PIXEL_ASPECT, 0, 0, TAU);
+  c.fill();
+  c.save();
+  c.translate(x, y);
+  c.scale(1, 1 / PIXEL_ASPECT);
+  missileFace(c, r, spin);
+  c.restore();
+}
+
+/** The fireball where a Hellfire meets the viewer, `age` seconds after; it soon fills the screen. */
+export function paintBlast(g: Gfx, x: number, y: number, age: number, seed: number) {
+  if (age < 0) return;
+  const c = g.ctx;
+  const r = rng(seed);
+  // lobes of flame boiling outwards and up; the oldest have cooled to red and smoke
+  const puffs: { x: number; y: number; rad: number; heat: number }[] = [];
+  for (let i = 0; i < 60; i++) {
+    const delay = r() * 0.35;
+    const a = r() * TAU;
+    const dist = 10 + r() * 165;
+    const size = 28 + r() * 80;
+    const rise = 8 + r() * 22;
+    const t = age - delay;
+    if (t < 0) continue;
+    const grow = 1 - Math.exp(-t / 0.2);
+    puffs.push({ x: x + Math.cos(a) * dist * grow, y: y + (Math.sin(a) * dist * grow) / PIXEL_ASPECT - t * rise, rad: 5 + size * grow, heat: (t / 0.6) * (0.6 + (dist / 165) * 0.8) });
+  }
+  puffs.sort((a, b) => b.heat - a.heat);
+  for (const p of puffs) {
+    const [core, mid, rim] = p.heat < 0.12 ? ['#ffffff', '#fff4c4', '#ffc850']
+      : p.heat < 0.3 ? ['#fff2b0', '#ffb232', '#c85412']
+        : p.heat < 0.55 ? ['#ffc04c', '#e86a1a', '#88280c']
+          : p.heat < 0.85 ? ['#e8601c', '#a8320e', '#4a140a']
+            : ['#7a2c14', '#4a1c10', '#1e0c08'];
+    const gr = c.createRadialGradient(p.x, p.y, p.rad * 0.05, p.x, p.y, p.rad);
+    gr.addColorStop(0, core);
+    gr.addColorStop(0.5, mid);
+    gr.addColorStop(0.88, rim);
+    gr.addColorStop(1, `${rim}00`);
+    c.fillStyle = gr;
+    c.beginPath();
+    c.ellipse(p.x, p.y, p.rad, p.rad / PIXEL_ASPECT, 0, 0, TAU);
+    c.fill();
+  }
+  // burning fragments flung out
+  const f = rng(seed + 1);
+  if (age < 0.7) {
+    for (let i = 0; i < 22; i++) {
+      const a = f() * TAU;
+      const v = 160 + f() * 260;
+      const d0 = v * age;
+      const d1 = v * Math.max(0, age - 0.06);
+      g.line(x + Math.cos(a) * d1, y + (Math.sin(a) * d1) / PIXEL_ASPECT, x + Math.cos(a) * d0, y + (Math.sin(a) * d0) / PIXEL_ASPECT, '#fff0a8', 1.3);
+    }
+  }
+  // the first instant: a hard white flash
+  if (age < 0.12) {
+    const k = age / 0.12;
+    const rad = 30 + k * 110;
+    const gr = c.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, `rgba(255,255,255,${1 - k * 0.5})`);
+    gr.addColorStop(1, 'rgba(255,255,240,0)');
+    c.fillStyle = gr;
+    c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+}
