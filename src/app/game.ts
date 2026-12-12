@@ -14,6 +14,8 @@ import { createWingman, orderWing, ORDER_NAMES, WING_CALLSIGN, WING_ORDERS } fro
 import type { HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
+import { actionFor, withKeys } from './keybinds';
+import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
 import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
@@ -164,6 +166,10 @@ export class Game {
   /** Radio chatter (chatter.ts) and the last messages, for the pause card's radio page. */
   private chat: ChatState = createChat(Math.random);
   private radioLog: { t: number; msg: string }[] = [];
+  /** Mouse flying: the virtual cyclic the captured mouse moves. */
+  private mouseStick: MouseStick = newMouseStick();
+  /** The mouse flying prompt has been given this flight. */
+  private mouseTold = false;
   /** When the wingman's order menu was opened (it takes a number for a few seconds). */
   private wingMenuAt = -99;
   /** Fuel at take-off, for the bingo call. */
@@ -176,6 +182,8 @@ export class Game {
     readonly mission: Mission,
     private loadout: Loadout,
     private onDone: (r: FlightReport) => void,
+    /** Open the KEYS page from the pause card; it comes back to this flight. */
+    private onKeys?: (back: Game) => void,
   ) {
     this.world = ctx.world;
     this.night = mission.night;
@@ -201,8 +209,14 @@ export class Game {
   }
 
   /** A prompt naming the key, or the pad button when the pad is in use. */
+  /** A prompt naming keys or pad buttons; {Code} in the key form becomes the key bound to that action. */
   private hint(key: string, pad: string): string {
-    return this.input.padActive ? pad : key;
+    return this.input.padActive ? pad : withKeys(this.settings.keys, key);
+  }
+
+  /** An action's key is held down, by its binding. */
+  private held(code: string): boolean {
+    return this.input.held(code, this.settings.keys);
   }
 
   /** Pad Y: height hold in the air; on the ground the next start-up step, or shut-down. */
@@ -298,6 +312,7 @@ export class Game {
     this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
     this.combat.wing = this.settings.wingman && !this.training ? createWingman(this.world, this.heli) : null;
     this.wingMenuAt = -99;
+    this.mouseTold = false;
     this.combat.react.on = this.settings.enemyReactions;
     this.combat.react.wind = [this.env.windX, this.env.windZ];
     this.hover = null;
@@ -306,10 +321,12 @@ export class Game {
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
     this.flown = false;
-    this.radio(this.hint('PRESS 1 AND 2 TO START ENGINES', 'PRESS Y TO START ENGINES'));
+    this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES'));
   }
 
   private radio(msg: string) {
+    // {Code} tokens name the key bound to that action now
+    msg = withKeys(this.settings.keys, msg);
     this.message = msg;
     this.messageAt = this.heli.time;
     this.radioLog.push({ t: this.heli.time, msg });
@@ -339,6 +356,8 @@ export class Game {
     for (const key of this.input.takeKeys()) {
       const { char, shift } = key;
       let code = key.code;
+      // in flight a key does the action it is bound to (keybinds.ts); pad and mouse buttons already name theirs
+      if (!key.direct && (this.mode === 'flying' || this.mode === 'map')) code = actionFor(this.settings.keys, code);
       this.sound.start();
       if (code === 'PadWeapon') code = this.padWeapon();
       if (code === 'PadY') {
@@ -361,7 +380,8 @@ export class Game {
           this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${i + 1} ${ORDER_NAMES[o]}`).join(' ')}`);
           continue;
         }
-        const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(code);
+        // the number keys as they are, whatever the flight actions on them were moved to
+        const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(key.code);
         if (n >= 0 && this.heli.time - this.wingMenuAt < WING_MENU_TIME) {
           this.wingMenuAt = -99;
           const before = this.combat.alertAt;
@@ -393,13 +413,13 @@ export class Game {
         this.settings.sound = !this.settings.sound;
         this.sound.setEnabled(this.settings.sound);
         this.save();
-        this.radio(this.settings.sound ? 'SOUND ON' : 'SOUND OFF. V TURNS IT ON');
+        this.radio(this.settings.sound ? 'SOUND ON' : 'SOUND OFF. {KeyV} TURNS IT ON');
         continue;
       }
       if (code === 'KeyY') {
         this.settings.nightVision = !this.settings.nightVision;
         this.save();
-        if (this.night) this.radio(this.settings.nightVision ? 'NIGHT VISION ON' : 'NIGHT VISION OFF. Y TURNS IT ON');
+        if (this.night) this.radio(this.settings.nightVision ? 'NIGHT VISION ON' : 'NIGHT VISION OFF. {KeyY} TURNS IT ON');
         continue;
       }
       if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {
@@ -419,6 +439,10 @@ export class Game {
             if (!this.settings.voice) hush();
           }
           else if (code === 'KeyS') this.pausePage = (this.pausePage + 1) % PAUSE_PAGES;
+          else if (code === 'KeyC' && this.onKeys) {
+            this.onKeys(this);
+            return;
+          }
           else if (code === 'KeyN') {
             this.ending = 'abort';
             this.onDone(this.report());
@@ -470,11 +494,20 @@ export class Game {
         if (this.done) return;
         continue;
       }
-      if (this.mode === 'flying' && this.look === 0 && !this.settings.hud) {
+      const onMfd = this.look === 0 && !this.settings.hud && x >= MFD_TITLE.x && x <= MFD_TITLE.x + MFD_TITLE.w && y >= MFD_TITLE.y && y <= MFD_SCREEN.y + MFD_SCREEN.h;
+      if (this.mode === 'flying' && onMfd) {
         // a click on the centre screen or its title line turns the page
-        if (x >= MFD_TITLE.x && x <= MFD_TITLE.x + MFD_TITLE.w && y >= MFD_TITLE.y && y <= MFD_SCREEN.y + MFD_SCREEN.h) this.cycleCrt(1);
+        this.cycleCrt(1);
         continue;
       }
+      if (this.mode === 'flying' && this.settings.mouseFlight) {
+        // anywhere else: the mouse takes the cyclic (Esc lets it go)
+        this.input.lock();
+        if (!this.mouseTold) this.radio('MOUSE FLYING. WHEEL: COLLECTIVE. CLICK: LOCK, FIRE. ESC: LET GO');
+        this.mouseTold = true;
+        continue;
+      }
+      if (this.mode === 'flying') continue;
       if (this.mode !== 'map') continue;
       const v = sectorView();
       if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
@@ -515,7 +548,7 @@ export class Game {
       this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
     } else if (code === 'Digit4' || code === 'Escape') {
       this.mode = 'flying';
-      this.radio(this.hint('PRESS 1 AND 2 TO START ENGINES', 'PRESS Y TO START ENGINES'));
+      this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES'));
     } else if (code === 'Digit5') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';
@@ -572,6 +605,7 @@ export class Game {
       this.input.padConnected = null;
     }
     this.handleKeys();
+    this.stepMouse(dt);
     this.flash = Math.max(0, this.flash - dt * 1.5);
     this.clock += dt;
     if (this.mode === 'ended') this.endTimer += dt;
@@ -584,10 +618,10 @@ export class Game {
     if (this.mode === 'map') {
       const sp = 1500 * dt;
       const i = this.input;
-      if (i.held('ArrowLeft')) this.insX -= sp;
-      if (i.held('ArrowRight')) this.insX += sp;
-      if (i.held('ArrowUp')) this.insZ -= sp;
-      if (i.held('ArrowDown')) this.insZ += sp;
+      if (this.held('ArrowLeft')) this.insX -= sp;
+      if (this.held('ArrowRight')) this.insX += sp;
+      if (this.held('ArrowUp')) this.insZ -= sp;
+      if (this.held('ArrowDown')) this.insZ += sp;
       // and with the pad's right stick
       this.insX += i.axes.cyclicX * sp;
       this.insZ -= i.axes.cyclicY * sp;
@@ -612,17 +646,36 @@ export class Game {
     this.sound.warning(this.mode === 'flying' && (this.warnings().missile || terrainWarning(this.world, this.heli)));
   }
 
+  /** Mouse flying: the captured mouse moves the virtual stick; anything else lets the mouse go. */
+  private stepMouse(dt: number) {
+    const i = this.input;
+    if (!this.settings.mouseFlight || this.mode !== 'flying') {
+      i.unlock();
+      this.mouseStick = newMouseStick();
+      return;
+    }
+    if (!i.locked) {
+      // Esc gave the mouse back: the stick centres
+      this.mouseStick = newMouseStick();
+      return;
+    }
+    const [dx, dy] = i.takeMouseMove();
+    this.mouseStick = stepMouseStick(this.mouseStick, dx, dy, dt, this.settings.mouseInvert);
+  }
+
   private controls(edges: string[]) {
     const c = noControls();
     const i = this.input;
     if (this.mode === 'flying') {
-      c.stickY = mixAxis((i.held('ArrowUp') ? 1 : 0) - (i.held('ArrowDown') ? 1 : 0), i.axes.cyclicY);
-      c.stickX = mixAxis((i.held('ArrowRight') ? 1 : 0) - (i.held('ArrowLeft') ? 1 : 0), i.axes.cyclicX);
+      // the pad's stick and the mouse's virtual one add up; a held key wins
+      const m = this.mouseStick;
+      c.stickY = mixAxis((this.held('ArrowUp') ? 1 : 0) - (this.held('ArrowDown') ? 1 : 0), clamp(i.axes.cyclicY + m.y, -1, 1));
+      c.stickX = mixAxis((this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0), clamp(i.axes.cyclicX + m.x, -1, 1));
     }
     const rate = i.shift ? COLLECTIVE_FAST : COLLECTIVE_SLOW;
-    const keyLever = (i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0);
+    const keyLever = (this.held('KeyW') ? 1 : 0) - (this.held('KeyS') ? 1 : 0);
     c.collective = keyLever !== 0 ? keyLever * rate * STEP : collectiveRate(i.axes.collective, COLLECTIVE_FAST) * STEP;
-    if (this.mode === 'flying') c.pedalHold = mixAxis((i.held('KeyD') ? 1 : 0) - (i.held('KeyA') ? 1 : 0), i.axes.pedal);
+    if (this.mode === 'flying') c.pedalHold = mixAxis((this.held('KeyD') ? 1 : 0) - (this.held('KeyA') ? 1 : 0), i.axes.pedal);
     for (const code of edges) {
       if (code === 'KeyA') c.pedalLeft++;
       if (code === 'KeyD') c.pedalRight++;
@@ -642,7 +695,7 @@ export class Game {
       } else {
         // W and S set the height: a tap moves it 10 ft, holding the key runs it up or down
         const tap = edges.filter((e) => e === 'KeyW').length - edges.filter((e) => e === 'KeyS').length;
-        const run = mixAxis((i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0), i.axes.collective);
+        const run = mixAxis((this.held('KeyW') ? 1 : 0) - (this.held('KeyS') ? 1 : 0), i.axes.collective);
         nudgeHeightHold(this.heightHold, tap * 10 * FT + run * 12 * STEP);
         c.collective = heightHoldCollective(this.heightHold, this.world, h, this.settings, STEP);
       }
@@ -656,7 +709,7 @@ export class Game {
       } else {
         const was = this.hover.settled;
         Object.assign(c, hoverControls(this.hover, this.heli, this.settings, STEP));
-        if (!was && this.hover.settled) this.radio('HOVERING. ARROWS OR W S TAKE OVER');
+        if (!was && this.hover.settled) this.radio(this.hint('HOVERING. ARROWS OR {KeyW} {KeyS} TAKE OVER', 'HOVERING. A STICK TAKES OVER'));
       }
     }
     return c;
@@ -725,7 +778,7 @@ export class Game {
       h.roll = 0;
       h.vx = h.vy = h.vz = 0;
       this.flash = 0.6;
-      this.radio(this.hint('TRAINING: CRASH FORGIVEN. W TO LIFT OFF', 'TRAINING: CRASH FORGIVEN. LIFT OFF'));
+      this.radio(this.hint('TRAINING: CRASH FORGIVEN. {KeyW} TO LIFT OFF', 'TRAINING: CRASH FORGIVEN. LIFT OFF'));
     }
   }
 
@@ -764,15 +817,15 @@ export class Game {
     if (ev.liftoff && this.tutorial < 3) {
       this.tutorial = 3;
       this.liftoffAt = h.time;
-      this.radio(this.hint('ARROWS FLY. A D TAIL ROTOR. M FOR MAP', 'RIGHT STICK FLIES. BACK FOR MAP'));
+      this.radio(this.hint('ARROWS FLY. {KeyA} {KeyD} TAIL ROTOR. {KeyM} FOR MAP', 'RIGHT STICK FLIES. BACK FOR MAP'));
     }
     // tutorial prompts during start-up
     if (this.tutorial === 0 && h.eng[0] > 0.75 && h.eng[1] > 0.75) {
       this.tutorial = 1;
-      this.radio(this.hint('PRESS 3 TO ENGAGE ROTOR', 'PRESS Y TO ENGAGE ROTOR'));
+      this.radio(this.hint('PRESS {Digit3} TO ENGAGE ROTOR', 'PRESS Y TO ENGAGE ROTOR'));
     } else if (this.tutorial === 1 && h.rotorEngaged && h.rotor > 0.9) {
       this.tutorial = 2;
-      this.radio(this.hint('RAISE COLLECTIVE WITH W. SHIFT+W IS FAST', 'LEFT STICK UP RAISES COLLECTIVE'));
+      this.radio(this.hint('RAISE COLLECTIVE WITH {KeyW}. SHIFT+{KeyW} IS FAST', 'LEFT STICK UP RAISES COLLECTIVE'));
     }
     if (this.tutorial === 3 && h.time - this.liftoffAt > 10) {
       this.tutorial = 4;
@@ -783,12 +836,12 @@ export class Game {
     const team = this.combat.team;
     if (team && !team.scout && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. ${this.hint('G', 'L3')} FOR LASER`);
+      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. ${this.hint('{KeyG}', 'L3')} FOR LASER`);
     }
     // the scout reminds you once you are airborne
     if (team?.scout && !this.teamHailed && team.scout.mode === 'pad' && !h.onGround && h.agl > 15) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: SCOUT ON THE PAD. ${this.hint('J', 'R3')} TO SEND ME FORWARD`);
+      this.radio(`${team.callsign}: SCOUT ON THE PAD. ${this.hint('{KeyJ}', 'R3')} TO SEND ME FORWARD`);
     }
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
@@ -851,7 +904,7 @@ export class Game {
     const flying = this.mode === 'flying';
     const input: CombatInput = {
       firePressed: flying && edges.includes('Space'),
-      fireHeld: flying && this.input.held('Space'),
+      fireHeld: flying && this.held('Space'),
       nextTarget: flying && edges.includes('Tab') && !this.input.shift,
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       storeTarget: flying && edges.includes('KeyT'),
@@ -1084,11 +1137,22 @@ export class Game {
     };
     if (hud) drawHud(g, state);
     else drawCockpit(g, state);
+    if (this.mode === 'flying' && this.input.locked) {
+      // mouse flying: a small box with a cross where the mouse has put the stick
+      const m = this.mouseStick, bx = 294, by = 30, r = 10;
+      g.rect(bx - r, by - r, r * 2 + 1, 1, '#80f088');
+      g.rect(bx - r, by + r, r * 2 + 1, 1, '#80f088');
+      g.rect(bx - r, by - r, 1, r * 2 + 1, '#80f088');
+      g.rect(bx + r, by - r, 1, r * 2 + 1, '#80f088');
+      const cx = Math.round(bx + m.x * (r - 2)), cy = Math.round(by - m.y * (r - 2));
+      g.rect(cx - 2, cy, 5, 1, '#ffffff');
+      g.rect(cx, cy - 2, 1, 5, '#ffffff');
+    }
     if (this.mode === 'challenge') {
       drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
-    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak() });
+    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak(), keys: this.settings.keys });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';

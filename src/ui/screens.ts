@@ -12,6 +12,8 @@ import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './
 import { button, choiceRow, type Hits } from './widgets';
 import type { MapTroop } from './mapdraw';
 import { drawSectorPage, type MapObjective, type MapTeam, type MapWing } from './sectormap';
+import { keyFor, keyName, type Bindings } from '../app/keybinds';
+import { textWidth } from './font';
 
 export { drawObjectives, type MapObjective, type MapTeam } from './sectormap';
 
@@ -41,29 +43,33 @@ function cardBox(g: Gfx, x: number, y: number, w: number, h: number) {
 }
 
 /** The pause card's pages of keys; S steps through them and then the spotters page. */
-const KEY_PAGES: { title: string; keys: [string, string][] }[] = [
+/** A line of a keys page: the keys as printed, what they do, and the actions they are (to follow rebinding). */
+type KeyLine = [string, string, string[]?];
+
+const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
   { title: 'FLYING', keys: [
-    ['ARROWS', 'CYCLIC: PITCH AND ROLL'],
-    ['W / S', 'COLLECTIVE UP / DOWN'],
-    ['SHIFT', 'WITH W OR S: FAST'],
-    ['A D X', 'TAIL ROTOR LEFT / RIGHT / STOP'],
-    ['Z   L', 'HOVER HOLD / HEIGHT HOLD'],
-    ['1  2', 'PORT / STARBOARD ENGINE'],
-    ['3', 'ROTOR ENGAGE / DISENGAGE'],
-    ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],
-    ['N  9  M', 'SCREEN PAGE / CAM-MAP / MAP'],
-    ['H   U', 'FULL HUD VIEW / WINDOW HUD'],
-    ['V  O  Y', 'SOUND / RETRO / NIGHT VISION'],
-    ['P ESC  I', 'PAUSE / DAMAGE REPORT'],
+    ['ARROWS', 'CYCLIC: PITCH AND ROLL', ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']],
+    ['W / S', 'COLLECTIVE UP / DOWN', ['KeyW', 'KeyS']],
+    ['SHIFT', 'WITH COLLECTIVE: FAST'],
+    ['A D X', 'TAIL ROTOR LEFT / RIGHT / STOP', ['KeyA', 'KeyD', 'KeyX']],
+    ['Z   L', 'HOVER HOLD / HEIGHT HOLD', ['KeyZ', 'KeyL']],
+    ['1  2', 'PORT / STARBOARD ENGINE', ['Digit1', 'Digit2']],
+    ['3', 'ROTOR ENGAGE / DISENGAGE', ['Digit3']],
+    ['Q R E', 'LOOK LEFT / AHEAD / RIGHT', ['KeyQ', 'KeyR', 'KeyE']],
+    ['N  9  M', 'SCREEN PAGE / CAM-MAP / MAP', ['KeyN', 'Digit9', 'KeyM']],
+    ['H   U', 'FULL HUD VIEW / WINDOW HUD', ['KeyH', 'KeyU']],
+    ['V  O  Y', 'SOUND / RETRO / NIGHT VISION', ['KeyV', 'KeyO', 'KeyY']],
+    ['P ESC  I', 'PAUSE / DAMAGE REPORT', ['KeyP', 'Escape', 'KeyI']],
   ] },
   { title: 'COMBAT', keys: [
-    ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
-    ['SPACE', 'LOCK TARGET / FIRE'],
-    ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
-    ['T', 'STORE TARGET, SHIFT+T CLEAR'],
-    ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
-    ['G', 'SPOTTER: LASE / LASER OFF'],
-    ['J', 'SCOUT: GO FORWARD / MOVE'],
+    ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN', ['Digit4', 'Digit5', 'Digit6', 'Digit7']],
+    ['SPACE', 'LOCK TARGET / FIRE', ['Space']],
+    ['TAB', 'NEXT TARGET, SHIFT+TAB BACK', ['Tab']],
+    ['T', 'STORE TARGET, SHIFT+T CLEAR', ['KeyT']],
+    ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
+    ['G', 'SPOTTER: LASE / LASER OFF', ['KeyG']],
+    ['J', 'SCOUT: GO FORWARD / MOVE', ['KeyJ']],
+    ['.', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
   { title: 'CONTROLLER', keys: [
@@ -106,6 +112,16 @@ export interface PauseInfo {
   voice?: boolean;
   /** The browser can read the radio aloud. */
   canSpeak?: boolean;
+  /** Keys moved from their defaults: the pages name the keys in use. */
+  keys?: Bindings;
+}
+
+/** The keys of a line as they are now: the printed form until one of them is moved. */
+function lineKeys(l: KeyLine, b: Bindings | undefined): string {
+  const codes = l[2];
+  if (!b || !codes || codes.every((c) => keyFor(b, c) === c)) return l[0];
+  const short: Record<string, string> = { UP: 'UP', DOWN: 'DN', LEFT: 'LT', RIGHT: 'RT', SPACE: 'SPC' };
+  return codes.map((c) => { const n = keyName(keyFor(b, c)); return short[n] ?? n; }).join(' ');
 }
 
 /** The radio page: the messages so far, newest at the bottom, and the spoken radio switch. */
@@ -180,10 +196,13 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   }
   g.text(`PAUSED: ${page.title}  ${(p.page ?? 0) + 1}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
-  page.keys.forEach(([k, d], i) => {
-    g.text(k, 30, 26 + i * 8, PAL.darkRed);
-    g.text(d, 110, 26 + i * 8, PAL.black);
+  page.keys.forEach((l, i) => {
+    const k = lineKeys(l, p.keys);
+    // moved keys can make a long line: the small font keeps it clear of the description
+    g.text(k, 30, 26 + i * 8, PAL.darkRed, textWidth(k) > 76 ? 'small' : undefined);
+    g.text(l[1], 110, 26 + i * 8, PAL.black);
   });
+  if ((p.page ?? 0) !== PAD_PAGE) g.text('C  CHANGE KEYS', 292, 14, PAL.blue, 'small', 'right');
   const y = SETTINGS_Y;
   g.rect(28, y - 2, 264, 1, PAL.grey);
   g.text(`F  FLIGHT: ${p.realisticFlight ? 'REALISTIC' : 'EASY'}`, 30, y + 1, PAL.blue);

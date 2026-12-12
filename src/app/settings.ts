@@ -4,6 +4,7 @@ import type { FlightSettings } from '../sim/flight';
 import type { TerrainKind } from '../sim/terrain';
 import type { TimeOfDay, WeatherSetting } from '../sim/mission';
 import type { RegionId } from '../sim/region';
+import { cleanBindings, type Bindings } from './keybinds';
 
 const KEY = 'lowlevel.settings';
 
@@ -28,6 +29,12 @@ export interface Settings extends FlightSettings {
   training: boolean;
   /** The enemy pops smoke, scatters to cover and searches toward you when hit (reality page). */
   enemyReactions: boolean;
+  /** Flight keys moved from their defaults (keybinds.ts). */
+  keys: Bindings;
+  /** Mouse flying: a click on the view captures the mouse, which then moves the cyclic. */
+  mouseFlight: boolean;
+  /** Mouse flying: pull back to climb (off) or push forward to climb (on: flight-sim style is off). */
+  mouseInvert: boolean;
   /** Take the AI wingman along (transit screen); it costs points. */
   wingman: boolean;
   /** Radio messages read aloud by the browser's speech (pause card, radio page). */
@@ -44,13 +51,15 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, keys: {}, mouseFlight: false, mouseInvert: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night
     if (saved.timeOfDay === undefined && saved.night === true) saved.timeOfDay = 'night';
     delete saved.night;
     const s: Settings = { ...d, ...saved };
+    // bindings that do not make sense (edited by hand, or from a later version) go back to the defaults
+    s.keys = cleanBindings(saved.keys);
     // settings saved before RUGGED became the default carry CLASSIC without anyone choosing it
     if (!s.terrainChosen) s.terrain = DEFAULT_TERRAIN;
     return s;

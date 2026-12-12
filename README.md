@@ -67,6 +67,12 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 
 The countersign still needs the keyboard.
 
+### Your own keys and mouse flying
+
+Every flight key can be moved: open **KEYS** from the summary page (K) or from the pause card (C). Click an action, then press the new key. If another action had that key, the two swap. RESET ALL puts everything back. P, Esc and Enter stay where they are. The pause card and the radio's prompts name the keys you chose.
+
+**Mouse flying** is an option on the same page. In flight, click on the view and the mouse becomes the stick: push it away to dip the nose, pull it back to raise it, move it sideways to bank. Let it rest and the stick drifts back to the middle. The wheel moves the collective, the left button locks and fires, the right button picks the next target, and Esc gives the mouse back. A small box at the top right shows where the stick is.
+
 **Sidestep.** In Realistic flight, bank left or right from a hover and the helicopter slides sideways while the nose stays put. Use it to peek out around a hilltop, fire, and slip back into cover. Level the cyclic and bank briefly the other way to stop the slide. In Easy flight, left and right always make a banked turn.
 
 ## Spotters

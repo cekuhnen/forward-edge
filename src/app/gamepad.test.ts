@@ -100,7 +100,7 @@ describe('Input with a pad', () => {
   it('sends Shift+Tab and nothing while typing', () => {
     const i = input();
     i.poll('menu', 1 / 60, [pad([BTN.LB])]);
-    expect(i.takeKeys()).toEqual([{ code: 'Tab', char: null, shift: true }]);
+    expect(i.takeKeys()).toEqual([{ code: 'Tab', char: null, shift: true, direct: true }]);
     i.poll('none', 1 / 60, [pad([BTN.B])]);
     expect(i.takeKeys()).toEqual([]);
   });

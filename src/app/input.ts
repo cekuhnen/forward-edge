@@ -4,6 +4,7 @@
 
 import { flightAxes, NO_AXES, PAD_HELD, PAD_KEYS, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
 import { W, H } from '../ui/gfx';
+import { keyFor, type Bindings } from './keybinds';
 
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'Escape', 'Enter', 'Backspace', 'Equal', 'Minus',
@@ -14,6 +15,8 @@ export interface KeyPress {
   char: string | null;
   /** Shift was down at the moment of the press. */
   shift: boolean;
+  /** Already an action's code (from the pad or the mouse): not turned by the key bindings. */
+  direct?: boolean;
 }
 
 export class Input {
@@ -36,6 +39,11 @@ export class Input {
   private padHeld = new Set<string>();
   private pedalPrev = 0;
   private pointerIdle = 0;
+  /** Mouse flying: the mouse is captured (pointer lock) and moves the cyclic. */
+  locked = false;
+  private lockTarget: HTMLElement;
+  private mouseMove: [number, number] = [0, 0];
+  private mouseHeld = new Set<string>();
 
   constructor(target: Window, clickTarget: HTMLElement, toLogical: (x: number, y: number) => [number, number]) {
     target.addEventListener('keydown', (e) => {
@@ -51,16 +59,70 @@ export class Input {
       this.down.delete(e.code);
     });
     target.addEventListener('blur', () => this.down.clear());
-    clickTarget.addEventListener('mousedown', (e) => this.clicks.push(toLogical(e.clientX, e.clientY)));
+    this.lockTarget = clickTarget;
+    clickTarget.addEventListener('mousedown', (e) => {
+      if (!this.locked) {
+        this.clicks.push(toLogical(e.clientX, e.clientY));
+        return;
+      }
+      // captured: the left button locks and fires (held fires on), the right one picks the next target
+      e.preventDefault();
+      const code = e.button === 2 ? 'Tab' : e.button === 0 ? 'Space' : null;
+      if (!code) return;
+      this.pressed.push({ code, char: null, shift: e.shiftKey, direct: true });
+      if (code === 'Space') this.mouseHeld.add(code);
+    });
+    clickTarget.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseHeld.delete('Space');
+    });
+    clickTarget.addEventListener('contextmenu', (e) => {
+      if (this.locked) e.preventDefault();
+    });
+    clickTarget.addEventListener('wheel', (e) => {
+      if (!this.locked) return;
+      e.preventDefault();
+      // each notch nudges the collective: away from you raises it
+      if (e.deltaY !== 0) this.pressed.push({ code: e.deltaY < 0 ? 'KeyW' : 'KeyS', char: null, shift: e.shiftKey, direct: true });
+    }, { passive: false });
     clickTarget.addEventListener('mousemove', (e) => {
+      if (this.locked) {
+        this.mouseMove[0] += e.movementX;
+        this.mouseMove[1] += e.movementY;
+        return;
+      }
       this.mouse = toLogical(e.clientX, e.clientY);
       this.padPointer = false;
     });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerlockchange', () => {
+        this.locked = document.pointerLockElement === clickTarget;
+        if (!this.locked) this.mouseHeld.clear();
+      });
+    }
     clickTarget.addEventListener('mouseleave', () => (this.mouse = null));
   }
 
-  held(code: string): boolean {
-    return this.down.has(code) || this.padHeld.has(code);
+  /** An action's key is down: by its bindings (keybinds.ts) when given, and the pad's and mouse's buttons as they are. */
+  held(code: string, binds?: Bindings): boolean {
+    return this.down.has(binds ? keyFor(binds, code) : code) || this.padHeld.has(code) || this.mouseHeld.has(code);
+  }
+
+  /** Capture the mouse for mouse flying (a click on the view). */
+  lock() {
+    if (!this.locked) this.lockTarget.requestPointerLock?.();
+  }
+
+  /** Let the mouse go (leaving the flight, or the option turned off). */
+  unlock() {
+    if (this.locked) document.exitPointerLock?.();
+    this.mouseMove = [0, 0];
+  }
+
+  /** Mouse movement while captured since the last call, in screen pixels. */
+  takeMouseMove(): [number, number] {
+    const m = this.mouseMove;
+    this.mouseMove = [0, 0];
+    return m;
   }
 
   /**
@@ -98,9 +160,9 @@ export class Input {
     for (const b of pressed) {
       const code = keys[b];
       if (!code) continue;
-      if (code === 'Shift+Tab') this.pressed.push({ code: 'Tab', char: null, shift: true });
+      if (code === 'Shift+Tab') this.pressed.push({ code: 'Tab', char: null, shift: true, direct: true });
       else if (code === 'PadA' && this.padPointer && this.mouse) this.clicks.push([...this.mouse]);
-      else this.pressed.push({ code: code === 'PadA' ? 'Enter' : code, char: null, shift: false });
+      else this.pressed.push({ code: code === 'PadA' ? 'Enter' : code, char: null, shift: false, direct: true });
     }
     this.padHeld.clear();
     for (let b = 0; b < r.buttons.length; b++) {
@@ -109,7 +171,7 @@ export class Input {
     }
     if (mode === 'flight') {
       this.axes = flightAxes(r);
-      for (const code of pedalTaps(this.pedalPrev, this.axes.pedal)) this.pressed.push({ code, char: null, shift: false });
+      for (const code of pedalTaps(this.pedalPrev, this.axes.pedal)) this.pressed.push({ code, char: null, shift: false, direct: true });
       this.pedalPrev = this.axes.pedal;
       if (Object.values(this.axes).some((v) => v !== 0)) this.padActive = true;
       this.padPointer = false;

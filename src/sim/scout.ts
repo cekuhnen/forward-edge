@@ -89,7 +89,7 @@ export function scoutBusy(t: Team): string | null {
   const s = t.scout;
   if (!s) return null;
   switch (s.mode) {
-    case 'pad': return 'ON THE PAD. J TO SEND ME FORWARD';
+    case 'pad': return 'ON THE PAD. {KeyJ} TO SEND ME FORWARD';
     case 'transit': return `EN ROUTE. ON STATION IN ${Math.ceil(eta(s))} SECONDS`;
     case 'evade': return 'HIND ON ME. CAN NOT LASE';
     default: return null;
@@ -301,7 +301,7 @@ export function stepScout(c: Combat, t: Team, h: Heli, world: World, dt: number)
       s.mode = 'station';
       t.p = eye(s);
       const n = storeTargets(c, t, world);
-      say(c, t, `ON STATION. ${n ? `${n} TARGET${n > 1 ? 'S' : ''} STORED` : 'NO NEW TARGETS'}. G FOR LASER`);
+      say(c, t, `ON STATION. ${n ? `${n} TARGET${n > 1 ? 'S' : ''} STORED` : 'NO NEW TARGETS'}. {KeyG} FOR LASER`);
     }
   } else if (s.mode === 'station') {
     fly(s, world, s.dest, SCOUT_SPEED, HOVER_AGL, dt);

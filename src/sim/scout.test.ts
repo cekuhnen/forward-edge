@@ -63,7 +63,7 @@ describe('scout helicopter', () => {
     run(c, h, world, 5);
     expect(c.team!.scout!.mode).toBe('pad');
     step(c, h, world, { callTeam: true });
-    expect(c.alert).toBe('KIOWA 2: ON THE PAD. J TO SEND ME FORWARD');
+    expect(c.alert).toBe('KIOWA 2: ON THE PAD. {KeyJ} TO SEND ME FORWARD');
     expect(c.team!.state).toBe('ready');
   });
 
@@ -83,7 +83,7 @@ describe('scout helicopter', () => {
     expect(s.mode).toBe('station');
     // the gun first: the more dangerous
     expect(c.stored.map((e) => e.id)).toEqual([1, 0]);
-    expect(c.alert).toBe('KIOWA 2: ON STATION. 2 TARGETS STORED. G FOR LASER');
+    expect(c.alert).toBe('KIOWA 2: ON STATION. 2 TARGETS STORED. {KeyG} FOR LASER');
   });
 
   it('G on station: lases, a Hellfire rides its laser, and after the laser time it moves on by itself', () => {

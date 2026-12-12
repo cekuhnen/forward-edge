@@ -16,6 +16,7 @@ import { generateWorld, setSectorScale, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
 import type { PadMode } from './gamepad';
 import { hush } from './voice';
+import { KeysScreen } from './keysScreen';
 import { applyFront, newFront, type Front } from '../sim/front';
 import { drawPadPointer } from '../ui/widgets';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
@@ -156,7 +157,7 @@ export class App {
     if (!m) return this.summary();
     const s = this.ctx.settings;
     this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: m.night });
-    this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r)));
+    this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g))));
   }
 
   debrief(r: FlightReport) {

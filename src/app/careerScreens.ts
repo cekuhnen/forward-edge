@@ -20,6 +20,7 @@ import { regionFor, type App } from './app';
 import type { FlightReport } from './game';
 import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
 import { ReplayScreen } from './replay';
+import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { moveFront, moveNews, type FrontMove } from '../sim/front';
 import { saveSettings } from './settings';
@@ -74,6 +75,7 @@ export class SummaryScreen extends Menu {
     else if (code === 'KeyD') this.app.go(new DutyScreen(this.app));
     else if (code === 'KeyS') this.app.go(new StyleScreen(this.app));
     else if (code === 'KeyR') this.app.go(new RealityScreen(this.app));
+    else if (code === 'KeyK') this.app.go(new KeysScreen(this.app, this));
   }
 
   protected draw(g: Gfx) {
@@ -87,6 +89,7 @@ export class SummaryScreen extends Menu {
     tab(50, 38, 'DUTY', () => app.go(new DutyScreen(app)));
     tab(91, 44, 'STYLE', () => app.go(new StyleScreen(app)));
     tab(138, 58, 'REALITY', () => app.go(new RealityScreen(app)));
+    tab(199, 44, 'KEYS', () => app.go(new KeysScreen(app, this)));
     button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => app.newMission(), { style: 'green' });
 
     const x = 10;
@@ -129,7 +132,7 @@ export class SummaryScreen extends Menu {
       g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 177, W - 50, P.ink, PAPER_COLORS);
       g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 179, P.text, 'small', 'right');
     }
-    g.text('D DUTY  S STYLE  R REALITY  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
+    g.text('D DUTY  S STYLE  R REALITY  K KEYS  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
   }
 }
 
