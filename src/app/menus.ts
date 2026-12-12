@@ -600,7 +600,7 @@ export class TransitScreen extends Menu {
     const training = this.app.ctx.settings.training;
     if (code === 'Escape') this.app.arming();
     else if (code === 'Enter' || code === 'Space') this.app.fly();
-    else if (code === 'KeyW' && !training) this.setWing(!this.app.ctx.settings.wingman);
+    else if ((code === 'KeyW' || code === 'PadWing') && !training) this.setWing(!this.app.ctx.settings.wingman);
     else if ((code === 'ArrowUp' || code === 'ArrowDown') && !training) this.setWing(code === 'ArrowDown');
     else if ((code === 'KeyS' || code === 'PadX') && !this.app.mission?.standoff) {
       const list = this.supportChoices();
@@ -661,7 +661,7 @@ export class TransitScreen extends Menu {
       else y += 2;
     }
     if (wing) {
-      g.text('WINGMAN (W):', 14, y, P.ink, 'bold');
+      g.text(this.app.ctx.input.padActive ? 'WINGMAN (Y):' : 'WINGMAN (W):', 14, y, P.ink, 'bold');
       radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
       y += 20;
       if (this.app.ctx.settings.wingman) g.rich(`In flight {blue:.} then {blue:1}-{blue:5}: follow, hold, engage your target, hunt, go home. Its kills give half points.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small');

@@ -103,6 +103,12 @@ describe('Input with a pad', () => {
     expect(i.takeKeys()).toEqual([{ code: 'PadX', char: null, shift: false, direct: true }]);
   });
 
+  it('Y in a menu turns the wingman on or off', () => {
+    const i = input();
+    i.poll('menu', 1 / 60, [pad([BTN.Y])]);
+    expect(i.takeKeys()).toEqual([{ code: 'PadWing', char: null, shift: false, direct: true }]);
+  });
+
   it('sends Shift+Tab and nothing while typing', () => {
     const i = input();
     i.poll('menu', 1 / 60, [pad([BTN.LB])]);
