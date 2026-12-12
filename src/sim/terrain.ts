@@ -67,7 +67,12 @@ export interface Field {
   shade: number; // 0..2, which field colour
 }
 
-export type BuildingKind = 'hangar' | 'tower' | 'barracks' | 'house' | 'tank' | 'block' | 'church';
+/**
+ * What a building is, for its looks (the sim treats them all as boxes): 'church' is the tower
+ * (or minaret, or pagoda), 'nave' the hall beside it; 'tent' and 'bladder' are a forward base's
+ * tent and fuel bladders.
+ */
+export type BuildingKind = 'hangar' | 'tower' | 'barracks' | 'house' | 'tank' | 'block' | 'church' | 'nave' | 'tent' | 'bladder';
 
 export interface Building {
   x: number;
@@ -357,9 +362,9 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   // each forward base: a tent and two fuel bladders along the west edge
   for (const b of forward) {
     buildings.push(
-      { x: b.x - 55, z: b.z - 35, w: 10, l: 22, h: 4, rot: 0, kind: 'barracks', friendly: true },
-      { x: b.x - 58, z: b.z + 20, w: 8, l: 8, h: 4, rot: 0, kind: 'tank', friendly: true },
-      { x: b.x - 58, z: b.z + 36, w: 8, l: 8, h: 4, rot: 0, kind: 'tank', friendly: true },
+      { x: b.x - 55, z: b.z - 35, w: 10, l: 22, h: 4, rot: 0, kind: 'tent', friendly: true },
+      { x: b.x - 58, z: b.z + 19, w: 7, l: 11, h: 1.2, rot: 0, kind: 'bladder', friendly: true },
+      { x: b.x - 58, z: b.z + 37, w: 7, l: 11, h: 1.2, rot: 0, kind: 'bladder', friendly: true },
     );
   }
 

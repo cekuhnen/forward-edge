@@ -99,11 +99,21 @@ export function addScenery(world: World): Scenery {
         placed.push(b);
       }
       if (placed.length < 6) continue; // too cramped here; the few houses stay as a hamlet
-      // a church tower as the landmark
+      // a church tower as the landmark, and its nave off one side where there is room
       for (let k = 0; k < 40; k++) {
         const x = cx + (rand() - 0.5) * 90, z = cz + (rand() - 0.5) * 90;
         if (!free(x, z, 9, 9)) continue;
+        let nave: Building | undefined;
+        for (const [du, dv] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+          // along the street grid; the nave's -z end against the tower
+          const dx = du * c - dv * s, dz = du * s + dv * c;
+          const nx = x + dx * 14, nz = z + dz * 14;
+          if (![-6.5, 0, 6.5].every((t) => free(nx + dx * t, nz + dz * t, 9, 9))) continue;
+          nave = { x: nx, z: nz, w: 10, l: 20, h: town ? 15 : 12, rot: Math.atan2(-dx, dz), kind: 'nave', friendly: true };
+          break;
+        }
         world.buildings.push({ x, z, w: 8, l: 8, h: town ? 34 : 24, rot, kind: 'church', friendly: true });
+        if (nave) world.buildings.push(nave);
         break;
       }
       centres.push({ x: cx, z: cz, r });

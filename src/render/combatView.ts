@@ -1,336 +1,26 @@
-// three.js side of combat: low-poly ground units (each well under 100 triangles), their
-// wrecks, cannon tracers, rockets and missiles, explosions, dust and smoke.
+// three.js side of combat: the units (models in unitModels.ts), their wrecks, cannon tracers,
+// rockets and missiles, explosions, dust and smoke.
 
 import { MATE_TIMEOUT } from '../sim/coop';
 import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
 import type { BlastKind, Combat } from '../sim/combat';
-import { REGION, type Variant } from '../sim/region';
-import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
+import { UNIT_TYPES, type Unit } from '../sim/units';
+import { paint } from './shapes';
+import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
 import type { Look } from './world';
 
-const OLIVE_DRAB = '#56602e';
-const OLIVE_DRAB_DARK = '#3c4422';
-const SAND = '#8a7f5c';
-const WRECK = '#2b2824';
-const CONCRETE = '#8c8a7c';
-
-const mats = new Map<string, THREE.Material>();
-function lambert(color: string): THREE.Material {
-  let m = mats.get(color);
-  if (!m) {
-    m = new THREE.MeshLambertMaterial({ color, flatShading: true });
-    // vehicles show warm on the infrared camera; wrecks soon go cold
-    m.userData.hot = color !== WRECK;
-    mats.set(color, m);
-  }
-  return m;
-}
-
-function box(w: number, h: number, l: number, color: string, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), lambert(color));
-  m.position.set(x, y + h / 2, z);
-  return m;
-}
-
-/** A sloped-front hull: a box whose front top edge is pulled back. */
-function hull(w: number, h: number, l: number, slope: number, color: string, y = 0): THREE.Mesh {
-  const g = new THREE.BoxGeometry(w, h, l);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    if (p.getY(i) > 0 && p.getZ(i) < 0) p.setZ(i, p.getZ(i) + slope);
-  }
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, lambert(color));
-  m.position.y = y + h / 2;
-  return m;
-}
-
-function barrel(length: number, r: number, color: string, x: number, y: number, z: number, elev = 0): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, length, 5), lambert(color));
-  m.rotation.x = Math.PI / 2 - elev;
-  m.position.set(x, y, z - (length / 2) * Math.cos(elev));
-  m.position.y += (length / 2) * Math.sin(elev);
-  return m;
-}
-
-/**
- * A muzzle flash at a barrel's end, sized in metres so the zoomed target camera sees it as it
- * really is: a white-hot core, a tongue of flame along the bore and a cross of short side jets
- * from the flash hider. Hidden until the gun fires; it points wherever the barrel points.
- */
-const FLASH_CORE = new THREE.MeshBasicMaterial({ color: '#fff0a0', transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
-const FLASH_FLAME = new THREE.MeshBasicMaterial({ color: '#ff7010', transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
-FLASH_CORE.userData.glow = FLASH_FLAME.userData.glow = true;
-const FLASH_BALL = new THREE.IcosahedronGeometry(0.17, 1);
-const FLASH_TONGUE = new THREE.ConeGeometry(0.2, 1.5, 7).rotateX(-Math.PI / 2).translate(0, 0, -0.75);
-const FLASH_JET = new THREE.ConeGeometry(0.07, 0.6, 5).translate(0, 0.3, 0);
-
-function muzzleFlash(size: number, x: number, y: number, z: number): THREE.Group {
-  const g = new THREE.Group();
-  g.name = 'flash';
-  g.userData.flash = true;
-  g.userData.size = size;
-  g.visible = false;
-  g.position.set(x, y, z);
-  const core = new THREE.Mesh(FLASH_BALL, FLASH_CORE);
-  core.position.z = -0.15;
-  g.add(core, new THREE.Mesh(FLASH_TONGUE, FLASH_FLAME));
-  for (let k = 0; k < 4; k++) {
-    const jet = new THREE.Mesh(FLASH_JET, FLASH_FLAME);
-    jet.position.z = -0.1;
-    jet.rotation.z = (k * Math.PI) / 2;
-    g.add(jet);
-  }
-  return g;
-}
-
-/**
- * The elevating part of a gun mount, pivoting at (0, y, z) of its turret: barrels laid along -z
- * from the pivot, each with its muzzle flash at the end. `bores` are [x, y] across the mount.
- */
-function cradle(y: number, z: number, bores: [number, number][], length: number, r: number, flash: number, elev: number): THREE.Group {
-  const c = new THREE.Group();
-  c.name = 'cradle';
-  c.position.set(0, y, z);
-  c.rotation.x = elev;
-  for (const [bx, by] of bores) c.add(barrel(length, r, '#222', bx, by, 0), muzzleFlash(flash, bx, by, -length));
-  return c;
-}
-
-function turret(...parts: THREE.Object3D[]): THREE.Group {
-  const t = new THREE.Group();
-  t.name = 'turret';
-  t.add(...parts);
-  return t;
-}
-
-/** Height of the S-60's trunnions and the length of its barrel, metres. */
-const S60_PIVOT = 2;
-const S60_BARREL = 5.2;
-
-const EARTH = '#5a4a30';
-const LOG = '#3e3020';
-
-/** A ring of sandbags around a gun pit or bunker. */
-function sandbags(g: THREE.Group, n: number, r: number, len: number, h = 0.8, gap = 0, y = 0) {
-  for (let i = 0; i < n; i++) {
-    if (gap && i === 0) continue;
-    const a = ((i + 0.5) / n) * Math.PI * 2;
-    const bag = box(len, h, 0.8, SAND, Math.sin(a) * r, y, Math.cos(a) * r);
-    bag.rotation.y = a;
-    g.add(bag);
-  }
-}
-
-/** A regional model in place of the standard one, nose towards -z. */
-function variant(v: Variant, olive: string, dark: string): THREE.Group {
-  const g = new THREE.Group();
-  switch (v) {
-    case 't62': {
-      // older tank: low hull, round domed turret set forward, long gun
-      g.add(hull(3.3, 1.1, 6.6, 1, olive, 0.4), box(3.6, 0.7, 6.3, dark, 0, 0));
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 0.9, 8), lambert(olive));
-      t.position.set(0, 1.95, 0);
-      g.add(t, barrel(5.6, 0.11, dark, 0, 2, -1.3), box(0.34, 0.34, 0.7, dark, 0, 1.83, -3.6));
-      break;
-    }
-    case 'btr152':
-      // six-wheeled carrier: long bonnet, open box for the troops behind
-      g.add(hull(2.2, 1.2, 2.4, 0.6, olive, 0.9), box(2.3, 1.1, 1, olive, 0, 0.9, -0.6));
-      g.add(box(2.4, 1.4, 3.8, olive, 0, 0.9, 1.8), box(2.1, 0.2, 3.5, dark, 0, 2.15, 1.8));
-      for (const z of [-2.2, 1.2, 2.8]) for (const x of [-1.1, 1.1]) g.add(box(0.35, 1, 1, '#222', x, 0, z));
-      break;
-    case 'zpu4': {
-      // quad 14.5 mm on a four-wheeled carriage, in a pit of sandbags
-      g.add(box(1.8, 0.4, 3.2, dark, 0, 0.6));
-      for (const x of [-1, 1]) for (const z of [-1.1, 1.1]) g.add(box(0.25, 0.8, 0.8, '#222', x, 0.1, z));
-      g.add(turret(box(1.2, 0.7, 1.2, olive, 0, 1, 0.1), box(0.3, 0.5, 0.6, olive, 0.8, 1.3, 0.6),
-        cradle(1.9, -0.3, [[-0.3, -0.15], [0.3, -0.15], [-0.3, 0.15], [0.3, 0.15]], 2.6, 0.05, 0.7, 0.6)));
-      sandbags(g, 7, 3.6, 3, 0.8, 1);
-      break;
-    }
-    case 'zu23':
-      // twin 23 mm on a light two-wheeled mount with its legs spread
-      g.add(box(0.7, 0.3, 3.4, dark, 0, 0.2), box(3.4, 0.3, 0.6, dark, 0, 0.2, 0.4));
-      for (const x of [-1.3, 1.3]) g.add(box(0.25, 0.9, 0.9, '#222', x, 0, 0.4));
-      g.add(turret(box(1.4, 0.6, 1.4, olive, 0, 0.6, 0.2), box(0.5, 0.6, 0.5, dark, -0.9, 0.9, 0.7), box(0.5, 0.6, 0.5, dark, 0.9, 0.9, 0.7),
-        cradle(1.4, -0.2, [[-0.25, 0], [0.25, 0]], 2.8, 0.06, 1, 0.45)));
-      sandbags(g, 6, 3.2, 2.8, 0.6, 1);
-      break;
-    case 'logBunker': {
-      // earth mound roofed with logs, a dark firing slit
-      const mound = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.4, 1.6, 7), lambert(EARTH));
-      mound.position.y = 0.8;
-      g.add(mound);
-      for (const z of [-1.6, -0.5, 0.6, 1.7]) g.add(box(6.2, 0.45, 0.5, LOG, 0, 1.6, z));
-      g.add(box(3, 0.35, 0.6, '#151515', 0, 0.9, -4.1));
-      break;
-    }
-    case 'sandbagBunker':
-      // walls of sandbags under a flat roof
-      for (const y of [0, 0.75]) sandbags(g, 8, 3.4, 2.9, 0.75, 0, y);
-      g.add(box(6, 0.3, 6, '#5c5644', 0, 1.6), box(2.6, 0.35, 0.4, '#151515', 0, 1.2, -3.6));
-      break;
-    case 'pickup':
-      // civilian pickup: cab and a low bed with a tarp
-      g.add(box(2, 0.8, 1.6, '#8a8676', 0, 0.6, -1.7), box(1.9, 0.8, 1.4, '#8a8676', 0, 1.4, -0.4));
-      g.add(box(2, 0.7, 2.6, '#8a8676', 0, 0.6, 1.5), box(1.8, 0.5, 2.3, SAND, 0, 1.3, 1.5));
-      for (const z of [-1.7, 1.6]) for (const x of [-0.95, 0.95]) g.add(box(0.3, 0.75, 0.75, '#222', x, 0, z));
-      break;
-  }
-  return g;
-}
-
-/** Model for one unit kind as fielded in the current region, nose towards -z (north at heading 0). */
-function model(kind: UnitKind): THREE.Group {
-  const [OLIVE, OLIVE_DARK] = REGION.paint ?? [OLIVE_DRAB, OLIVE_DRAB_DARK];
-  const v = REGION.kit[kind]?.model;
-  if (v) return variant(v, OLIVE, OLIVE_DARK);
-  const g = new THREE.Group();
-  switch (kind) {
-    case 'tank':
-      g.add(hull(3.6, 1.2, 7, 1.2, OLIVE, 0.4), box(3.9, 0.7, 6.6, OLIVE_DARK, 0, 0));
-      g.add(box(2.6, 0.9, 3, OLIVE, 0, 1.6, 0.4), barrel(5, 0.12, OLIVE_DARK, 0, 2.05, -1.1));
-      break;
-    case 'bmp':
-      g.add(hull(3.1, 1.6, 6.6, 1.8, OLIVE, 0.4), box(3.2, 0.5, 6.2, OLIVE_DARK));
-      g.add(box(1.4, 0.6, 1.4, OLIVE_DARK, 0, 2, 0), barrel(2.4, 0.08, OLIVE_DARK, 0, 2.3, -0.7));
-      break;
-    case 'btr':
-      g.add(hull(2.8, 1.8, 7.4, 1.6, OLIVE, 0.7));
-      for (const z of [-2.6, -0.9, 0.9, 2.6]) for (const x of [-1.45, 1.45]) g.add(box(0.4, 1, 1, '#222', x, 0, z));
-      g.add(box(0.9, 0.5, 0.9, OLIVE_DARK, 0, 2.5, -1));
-      break;
-    case 's60': {
-      // towed 57 mm gun: cross-shaped carriage on jacks, inside a ring of sandbags
-      g.add(box(1.1, 0.5, 6.4, OLIVE_DARK, 0, 0.5), box(5.4, 0.4, 0.8, OLIVE_DARK, 0, 0.5));
-      for (const x of [-1.2, 1.2]) for (const z of [-2.2, 2.2]) g.add(box(0.5, 1.1, 1.1, '#222', x, 0, z));
-      sandbags(g, 8, 4.8, 3.3);
-      // the mount turns, the cradle with the long barrel elevates
-      const turret = new THREE.Group();
-      turret.name = 'turret';
-      turret.add(box(2.2, 0.8, 2.2, OLIVE, 0, 0.9), box(0.9, 1.3, 0.2, OLIVE, -1, 1.5, -0.8), box(0.9, 1.3, 0.2, OLIVE, 1, 1.5, -0.8));
-      for (const x of [-1, 1]) turret.add(box(0.45, 1, 0.45, '#4a4a34', x, 1.7, 0.4));
-      const cradle = new THREE.Group();
-      cradle.name = 'cradle';
-      cradle.position.y = S60_PIVOT;
-      cradle.rotation.x = 0.5;
-      cradle.add(box(0.7, 0.6, 1.8, OLIVE, 0, -0.3, 0.2), barrel(S60_BARREL, 0.14, '#222', 0, 0, -0.5));
-      cradle.add(box(0.4, 0.4, 0.5, '#222', 0, -0.2, -0.5 - S60_BARREL), muzzleFlash(2.6, 0, 0, -0.75 - S60_BARREL));
-      turret.add(cradle);
-      g.add(turret);
-      break;
-    }
-    case 'vulcan':
-      g.add(hull(2.7, 1.5, 4.9, 1.4, '#4a5636', 0.6), box(2.8, 0.4, 4.6, '#2e3422'));
-      g.add(box(1.6, 0.8, 1.6, '#4a5636', 0, 1.9, 0.6));
-      for (const x of [-0.15, 0.15]) g.add(barrel(2.2, 0.07, '#222', x, 2.5, -0.4, 0.4));
-      break;
-    case 'zsu':
-      g.add(hull(3.1, 1.2, 6.4, 1, OLIVE, 0.4), box(3.2, 0.5, 6, OLIVE_DARK));
-      // the turret swings round and the four 23 mm guns rise together as it follows you
-      g.add(turret(box(2.8, 1.1, 2.8, OLIVE, 0, 1.6, 0.2), box(1.4, 0.6, 0.8, '#304030', 0, 2.7, 1.2),
-        cradle(2.3, -1.1, [[-0.9, 0], [-0.5, 0], [0.5, 0], [0.9, 0]], 2.4, 0.06, 1.1, 0.5)));
-      break;
-    case 'sa9':
-      g.add(hull(2.6, 1.6, 6.8, 1.6, OLIVE, 0.7));
-      for (const x of [-1.3, 1.3]) for (const z of [-2.2, -0.7, 0.7, 2.2]) g.add(box(0.3, 0.9, 0.9, '#222', x, 0, z));
-      g.add(box(0.5, 0.5, 0.5, OLIVE_DARK, 0, 2.3, 0.4));
-      for (const x of [-0.9, -0.5, 0.5, 0.9]) g.add(barrel(2, 0.14, '#c8c8b8', x, 3, 0.8, 0.35));
-      break;
-    case 'truck':
-      g.add(box(2.3, 1.7, 2, OLIVE, 0, 0.6, -2.4), box(2.4, 2, 4.4, SAND, 0, 0.8, 0.9));
-      for (const z of [-2.4, 0, 2]) for (const x of [-1.1, 1.1]) g.add(box(0.35, 0.9, 0.9, '#222', x, 0, z));
-      break;
-    case 'infantry':
-      // a squad: small figures in a loose line, plus a dug-in position
-      for (let i = 0; i < 6; i++) {
-        const x = (i - 2.5) * 1.6, z = (i % 2) * 1.2;
-        g.add(box(0.5, 1.7, 0.4, OLIVE_DARK, x, 0, z), box(0.35, 0.3, 0.35, '#4a4a34', x, 1.7, z));
-      }
-      g.add(box(7, 0.4, 0.8, SAND, 0, 0, 2.6));
-      break;
-    case 'hind': {
-      // Mi-24: long fuselage, stepped double canopy, stub wings with pods, tail boom and fin
-      const HIND = '#4f5a3a', HIND_DARK = '#353d26', GLASS = '#203040';
-      g.add(hull(2.2, 2.4, 9, 2.4, HIND, 0.6));
-      g.add(box(1.4, 1, 2, GLASS, 0, 2.3, -3.6), box(1.5, 1, 1.8, GLASS, 0, 2.6, -1.6));
-      g.add(box(6.4, 0.25, 1.4, HIND_DARK, 0, 1.6, 0.6));
-      for (const x of [-2.8, 2.8]) g.add(barrel(1.8, 0.3, HIND_DARK, x, 1.3, 1.4));
-      const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.7, 8, 5), lambert(HIND));
-      boom.rotation.x = Math.PI / 2;
-      boom.position.set(0, 2.1, 8);
-      g.add(boom, box(0.3, 2.6, 1.6, HIND, 0, 1.6, 11.6));
-      const rotor = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 8.6, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
-      rotor.position.y = 3.6;
-      rotor.name = 'rotor';
-      g.add(rotor);
-      break;
-    }
-    case 'bunker': {
-      const geo = new THREE.CylinderGeometry(3.2, 5, 2.2, 6);
-      const m = new THREE.Mesh(geo, lambert(CONCRETE));
-      m.position.y = 1.1;
-      g.add(m, box(3, 0.4, 0.6, '#151515', 0, 1.2, -3.7));
-      break;
-    }
-  }
-  return g;
-}
-
-/** Our OH-58D scout: small round cabin, the ball sight on the mast over the rotor, a thin tail. */
-function scoutModel(): THREE.Group {
-  const g = new THREE.Group();
-  const BODY = '#4a5236', GLASS = '#203040';
-  const cabin = new THREE.Mesh(new THREE.SphereGeometry(1.2, 6, 4), lambert(BODY));
-  cabin.scale.set(1, 1, 1.6);
-  cabin.position.set(0, 1.4, -0.4);
-  g.add(cabin, box(1.6, 0.6, 1.2, GLASS, 0, 1.5, -1.8));
-  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.3, 5, 4), lambert(BODY));
-  boom.rotation.x = Math.PI / 2;
-  boom.position.set(0, 1.6, 3.6);
-  g.add(boom, box(0.15, 1.3, 0.7, BODY, 0, 1.4, 6));
-  g.add(box(0.15, 1, 0.15, '#2a2a2a', 0, 2.4, -0.2));
-  const sight = new THREE.Mesh(new THREE.SphereGeometry(0.45, 6, 4), lambert('#2a2a2a'));
-  sight.position.set(0, 3.9, -0.2);
-  g.add(sight, box(2.2, 0.1, 0.15, '#2a2a2a', 0, 0.2, 0));
-  const rotor = new THREE.Mesh(new THREE.CylinderGeometry(5.3, 5.3, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
-  rotor.position.y = 3.2;
-  rotor.name = 'rotor';
-  g.add(rotor);
-  return g;
-}
-
-/** Our wingman's AH-64A: narrow body, stepped tandem canopy, stub wings with Hellfires, a long boom. */
-function apacheModel(): THREE.Group {
-  const g = new THREE.Group();
-  const BODY = '#3c4430', DARK = '#262b1e', GLASS = '#1c2838';
-  g.add(hull(1.4, 1.9, 8, 1.9, BODY, 0.5));
-  // the gunner's canopy in front and lower, the pilot's behind and higher
-  g.add(box(1, 0.7, 1.4, GLASS, 0, 2.1, -3.2), box(1.1, 0.9, 1.5, GLASS, 0, 2.5, -1.7));
-  g.add(box(0.3, 0.3, 1.1, DARK, 0, 0.9, -4.4)); // nose sight
-  g.add(barrel(1.6, 0.08, DARK, 0, 0.4, -2.4)); // chain gun under the chin
-  g.add(box(4.6, 0.2, 1.1, BODY, 0, 1.4, 0.2)); // stub wings
-  for (const x of [-2, -1.3, 1.3, 2]) g.add(box(0.35, 0.35, 1.6, DARK, x, 1.05, 0.2));
-  g.add(box(0.8, 0.7, 2.2, BODY, -0.9, 2.4, 0.3), box(0.8, 0.7, 2.2, BODY, 0.9, 2.4, 0.3)); // engines
-  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.55, 7, 5), lambert(BODY));
-  boom.rotation.x = Math.PI / 2;
-  boom.position.set(0, 2, 6.8);
-  g.add(boom, box(0.2, 2.2, 1.2, BODY, 0, 2.8, 10.2), box(2.4, 0.12, 0.8, BODY, 0, 1.4, 10));
-  g.add(box(0.2, 0.9, 0.2, DARK, 0, 3.3, 0.1));
-  const rotor = new THREE.Mesh(new THREE.CylinderGeometry(7.3, 7.3, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
-  rotor.position.y = 3.8;
-  rotor.name = 'rotor';
-  g.add(rotor);
-  return g;
+/** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
+function inRotor(o: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'rotor') return true;
+  return false;
 }
 
 function wreckify(g: THREE.Group, u: Unit) {
   for (const f of flashesOf(g)) f.removeFromParent();
   g.userData.flashes = [];
   g.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.material = lambert(WRECK);
+    if (o instanceof THREE.Mesh) o.material = paint(WRECK, false);
   });
   g.scale.y = UNIT_TYPES[u.kind].armor === 'soft' ? 0.25 : 0.55;
   g.rotation.z = 0.08;
@@ -535,6 +225,7 @@ export class CombatView {
     m.position.set(s.x, s.y, s.z);
     const moving = s.mode === 'transit' || s.mode === 'evade';
     m.rotation.set(moving ? -0.12 : 0, -s.heading, s.mode === 'down' ? 0.5 : 0, 'YXZ');
+    spinRotors(m, c.time);
   }
 
   private syncWing(c: Combat) {
@@ -555,10 +246,11 @@ export class CombatView {
     m.rotation.set(pitch, -w.heading, w.mode === 'down' ? 0.5 : w.mode === 'wreck' ? 0.3 : 0, 'YXZ');
     const rotor = m.getObjectByName('rotor');
     if (rotor) rotor.visible = w.mode !== 'wreck';
+    spinRotors(m, c.time + 0.37);
     if (w.mode === 'wreck' && !m.userData.wrecked) {
       m.userData.wrecked = true;
       m.traverse((o) => {
-        if (o instanceof THREE.Mesh && o.name !== 'rotor') o.material = lambert(WRECK);
+        if (o instanceof THREE.Mesh && !inRotor(o)) o.material = paint(WRECK, false);
       });
     }
     if (w.mode !== 'wreck' && m.userData.wrecked) {
@@ -593,6 +285,7 @@ export class CombatView {
     m.rotation.set(h.pitch, -h.heading, -h.roll, 'YXZ');
     const rotor = m.getObjectByName('rotor');
     if (rotor) rotor.visible = mate.rotor > 0.05 && !h.crashed;
+    spinRotors(m, c.time + 0.71);
   }
 
   /** The model drawn for unit `i`, for the target camera to frame. */
@@ -604,7 +297,7 @@ export class CombatView {
   setUnits(units: Unit[]) {
     for (const m of this.unitMeshes) this.group.remove(m);
     this.unitMeshes = units.map((u) => {
-      const g = model(u.kind);
+      const g = unitModel(u.kind);
       g.position.set(u.x, u.y, u.z);
       g.rotation.y = -u.heading;
       this.group.add(g);
@@ -640,6 +333,7 @@ export class CombatView {
         m.rotation.set(u.air.falling ? -0.35 : u.air.mode === 'wait' ? 0 : -0.12, -u.heading, u.air.falling ? 0.4 : 0, 'YXZ');
         const rotor = m.getObjectByName('rotor');
         if (rotor) rotor.visible = u.alive || u.air.falling;
+        spinRotors(m, c.time + i * 0.13);
       }
       // a gun swings round and raises its barrels as it follows you
       if ((u.kind === 's60' || u.kind === 'zsu') && u.alive && c.threats[i].track > 0.5) {

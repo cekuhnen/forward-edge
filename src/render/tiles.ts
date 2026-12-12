@@ -10,7 +10,7 @@ import { FLIR_TONE } from './palette';
 /** Side of one tile, metres. */
 export const TILE = 4800;
 
-const tileOf = (x: number, z: number) => `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`;
+export const tileOf = (x: number, z: number) => `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`;
 
 /**
  * A material that takes its colours per vertex or per instance, with the infrared look done in

@@ -37,7 +37,7 @@ export interface Theme {
 }
 
 /** A model drawn in place of the standard one for a unit kind. */
-export type Variant = 't62' | 'btr152' | 'zpu4' | 'zu23' | 'logBunker' | 'sandbagBunker' | 'pickup';
+export type Variant = 't62' | 'bmp1' | 'btr152' | 'zpu4' | 'zu23' | 'logBunker' | 'sandbagBunker' | 'pickup';
 
 /** How a unit kind is fielded in a region, where it differs from the standard. */
 export interface Kit {
@@ -96,7 +96,7 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
     paint: ['#9a8656', '#6c5c3a'],
     kit: {
       tank: { name: 'T-62 TANK', model: 't62' },
-      bmp: { name: 'BMP-1 APC' },
+      bmp: { name: 'BMP-1 APC', model: 'bmp1' },
       btr: { name: 'BTR-60 APC' },
       bunker: { name: 'SANDBAG BUNKER', model: 'sandbagBunker' },
     },

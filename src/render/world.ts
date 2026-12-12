@@ -8,8 +8,9 @@ import { frameModel } from './tadsFrame';
 import { FLIR_TONE, PAL } from './palette';
 import type { Heli } from '../sim/flight';
 import { CombatView, EYE_LAYER } from './combatView';
-import type { Strip, World, XZ, Building } from '../sim/terrain';
+import type { Strip, World, XZ } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
+import { addBuildings } from './buildingModels';
 import type { Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
 import { flirAware, GroundLayers, tileGeometry } from './tiles';
@@ -46,29 +47,6 @@ function stripGeometry(strip: Strip): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   return g;
-}
-
-function buildingMesh(b: Building): THREE.Object3D {
-  const group = new THREE.Group();
-  const wall = new THREE.MeshLambertMaterial({ color: b.kind === 'tank' ? PAL.grey : b.kind === 'barracks' ? PAL.olive : PAL.building, flatShading: true });
-  const roof = new THREE.MeshLambertMaterial({ color: PAL.roof, flatShading: true });
-  if (b.kind === 'tank') {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(b.w / 2, b.w / 2, b.h, 8), wall);
-    m.position.y = b.h / 2;
-    group.add(m);
-  } else {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.l), wall);
-    m.position.y = b.h / 2;
-    group.add(m);
-    if (b.kind === 'tower') {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(b.w * 1.6, 3, b.l * 1.6), roof);
-      cab.position.y = b.h + 1.5;
-      group.add(cab);
-    }
-  }
-  group.position.set(b.x, b.y ?? 0, b.z);
-  group.rotation.y = -b.rot;
-  return group;
 }
 
 // RUGGED colours by height above the lowland (metres), and the rock that shows on steep faces
@@ -382,9 +360,7 @@ export class WorldView {
       }
     }
 
-    for (const b of world.buildings) {
-      if (b.kind !== 'house' && b.kind !== 'block' && b.kind !== 'church') scene.add(buildingMesh(b));
-    }
+    addBuildings(scene, world);
     addSceneryMeshes(scene, world, ground);
     ground.build(scene);
     this.combat = new CombatView(scene);
