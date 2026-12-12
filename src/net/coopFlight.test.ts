@@ -108,6 +108,32 @@ describe('co-op flight', () => {
     expect(s.guest.c.units[0].x).toBeCloseTo(60, 0);
   });
 
+  it("the Apache fires on the Kiowa's laser and the Hellfire rides it to the target", () => {
+    // the target 3 km north of both; the Kiowa (guest) locks it, the Apache (host) has no lock
+    const s = pair([['tank', 0, -3000]], [0, 60, 0], [150, 60, 0]);
+    s.guest.h.frame = 'kiowa';
+    s.guest.c.lock = 0;
+    run(s, 0.3);
+    expect(s.host.flight.mate!.h.frame).toBe('kiowa');
+    expect(s.host.flight.mate!.laser).toBe(0);
+    expect(s.host.flight.radio.some((r) => r.includes('LASER ON'))).toBe(true);
+    s.host.c.selected = 'hellfire';
+    expect(s.host.c.lock).toBe(null);
+    stepCombat(s.host.c, s.host.h, s.host.world, { ...idle(), firePressed: true, realistic: true }, DT);
+    const m = s.host.c.missiles.find((x) => x.kind === 'hellfire');
+    expect(m?.code).toBe('mate');
+    // the guest keeps lasing; the missile flies its 3 km
+    for (let t = 0; t < 20 && s.host.c.units[0].alive; t += DT) {
+      s.guest.c.lock = 0;
+      stepCombat(s.host.c, s.host.h, s.host.world, { ...idle(), realistic: true }, DT);
+      stepCombat(s.guest.c, s.guest.h, s.guest.world, idle(), DT);
+      s.host.flight.step(DT, s.host.h);
+      s.guest.flight.step(DT, s.guest.h);
+    }
+    expect(s.host.c.units[0].alive).toBe(false);
+    expect(s.guest.c.units[0].alive).toBe(false);
+  });
+
   it('when the host leaves, the guest fights on alone', () => {
     const s = pair([['zsu', 0, -1200]], [0, 40, 9000], [0, 40, 0]);
     s.host.flight.leave('landed');

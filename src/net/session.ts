@@ -8,6 +8,7 @@
 // in flight the messages go to the CoopFlight (coopFlight.ts).
 
 import type { Mission } from '../sim/mission';
+import type { FrameId } from '../sim/airframe';
 import type { RegionId } from '../sim/region';
 import type { TerrainKind } from '../sim/terrain';
 import { isFlightMsg, type FlightMsg } from './coopFlight';
@@ -34,6 +35,7 @@ export interface MissionMsg {
 
 export type LobbyMsg =
   | { t: 'hello'; name: string; ver: number }
+  | { t: 'seat'; frame: FrameId }
   | MissionMsg
   | { t: 'ping' }
   | { t: 'bye' };
@@ -44,6 +46,9 @@ export class CoopSession {
   state: SessionState;
   code = '';
   mateName = '';
+  /** The aircraft the other pilot has chosen, and yours. */
+  mateSeat: FrameId = 'apache';
+  seat: FrameId = 'apache';
   /** Why the session closed or failed, for the screen. */
   error = '';
   /** The host's latest mission, not yet taken up (guest). */
@@ -123,12 +128,21 @@ export class CoopSession {
       }
       this.mateName = m.name.slice(0, 16).toUpperCase();
       this.state = 'ready';
+      this.send({ t: 'seat', frame: this.seat });
+    } else if (m.t === 'seat') {
+      this.mateSeat = m.frame === 'kiowa' ? 'kiowa' : 'apache';
     } else if (m.t === 'mission' && this.role === 'guest') this.mission = m;
     else if (m.t === 'bye') this.fail(`${this.mateName || 'THE OTHER PILOT'} LEFT`);
   }
 
   send(m: LobbyMsg | FlightMsg) {
     this.link?.send(m);
+  }
+
+  /** Take the Apache or the Kiowa; the other pilot is told. */
+  setSeat(frame: FrameId) {
+    this.seat = frame;
+    this.send({ t: 'seat', frame });
   }
 
   /** Flight messages that came in since the last call. */

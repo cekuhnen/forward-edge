@@ -494,7 +494,8 @@ function drawTadsPage(g: Gfx, s: CockpitState) {
 /** Weapons and countermeasures: two rows of three cells, the selected one lit. */
 function drawStores(g: Gfx, s: CockpitState) {
   const cells: [keyof Stores, string, string][] = [
-    ['sidewinder', 'AIM', '#8cc4ff'],
+    // the Kiowa's air-to-air missile is the Stinger
+    ['sidewinder', s.heli.frame === 'kiowa' ? 'STG' : 'AIM', '#8cc4ff'],
     ['rockets', 'FFR', '#ffb040'],
     ['hellfire', 'HEL', '#ff6a5a'],
     ['chaff', 'CHF', '#c8d0d8'],

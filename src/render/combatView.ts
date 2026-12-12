@@ -575,8 +575,15 @@ export class CombatView {
       if (this.mateMesh) this.mateMesh.visible = false;
       return;
     }
+    const kind = mate.h.frame === 'kiowa' ? 'kiowa' : 'apache';
+    if (this.mateMesh && this.mateMesh.userData.kind !== kind) {
+      this.group.remove(this.mateMesh);
+      this.mateMesh = null;
+    }
     if (!this.mateMesh) {
-      this.mateMesh = apacheModel();
+      // a Kiowa in the other seat looks like our AI scout: the same helicopter
+      this.mateMesh = kind === 'kiowa' ? scoutModel() : apacheModel();
+      this.mateMesh.userData.kind = kind;
       this.group.add(this.mateMesh);
     }
     const m = this.mateMesh;

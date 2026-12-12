@@ -32,7 +32,7 @@ const AIR_MODES: AirState['mode'][] = ['wait', 'attack', 'extend', 'return'];
 export type Gone = 'landed' | 'down' | 'left';
 
 export type FlightMsg =
-  | { t: 'heli'; s: number[]; jam: number; chaff: number; fired: number; aft: number }
+  | { t: 'heli'; s: number[]; jam: number; chaff: number; fired: number; aft: number; kiowa?: 1; laser?: number }
   | { t: 'units'; u: number[]; see: number[]; smoke: number[] }
   | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[] }
   | { t: 'gone'; why: Gone; seed: number };
@@ -127,6 +127,13 @@ export class CoopFlight {
     mate.chaffUntil = this.c.time + m.chaff;
     mate.firedAt = this.c.time - m.fired;
     mate.aft = m.aft;
+    mate.h.frame = m.kiowa ? 'kiowa' : undefined;
+    // a Kiowa's laser coming on: the Apache hears it, and can fire on it
+    const laser = m.laser ?? null;
+    if (m.kiowa && laser !== null && laser !== mate.laser && this.c.units[laser]?.alive) {
+      this.radio.push(`${this.mateName}: LASER ON ${unitName(this.c.units[laser].kind)}`);
+    }
+    mate.laser = laser;
     mate.age = 0;
   }
 
@@ -180,6 +187,9 @@ export class CoopFlight {
         chaff: round2(Math.max(0, c.chaffUntil - c.time)),
         fired: round2(Math.min(99, c.time - c.firedAt)),
         aft: c.damage.systems[SYS.aftAvionics],
+        ...(h.frame === 'kiowa' ? { kiowa: 1 as const } : {}),
+        // what our sight is locked on is where our laser is, for the other's Hellfires
+        ...(c.lock !== null ? { laser: c.lock } : {}),
       });
     }
     if (co.role === 'host') {

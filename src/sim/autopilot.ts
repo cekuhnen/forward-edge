@@ -5,7 +5,8 @@
 // same controls as the pilot, so it flies in Easy and Realistic alike.
 
 import { DEG, FPM, G, KT, clamp } from './math';
-import { EASY_BANK, EASY_LIFT, EASY_MAX_CLIMB, THRUST_MAX, massKg, type FlightSettings, type Heli } from './flight';
+import { EASY_LIFT, EASY_MAX_CLIMB, massKg, thrustMax, type FlightSettings, type Heli } from './flight';
+import { frameOf } from './airframe';
 
 export interface HoverHold {
   /** Height above sea level to hold, metres. */
@@ -67,7 +68,7 @@ export function hoverControls(hold: HoverHold, h: Heli, s: FlightSettings, dt: n
   const stickY = clamp((-1.6 * (pitchWant - h.pitch)) / pitchRateMax, -1, 1);
   let stickX: number;
   if (s.realisticFlight) stickX = clamp((2 * (rollWant - h.roll)) / (45 * DEG), -1, 1);
-  else stickX = clamp(rollWant / EASY_BANK, -1, 1); // Easy holds the bank the stick asks for
+  else stickX = clamp(rollWant / frameOf(h.frame).easyBank, -1, 1); // Easy holds the bank the stick asks for
 
   // height: back to the held altitude, but never below the safe height over this ground
   const floor = h.y - h.agl + HOVER_MIN_AGL;
@@ -92,7 +93,7 @@ export function collectiveForClimb(vyWant: number, state: { trimLever: number },
     return clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
   }
   // Easy: the lever sets the climb rate, so go straight to the lever for the wanted climb
-  const hoverColl = (massKg(h) * G) / (THRUST_MAX * EASY_LIFT);
+  const hoverColl = (massKg(h) * G) / (thrustMax(h) * EASY_LIFT);
   const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl);
   const lever = clamp(hoverColl + vyWant / perLever, 0, 1);
   return clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);

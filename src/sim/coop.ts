@@ -12,6 +12,7 @@
 // Pure simulation: no three.js, no DOM.
 
 import type { CombatSound } from './combat';
+import type { FrameId } from './airframe';
 import type { Seeker } from './units';
 import type { Vec3 } from './vec';
 
@@ -28,6 +29,8 @@ export interface Body {
   roll: number;
   agl: number;
   crashed: boolean;
+  /** Which helicopter (airframe.ts); the Apache when left out. */
+  frame?: FrameId;
 }
 
 /** The other player's helicopter, as their computer last told us. */
@@ -46,6 +49,8 @@ export interface Mate {
   firedAt: number;
   /** State of its aft avionics bay (the jammers), 0 to 2. */
   aft: number;
+  /** The unit its laser is on (a Kiowa lasing for your Hellfires), or null. */
+  laser: number | null;
   /** Seconds since its last report; it vanishes if this grows too long. */
   age: number;
 }
@@ -91,6 +96,7 @@ export function newMate(name: string, units: number): Mate {
     chaffUntil: -99,
     firedAt: -99,
     aft: 0,
+    laser: null,
     // nothing heard yet
     age: 99,
   };

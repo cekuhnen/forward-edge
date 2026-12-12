@@ -646,10 +646,14 @@ export class TransitScreen extends Menu {
     // the choices need the room: a small picture in training only
     if (!wing) drawIcon(g, { x: W / 2 - 20, y: 22, w: 40, h: 30 }, 'fly');
     let y = wing ? 24 : 58;
-    const start = touch ? `Tap {blue:START} for {blue:both engines}, then {blue:ROTOR}, and take off.`
-      : pad ? `Press {blue:Y} for {blue:both engines}, {blue:Y} again for the {blue:rotor}, and take off.`
+    // the Kiowa has one engine
+    const kiowa = this.app.inKiowa;
+    const engines = kiowa ? 'the engine' : 'both engines';
+    const start = touch ? `Tap {blue:START} for {blue:${engines}}, then {blue:ROTOR}, and take off.`
+      : pad ? `Press {blue:Y} for {blue:${engines}}, {blue:Y} again for the {blue:rotor}, and take off.`
+      : kiowa ? `Start {blue:the engine} (${k('Digit1', '')}), engage the {blue:rotor} (${k('Digit3', '')}) and take off.`
       : `Start {blue:both engines} (${k('Digit1', '')} and ${k('Digit2', '')}), engage the {blue:rotor} (${k('Digit3', '')}) and take off.`;
-    y += g.rich(`Your AH-64A is armed and fueled at home base. ${start}`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    y += g.rich(`Your ${kiowa ? 'OH-58D' : 'AH-64A'} is armed and fueled at home base. ${start}`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     y += g.rich(`The INS is set on the primary. ${touch ? '{blue:PAUSE}' : pad ? '{blue:START}' : '{blue:P}'} pauses and lists the controls.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     if (m.standoff && m.team) {

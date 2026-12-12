@@ -12,7 +12,7 @@ import { createDamage } from './damage';
 import { createThreatStates } from './enemy';
 import type { Combat } from './combat';
 import type { Heli } from './flight';
-import { fuelTanks, storesFor, type Loadout } from './loadout';
+import { fuelTanks, storesFor, type AnyLoadout } from './loadout';
 import type { World } from './terrain';
 import { THREATS, UNIT_TYPES } from './units';
 
@@ -60,7 +60,7 @@ export function answerChallenge(c: Combat, clearance: Clearance[], base: number,
 }
 
 /** Back to the stores and fuel chosen at arming. A wrecked wing takes no stores on its side. */
-export function rearm(c: Combat, h: Heli, loadout: Loadout) {
+export function rearm(c: Combat, h: Heli, loadout: AnyLoadout) {
   const s = storesFor(loadout);
   const sides = 2 - c.damage.wingLost.filter(Boolean).length;
   s.hellfire = (s.hellfire / 2) * sides;

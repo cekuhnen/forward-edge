@@ -102,6 +102,8 @@ export class CoopScreen extends Menu {
     else if (!s?.open && code === 'KeyH') this.host();
     else if (!s?.open && code === 'KeyJ') this.startJoin();
     else if (s?.open && code === 'KeyL') this.leave();
+    else if (s?.state === 'ready' && code === 'KeyA') s.setSeat('apache');
+    else if (s?.state === 'ready' && code === 'KeyK') s.setSeat('kiowa');
     else if (s?.role === 'host' && s.state === 'ready' && (code === 'Enter' || code === 'Space')) this.app.newMission();
   }
 
@@ -118,7 +120,7 @@ export class CoopScreen extends Menu {
 
   private drawChoice(g: Gfx, error: string) {
     let y = 26;
-    y += g.rich('Two pilots, two computers, one battle. Both fly an {blue:AH-64A} against the same enemy, and it shoots at both of you.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    y += g.rich('Two pilots, two computers, one battle. Fly two {blue:AH-64A Apaches}, or a hunter-killer team: the {blue:OH-58D Kiowa} scouts and lases, the Apache shoots. The enemy shoots at both of you.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
     y += g.rich('One {blue:hosts}: the game gives a four-letter code to send to the friend by chat or phone. The other {blue:joins} with the code. The host chooses the mission; the friend gets the same orders.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
     y += g.rich('The code goes through a free public service (PeerJS) that introduces the two browsers; after that they talk directly.', 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 8;
     if (error) {
@@ -166,15 +168,25 @@ export class CoopScreen extends Menu {
       // both are in
       g.text('IN THE ROOM', W / 2, 26, P.ink, 'bold', 'center');
       rule(g, 60, 36, W - 120);
+      const kind = (f: string) => (f === 'kiowa' ? 'OH-58D KIOWA' : 'AH-64A APACHE');
       const host = s.role === 'host' ? me : s.mateName, guest = s.role === 'host' ? s.mateName : me;
-      g.rich(`Lead: {blue:${host}}`, 70, 44, W, P.ink, PAPER_COLORS);
-      g.rich(`Wingman: {blue:${guest}}`, 70, 56, W, P.ink, PAPER_COLORS);
+      const hostSeat = s.role === 'host' ? s.seat : s.mateSeat, guestSeat = s.role === 'host' ? s.mateSeat : s.seat;
+      g.rich(`Lead: {blue:${host}} in the {blue:${kind(hostSeat)}}`, 40, 42, W, P.ink, PAPER_COLORS);
+      g.rich(`Wingman: {blue:${guest}} in the {blue:${kind(guestSeat)}}`, 40, 53, W, P.ink, PAPER_COLORS);
+      // your seat: the Apache shoots, the Kiowa scouts and lases for it
+      g.text('YOU FLY:', 30, 73, P.ink, 'bold');
+      button(g, this.hits, { x: 100, y: 66, w: 100, h: 22 }, 'APACHE (A)', () => s.setSeat('apache'), { style: s.seat === 'apache' ? 'green' : 'grey', sub: 'THE SHOOTER' });
+      button(g, this.hits, { x: 208, y: 66, w: 100, h: 22 }, 'KIOWA (K)', () => s.setSeat('kiowa'), { style: s.seat === 'kiowa' ? 'green' : 'grey', sub: 'THE SCOUT' });
+      const job = s.seat === 'kiowa'
+        ? 'The Kiowa is light and quick to turn, slower flat out, and harder to spot. What you lock, your laser marks: the Apache can fire its Hellfires on it from behind cover. Hinds go for you first.'
+        : 'The Apache carries the heavy weapons. A Kiowa wingman lasing a target lets you fire your Hellfires on it without a lock of your own.';
+      g.rich(job, 14, 94, W - 28, P.text, PAPER_COLORS, 'small');
       if (s.role === 'host') {
-        g.rich('You lead. Choose the mission as usual: your wingman gets the same orders and flies from the same base. The enemy is run on your computer.', 14, 78, W - 28, P.text, PAPER_COLORS);
-        button(g, this.hits, { x: 90, y: 140, w: 140, h: 22 }, 'CHOOSE MISSION', () => this.app.newMission(), { style: 'green', sub: 'ENTER' });
+        g.rich('You lead: choose the mission. Your wingman gets the same orders.', 14, 128, W - 28, P.text, PAPER_COLORS, 'small');
+        button(g, this.hits, { x: 110, y: 148, w: 140, h: 22 }, 'CHOOSE MISSION', () => this.app.newMission(), { style: 'green', sub: 'ENTER' });
       } else {
-        g.rich(`{blue:${s.mateName}} leads and chooses the mission. You will see the orders here as soon as they come.`, 14, 78, W - 28, P.text, PAPER_COLORS);
-        if (this.blink) g.text('WAITING FOR THE ORDERS...', W / 2, 140, P.blue, 'bold', 'center');
+        g.rich(`{blue:${s.mateName}} leads and chooses the mission. The orders come here.`, 14, 128, W - 28, P.text, PAPER_COLORS, 'small');
+        if (this.blink) g.text('WAITING FOR THE ORDERS...', W / 2, 152, P.blue, 'bold', 'center');
       }
     }
     button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'LEAVE (L)', () => this.leave(), { style: 'red' });

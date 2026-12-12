@@ -9,7 +9,8 @@ import { Input } from './input';
 import { Sound } from '../audio/sound';
 import { WorldView } from '../render/world';
 import { loadRoster, saveRoster, type Roster } from '../save/roster';
-import { DEFAULT_LOADOUT, type Loadout } from '../sim/loadout';
+import { DEFAULT_KIOWA, DEFAULT_LOADOUT, type KiowaLoadout, type Loadout } from '../sim/loadout';
+import { KiowaArmingScreen } from './kiowaArming';
 import type { Mission } from '../sim/mission';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
@@ -75,6 +76,13 @@ export class App {
   /** The mission being prepared or flown. */
   mission: Mission | null = null;
   loadout: Loadout = { ...DEFAULT_LOADOUT };
+  /** The Kiowa's load, for a co-op pilot in the Kiowa seat. */
+  kiowaLoadout: KiowaLoadout = { ...DEFAULT_KIOWA };
+
+  /** Flying the Kiowa: in a co-op room, in its seat. */
+  get inKiowa(): boolean {
+    return !!this.coop?.open && this.coop.seat === 'kiowa';
+  }
   risk = 1;
   /** Co-op: the room you are in with another player (net/session.ts), or null alone. */
   coop: CoopSession | null = null;
@@ -198,7 +206,7 @@ export class App {
     if (!co || this.screen instanceof Game) return;
     co.takeFlight();
     const waiting = this.screen instanceof CoopScreen || this.screen instanceof BriefingScreen || this.screen instanceof ChecklistScreen
-      || this.screen instanceof ArmingScreen || this.screen instanceof TransitScreen || this.screen instanceof SummaryScreen;
+      || this.screen instanceof ArmingScreen || this.screen instanceof KiowaArmingScreen || this.screen instanceof TransitScreen || this.screen instanceof SummaryScreen;
     if (co.mission && waiting) {
       const m = co.mission;
       co.mission = null;
@@ -209,7 +217,7 @@ export class App {
     this.go(new ChecklistScreen(this));
   }
   arming() {
-    this.go(new ArmingScreen(this));
+    this.go(this.inKiowa ? new KiowaArmingScreen(this) : new ArmingScreen(this));
   }
   transit() {
     this.go(new TransitScreen(this));
@@ -221,7 +229,7 @@ export class App {
     const s = this.ctx.settings;
     this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: m.night });
     const co = this.coop?.state === 'ready' ? this.coop : undefined;
-    this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g)), co));
+    this.go(new Game(this.ctx, m, this.inKiowa ? this.kiowaLoadout : this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g)), co));
   }
 
   debrief(r: FlightReport) {

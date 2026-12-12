@@ -54,7 +54,8 @@ import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
-import type { Body, Coop } from './coop';
+import { MATE_TIMEOUT, type Body, type Coop } from './coop';
+import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
 
@@ -107,8 +108,8 @@ export interface Missile {
   obscured?: boolean;
   /** Realistic Hellfire: semi-active laser guidance, not fire and forget. */
   laser?: boolean;
-  /** Hellfire: whose laser it rides, ours or the ground team's. */
-  code?: 'own' | 'team';
+  /** Hellfire: whose laser it rides: ours, the ground team's, or the other player's in co-op. */
+  code?: 'own' | 'team' | 'mate';
   /** Hellfire: height that clears the highest hill or tree on the way, and where that is (x, z); it climbs over it while it cannot see its target. */
   clear?: number;
   clearAt?: [number, number];
@@ -269,7 +270,6 @@ export interface Help {
 
 // ---------------------------------------------------------------- numbers
 
-const EYE = 2.4;
 export const TADS_RANGE = 6000;
 const PROMPT_ANGLE = 12 * DEG;
 /** How far the TADS turret turns from the nose. */
@@ -384,7 +384,7 @@ export function viewAxes(h: Heli, look: -1 | 0 | 1): Axes {
 }
 
 export function eyePos(h: Body): Vec3 {
-  return add([h.x, h.y, h.z], toWorld(h, [0, EYE, 0]));
+  return add([h.x, h.y, h.z], toWorld(h, [0, frameOf(h.frame).eye, 0]));
 }
 
 export function unitCentre(u: Unit): Vec3 {
@@ -412,7 +412,8 @@ export function noseAngles(h: Heli, d: Vec3): { az: number; el: number } {
 /** Within the TADS turret's reach. */
 function inGimbal(h: Heli, d: Vec3): boolean {
   const a = noseAngles(h, d);
-  return Math.abs(a.az) <= GIMBAL_AZ && a.el <= GIMBAL_UP && a.el >= -GIMBAL_DOWN;
+  // the Kiowa's mast sight turns all the way round
+  return (h.frame === 'kiowa' || Math.abs(a.az) <= GIMBAL_AZ) && a.el <= GIMBAL_UP && a.el >= -GIMBAL_DOWN;
 }
 
 /** True when no hill or wood stands between the two points. */
@@ -730,7 +731,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   if (input.autoFire && ((!input.fireHeld && !input.firePressed) || c.selected !== 'cannon')) ceaseFire(c);
   if (input.firePressed) {
     // with the ground team on a target and no lock of our own, Space fires on their laser
-    const onTeam = c.selected === 'hellfire' && c.team !== null && c.team.target !== null && teamOn(c, c.team.target);
+    // and the same on the other player's laser in co-op
+    const onTeam = c.selected === 'hellfire' && ((c.team !== null && c.team.target !== null && teamOn(c, c.team.target)) || mateSpot(c) !== null);
     if (c.lock === null && c.candidate !== null && !onTeam) {
       c.lock = c.candidate;
       c.candidate = null;
@@ -869,7 +871,8 @@ function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
   const engaged = new Set(c.missiles.filter((m) => m.kind === 'hellfire').map((m) => m.target));
   const inArc = (id: number) => Math.abs(viewAngles(nose, sub(knownPos(c, id), eye)).h) <= HELLFIRE_ARC;
   const team = c.team && (c.team.state === 'acquiring' || c.team.state === 'lasing') ? c.team.target : null;
-  const ids = [...new Set([...(c.lock !== null ? [c.lock] : []), ...(team !== null ? [team] : []), ...c.stored.map((e) => e.id)])].filter((id) => c.units[id].alive);
+  const mate = mateSpot(c)?.id ?? null;
+  const ids = [...new Set([...(c.lock !== null ? [c.lock] : []), ...(team !== null ? [team] : []), ...(mate !== null ? [mate] : []), ...c.stored.map((e) => e.id)])].filter((id) => c.units[id].alive);
   const free = ids.find((id) => !engaged.has(id) && inArc(id));
   if (free !== undefined) return free;
   if (!ripple && c.lock !== null && inArc(c.lock)) return c.lock;
@@ -904,14 +907,15 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   c.missiles.push({
     kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0,
     target, aim: knownPos(c, target), laser: realistic, spotAt: target === c.lock ? c.time : -99,
-    // at the team's target, and not our own lock: their laser code
-    code: teamOn(c, target) && target !== c.lock ? 'team' : 'own',
+    // at the team's target, or the other player's, and not our own lock: their laser code
+    code: target === c.lock ? 'own' : teamOn(c, target) ? 'team' : mateSpot(c)?.id === target ? 'mate' : 'own',
     ...clearHeight(world, p, knownPos(c, target)),
   });
   c.events.push({ sound: 'hellfire', p: eye });
   const slot = c.stored.findIndex((e) => e.id === target);
   const m = c.missiles[c.missiles.length - 1];
-  if (m.code === 'team') {
+  if (m.code === 'mate') note(c, `HELLFIRE ON ${c.coop!.mates[0].name}'S LASER`);
+  else if (m.code === 'team') {
     // the seeker sees their spot only from near their own line to the target
     if (realistic && c.team && !teamAngleOk(c.team, unitCentre(c.units[target]), eye)) note(c, 'POOR ANGLE FOR TEAM LASER');
     else note(c, 'HELLFIRE ON TEAM LASER');
@@ -979,7 +983,7 @@ function timeToGo(m: Missile): number {
 /** Realistic: the target of the laser-riding Hellfire due first that TADS can see, or null. */
 function nextLaserTarget(c: Combat, h: Heli, world: World): number | null {
   const eye = eyePos(h);
-  const due = c.missiles.filter((m) => m.kind === 'hellfire' && m.laser && m.code !== 'team' && m.target !== undefined).sort((a, b) => timeToGo(a) - timeToGo(b));
+  const due = c.missiles.filter((m) => m.kind === 'hellfire' && m.laser && (m.code ?? 'own') === 'own' && m.target !== undefined).sort((a, b) => timeToGo(a) - timeToGo(b));
   for (const m of due) {
     const u = c.units[m.target!];
     const d = sub(unitCentre(u), eye);
@@ -1008,9 +1012,9 @@ export function hellfireStatus(c: Combat): HellfireStatus | null {
   return {
     inFlight: flying.length,
     tgo: timeToGo(m),
-    needsLaser: !!m.laser && (m.code === 'team' ? teamSpot(c)?.id !== m.target : c.lock === null || c.lock !== m.target),
+    needsLaser: !!m.laser && (m.code === 'team' ? teamSpot(c)?.id !== m.target : m.code === 'mate' ? mateSpot(c)?.id !== m.target : c.lock === null || c.lock !== m.target),
     slot: c.stored.findIndex((e) => e.id === m.target) + 1,
-    team: m.code === 'team',
+    team: m.code === 'team' || m.code === 'mate',
   };
 }
 
@@ -1127,7 +1131,7 @@ function stepMissiles(c: Combat, world: World, dt: number) {
 
 /** A laser-riding Hellfire on the lock is done: the laser may move to the next one's target. */
 function laserDone(c: Combat, m: Missile) {
-  if (m.kind === 'hellfire' && m.laser && m.code !== 'team' && (c.lock === null || c.lock === m.target)) c.handoff = true;
+  if (m.kind === 'hellfire' && m.laser && (m.code ?? 'own') === 'own' && (c.lock === null || c.lock === m.target)) c.handoff = true;
 }
 
 /** Fire and forget: the seeker stays on the air unit it saw at launch. */
@@ -1159,7 +1163,7 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   } else {
     // the spot of its own code: our laser on the lock, or the ground team's
     const team = m.code === 'team';
-    const lased = team ? teamSpot(c) : c.lock !== null && c.units[c.lock].alive ? c.units[c.lock] : null;
+    const lased = team ? teamSpot(c) : m.code === 'mate' ? mateSpot(c) : c.lock !== null && c.units[c.lock].alive ? c.units[c.lock] : null;
     const spot = lased ? unitCentre(lased) : null;
     if (timeToGo(m) > HELLFIRE_TERMINAL) {
       // the loft, to where its target was last seen; the laser on that target keeps it up to date
@@ -1223,6 +1227,14 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
     if (d > R) continue;
     damage(c, u, m.kind, 1 - d / R, m.by);
   }
+}
+
+/** Co-op: the unit the other player's laser is on (a Kiowa lasing for you), while it is alive. */
+export function mateSpot(c: Combat): Unit | null {
+  const m = c.coop?.mates[0];
+  if (!m || m.laser === null || m.age >= MATE_TIMEOUT || m.h.crashed) return null;
+  const u = c.units[m.laser];
+  return u?.alive ? u : null;
 }
 
 /** Harm a unit; `by` the wingman or the other player in co-op marks a kill as theirs. */

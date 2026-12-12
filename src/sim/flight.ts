@@ -10,6 +10,7 @@
 import { DEG, FPM, G, KT, LB, FT, approach, clamp, lag, smoothstep } from './math';
 import { baseAt, groundAt, type World } from './terrain';
 import { ridgeAir } from './ridgeair';
+import { frameOf, type FrameId } from './airframe';
 
 export interface FlightSettings {
   realisticFlight: boolean;
@@ -95,11 +96,19 @@ export interface Heli {
   // derived each step, for gauges
   thrustRatio: number; // vertical lift / weight
   agl: number; // metres above ground
+  /** Which helicopter this is (airframe.ts); the Apache when left out. */
+  frame?: FrameId;
 }
 
 export const MAX_WEIGHT_LB = 20890;
-/** Rotor thrust at full collective and normal rotor speed, sea level. */
+const APACHE_LB = MAX_WEIGHT_LB;
+/** Rotor thrust at full collective and normal rotor speed, sea level (the Apache). */
 export const THRUST_MAX = (G * MAX_WEIGHT_LB * LB) / 0.85;
+
+/** The same for this helicopter. */
+export function thrustMax(h: Pick<Heli, 'frame'>): number {
+  return (G * frameOf(h.frame).maxWeightLb * LB) / 0.85;
+}
 /** Easy mode lift bonus: hover at about 80% collective with room to climb. */
 export const EASY_LIFT = (1.15 * 0.85) / 0.93; // same feel as before realistic got more power
 /** Easy mode bank angle while the cyclic is held left or right. */
@@ -136,8 +145,8 @@ export const LIMITS = {
   easySlope: 12 * DEG,
 };
 
-export function createHeli(x: number, z: number, heading: number, y = 0): Heli {
-  return {
+export function createHeli(x: number, z: number, heading: number, y = 0, frame?: FrameId): Heli {
+  const h: Heli = {
     x, y, z, vx: 0, vy: 0, vz: 0,
     heading, pitch: 0, roll: 0, pitchRate: 0, rollRate: 0, pedal: 0, yawRate: 0,
     lever: 0, coll: 0,
@@ -146,6 +155,14 @@ export function createHeli(x: number, z: number, heading: number, y = 0): Heli {
     onGround: true, crashed: false, crashReason: '', crashSpeed: 0, lastLanding: null, time: 0,
     thrustRatio: 0, agl: 0,
   };
+  if (frame && frame !== 'apache') {
+    const f = frameOf(frame);
+    h.frame = frame;
+    h.fuel = [...f.tanks];
+    // empty, two crew, a light load: about 4,600 lb with the fuel
+    h.dryLb = f.maxWeightLb * 0.84 - (f.tanks[0] + f.tanks[1]) * FUEL_LB_PER_GAL;
+  }
+  return h;
 }
 
 /** Start a helicopter already flying: engines running, rotor engaged. */
@@ -259,11 +276,22 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   const ev: StepEvents = {};
   if (h.crashed) return ev;
   h.time += dt;
+  const frame = frameOf(h.frame);
+  const THRUST = thrustMax(h);
 
   // --- switches ---------------------------------------------------------
   const fuelTotal = h.fuel[0] + h.fuel[1];
-  if (c.toggleEngine1) h.engOn[0] = !h.engOn[0] && fuelTotal > 0;
-  if (c.toggleEngine2) h.engOn[1] = !h.engOn[1] && fuelTotal > 0;
+  if (frame.engines === 1) {
+    // one engine, kept as both halves: losing either (damage) is losing it
+    if (h.engOn[0] !== h.engOn[1]) h.engOn = [false, false];
+    if (c.toggleEngine1 || c.toggleEngine2) {
+      const on = !h.engOn[0] && fuelTotal > 0;
+      h.engOn = [on, on];
+    }
+  } else {
+    if (c.toggleEngine1) h.engOn[0] = !h.engOn[0] && fuelTotal > 0;
+    if (c.toggleEngine2) h.engOn[1] = !h.engOn[1] && fuelTotal > 0;
+  }
   if (c.toggleRotor) {
     h.rotorEngaged = !h.rotorEngaged;
     if (!h.rotorEngaged) h.lever = 0; // collective is bottomed on disengage
@@ -312,14 +340,14 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   const stall = smoothstep(0.3, 0.6, h.rotor);
   let pitchEff = h.coll;
   if (!h.rotorEngaged) pitchEff += clamp(inflow * 0.04, 0, 0.9); // windmilling rotor in autorotation
-  let thrust = THRUST_MAX * pitchEff * h.rotor * h.rotor * stall;
+  let thrust = THRUST * pitchEff * h.rotor * h.rotor * stall;
   if (s.realisticFlight) {
-    thrust *= rho * (1 + translationalLift(kt) + groundEffect(h.agl, kt) + attitudeLift(h.pitch, kt) * Math.max(0, uy));
+    thrust *= rho * (1 + translationalLift(kt * frame.stallScale) + groundEffect(h.agl, kt) + attitudeLift(h.pitch, kt) * Math.max(0, uy));
   } else if (h.rotorEngaged) {
     // Easy mode: the lever alone sets the climb rate around the hover point, reached within about
     // a second. Pitch and bank never change the height; they only move the craft around.
-    const available = THRUST_MAX * EASY_LIFT * h.rotor * h.rotor * stall;
-    const hoverColl = weight / (THRUST_MAX * EASY_LIFT);
+    const available = THRUST * EASY_LIFT * h.rotor * h.rotor * stall;
+    const hoverColl = weight / (THRUST * EASY_LIFT);
     const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl); // full lever = maximum climb
     const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, EASY_MAX_CLIMB);
     thrust = clamp(mass * (G + (targetVy - h.vy) / EASY_CLIMB_TAU), 0, available);
@@ -344,11 +372,13 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   h.thrustRatio = fy / weight;
   fy -= weight;
   const q = 0.5 * 1.225 * rho;
-  const dragF = -q * 5.0 * uf * Math.abs(uf) - 0.01 * mass * uf;
-  const dragR = -q * (s.realisticFlight ? SIDE_DRAG : 18) * ur * Math.abs(ur) - 0.08 * mass * ur;
+  // a light airframe has less of everything to drag through the air
+  const size = frame.maxWeightLb / APACHE_LB;
+  const dragF = -q * frame.drag * size * uf * Math.abs(uf) - 0.01 * mass * uf;
+  const dragR = -q * (s.realisticFlight ? SIDE_DRAG : 18) * size * ur * Math.abs(ur) - 0.08 * mass * ur;
   fx += dragF * fhx + dragR * rhx;
   fz += dragF * fhz + dragR * rhz;
-  fy += -q * 15 * ay * Math.abs(ay);
+  fy += -q * 15 * size * ay * Math.abs(ay);
 
   if (env.turbulence && !h.onGround && h.agl < 100 * FT) {
     const amp = (1 - h.agl / (100 * FT)) * (0.25 + kt / 120);
@@ -358,15 +388,16 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
 
   // --- attitude -------------------------------------------------------------
   const canTilt = !h.onGround || h.thrustRatio > 0.9;
-  h.pitchRate = lag(h.pitchRate, -c.stickY * (s.realisticFlight ? 20 : 14) * DEG, 0.3, dt);
-  h.rollRate = lag(h.rollRate, c.stickX * (s.realisticFlight ? 45 : 30) * DEG, 0.3, dt);
+  const mode = s.realisticFlight ? 0 : 1;
+  h.pitchRate = lag(h.pitchRate, -c.stickY * frame.pitchRate[mode] * DEG, 0.3, dt);
+  h.rollRate = lag(h.rollRate, c.stickX * frame.rollRate[mode] * DEG, 0.3, dt);
   if (canTilt && s.realisticFlight) {
     // no limits: the craft can roll inverted or loop, and the physics decides whether it survives
     rotateBody(h, h.pitchRate * dt, h.rollRate * dt);
   } else if (canTilt) {
     // easy: safe limits, eased into rather than hit
     h.pitch += softLimit(h.pitch, h.pitchRate, EASY_PITCH_LIMIT, EASY_PITCH_LIMIT) * dt;
-    h.roll = lag(h.roll, c.stickX * EASY_BANK, 0.6, dt); // holding the stick holds a steady bank
+    h.roll = lag(h.roll, c.stickX * frame.easyBank, 0.6, dt); // holding the stick holds a steady bank
   } else {
     h.pitch = lag(h.pitch, 0, 0.3, dt);
     h.roll = lag(h.roll, 0, 0.3, dt);
@@ -393,7 +424,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, fwdKt) : 1;
   if (s.realisticFlight && fwdKt > 40) h.pedal = 0;
   const canYaw = !h.onGround || h.thrustRatio > 0.9;
-  const pedalTarget = canYaw ? h.pedal * PEDAL_STEP * pedalFade * stall : 0;
+  const pedalTarget = canYaw ? h.pedal * frame.pedalStep * pedalFade * stall : 0;
   h.yawRate = lag(h.yawRate, pedalTarget, 0.35, dt);
   h.heading += h.yawRate * dt;
 
@@ -414,7 +445,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // so it is not counted twice. The rate is set by the bank alone, the same at every speed, so
     // the arrows give a brisk turn whether hovering or at full speed, and never a sideways slide.
     const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
-    const turnRate = (EASY_TURN_RATE * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.tan(EASY_BANK);
+    const turnRate = (frame.easyTurn * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.tan(frame.easyBank);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
       const side = Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
@@ -439,7 +470,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
 
   // --- fuel -------------------------------------------------------------------
   let burn = 0; // gallons per hour
-  for (let i = 0; i < 2; i++) if (h.engOn[i]) burn += 15 + 95 * h.coll * h.rotor * h.eng[i];
+  for (let i = 0; i < 2; i++) if (h.engOn[i]) burn += (15 + 95 * h.coll * h.rotor * h.eng[i]) * frame.burn;
   if (burn > 0 && fuelTotal > 0) {
     const used = (burn / 3600) * dt;
     h.fuel[0] = Math.max(0, h.fuel[0] - (used * h.fuel[0]) / fuelTotal);

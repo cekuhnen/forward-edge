@@ -28,7 +28,7 @@ import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
-import { dryWeight, fuelTanks, storesFor, type Loadout } from '../sim/loadout';
+import { dryWeight, fuelTanks, isKiowa, storesFor, type AnyLoadout } from '../sim/loadout';
 import { objectiveDone, SKIES, type Mission } from '../sim/mission';
 import { decideFate, enemyNear, type Fate, type PilotStatus } from '../sim/fate';
 import type { Ending } from '../sim/scoring';
@@ -190,7 +190,7 @@ export class Game {
   constructor(
     private ctx: AppContext,
     readonly mission: Mission,
-    private loadout: Loadout,
+    private loadout: AnyLoadout,
     private onDone: (r: FlightReport) => void,
     /** Open the KEYS page from the pause card; it comes back to this flight. */
     private onKeys?: (back: Game) => void,
@@ -251,6 +251,12 @@ export class Game {
   /** An action's key is held down, by its binding. */
   private held(code: string): boolean {
     return this.input.held(code, this.settings.keys);
+  }
+
+  /** How to start up: one engine in the Kiowa, two in the Apache. */
+  private startHint(): string {
+    return isKiowa(this.loadout) ? this.hint('PRESS {Digit1} TO START THE ENGINE', 'PRESS Y TO START THE ENGINE', 'TAP START TO START THE ENGINE')
+      : this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES', 'TAP START TO START ENGINES');
   }
 
   /** Pad Y: height hold in the air; on the ground the next start-up step, or shut-down. */
@@ -321,7 +327,7 @@ export class Game {
     const home = this.world.home;
     // co-op: the wingman starts beside the lead, not inside it
     const hx = home.x + (this.coop?.role === 'guest' ? 25 : 0);
-    this.heli = createHeli(hx, home.z, 0, terrainHeight(this.world, hx, home.z));
+    this.heli = createHeli(hx, home.z, 0, terrainHeight(this.world, hx, home.z), isKiowa(this.loadout) ? 'kiowa' : undefined);
     this.heli.dryLb = dryWeight(this.loadout);
     this.heli.fuel = fuelTanks(this.loadout);
     this.ending = 'abort';
@@ -364,7 +370,7 @@ export class Game {
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
     this.flown = false;
-    this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES', 'TAP START TO START ENGINES'));
+    this.radio(this.startHint());
   }
 
   private radio(msg: string) {
@@ -613,7 +619,7 @@ export class Game {
       this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
     } else if (code === 'Digit4' || code === 'Escape') {
       this.mode = 'flying';
-      this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES', 'TAP START TO START ENGINES'));
+      this.radio(this.startHint());
     } else if (code === 'Digit5') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';

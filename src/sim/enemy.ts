@@ -28,6 +28,7 @@ import { inSearchCone, SEARCH_RANGE, SEARCH_TRACK } from './react';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
+import { frameOf } from './airframe';
 import { lineOfSight } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
 import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
@@ -206,7 +207,8 @@ function sightRange(c: Combat, h: Body, firedAt: number, jamming: boolean): numb
   let vis = 0.4 + 0.6 * Math.max(clamp(h.agl / 60, 0, 1), clamp(kt / 140, 0, 1));
   if (c.time - firedAt < 6) vis = Math.max(vis, 1) * 1.4;
   if (jamming) vis *= 1.3;
-  return VISUAL_RANGE * vis * c.skill.sight * c.airSight * (c.night ? NIGHT_EYES : 1);
+  // a small helicopter (the Kiowa) is picked up later
+  return VISUAL_RANGE * vis * c.skill.sight * c.airSight * (c.night ? NIGHT_EYES : 1) * frameOf(h.frame).seen;
 }
 
 /** No enemy within MASK_RANGE has a line of sight to you, or ground clutter hides you from all that do. */
@@ -681,6 +683,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   st.seen = !h.crashed && c.los[u.id] && dist < sight && !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
   // our scout helicopter, if it sees it and it is nearer than you, is the prey instead
   let prey: Vec3 = hc, preyV: Vec3 = [h.vx, h.vy, h.vz], preyDist = dist, onScout = false;
+  // a scout helicopter is the Hind's first prey: it counts as half as far away
+  const pull = (b: Body) => (b.frame === 'kiowa' ? 0.5 : 1);
+  let preyScore = dist * pull(h);
   const team = c.team;
   if (scoutFlying(team)) {
     const sp = scoutPos(team.scout);
@@ -712,10 +717,11 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     if (!m.out) continue;
     const md = len(sub(m.hc, pos));
     const sees = m.alive && m.los[u.id] && md < Math.min(HIND_SIGHT, m.range * HIND_EYES) && !(m.h.agl < CLUTTER_AGL && md > CLUTTER_RANGE);
-    if (sees && (!(st.seen || onScout || onWing) || md < preyDist)) {
+    if (sees && (!(st.seen || onScout || onWing) || md * pull(m.h) < (onScout || onWing ? preyDist : preyScore))) {
       prey = m.hc;
       preyV = m.hv;
       preyDist = md;
+      preyScore = md * pull(m.h);
       onScout = onWing = false;
       onMate = m;
     }

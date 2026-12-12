@@ -157,7 +157,8 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
 
   // selected weapon and range to the lock, under the airspeed
   const count = s.stores[s.selected];
-  hudText(g, `${SHORT[s.selected]} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
+  const short = s.heli.frame === 'kiowa' && s.selected === 'sidewinder' ? 'STGR' : SHORT[s.selected];
+  hudText(g, `${short} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
   if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
 
   // altitude and climb rate, right of the ladder
