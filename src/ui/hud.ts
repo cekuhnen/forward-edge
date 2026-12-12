@@ -386,6 +386,8 @@ export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
     if (on) hudText(g, s.hoverHold === 'hold' ? 'HOVER HOLD' : 'HOVER HOLD - SLOWING', W / 2, cy - 22, LOCK, 'small', 'center');
   }
   if (s.heightHold != null && s.look === 0) hudText(g, `HEIGHT HOLD ${Math.round(s.heightHold / FT)} FT`, W / 2, cy - 22, LOCK, 'small', 'center');
+  // fast time, in every view: left of the heading tape, clear of the ladder and the side view's name
+  if (s.fastTime) hudText(g, 'TIME X2', W / 2 - 75, 22, PROMPT, 'small', 'center');
   // where MISSILE goes; just under it when a missile is coming too
   if (s.pullUp && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'PULL UP', W / 2, cy + (s.warnings.missile ? 47 : 38), PAL.red, 'big', 'center');
   if (s.classicSight) {

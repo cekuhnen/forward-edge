@@ -108,6 +108,8 @@ export interface CockpitState {
   heightHold?: number | null;
   /** No enemy can see you: hills, or ground clutter, hide you from all of them. */
   masked?: boolean;
+  /** The clock runs at 2x (=). */
+  fastTime?: boolean;
   /** The flight path meets the ground within a few seconds. */
   pullUp?: boolean;
   /** Troop marks for the map page. */

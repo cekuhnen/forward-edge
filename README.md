@@ -41,7 +41,8 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | Q / R / E | Look left / ahead / right |
 | N / Shift + N | Centre screen page forward / back: target camera, map, camera below, messages (or click the screen) |
 | 9 | Centre screen: swap between target camera and map |
-| = / - | Zoom the centre-screen map in / out |
+| = | Fast time (x2) in flight and on the map; drops back for a missile, a hit or a landing |
+| - | Zoom the centre-screen map (steps out, then back in close) |
 | M | Sector map |
 | I | Damage report (pauses) |
 | H / U | Full HUD view / window HUD |

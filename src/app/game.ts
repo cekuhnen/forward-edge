@@ -145,6 +145,7 @@ export class Game {
   private insX = 0;
   private insZ = 0;
   private flash = 0;
+  /** The clock runs at 2x (=), on the map and in flight. */
   private accelerated = false;
   private endTimer = 0;
   private resultLines: string[] = [];
@@ -525,12 +526,10 @@ export class Game {
           }
           break;
         case 'map':
-          if (code === 'KeyM' || code === 'Escape') {
-            this.mode = 'flying';
-            this.accelerated = false;
-          } else if (code === 'KeyP') this.pause();
+          if (code === 'KeyM' || code === 'Escape') this.mode = 'flying';
+          else if (code === 'KeyP') this.pause();
           else if (code === 'KeyI') this.damageReport();
-          else if (code === 'Equal') this.accelerated = !this.accelerated;
+          else if (code === 'Equal') this.toggleFastTime();
           break;
         case 'flying':
           if (code === 'KeyP' || code === 'Escape') this.pause();
@@ -541,8 +540,9 @@ export class Game {
           else if (code === 'KeyR') this.look = 0;
           else if (code === 'KeyZ') this.toggleHover();
           else if (code === 'KeyL') this.toggleHeightHold();
-          else if (code === 'Equal') this.mapZoom = Math.max(0, this.mapZoom - 1);
-          else if (code === 'Minus') this.mapZoom = Math.min(MAP_SCALES.length - 1, this.mapZoom + 1);
+          else if (code === 'Equal') this.toggleFastTime();
+          // = is fast time, so - alone steps the map screen out, and from the widest back in close
+          else if (code === 'Minus') this.mapZoom = (this.mapZoom + 1) % MAP_SCALES.length;
           else if (code === 'KeyN') this.cycleCrt(shift ? -1 : 1);
           else if (code === 'Digit9') this.setCrt(this.crtMode === 'tads' ? 'map' : 'tads');
           break;
@@ -634,6 +634,16 @@ export class Game {
       this.end([landing, where, this.damageLine(), this.objectiveLine(), this.killLine()], false);
     } else if (code === 'KeyP') this.pause();
     return false;
+  }
+
+  /** =: the clock at 2x or back to 1x. Not in co-op: both pilots share one clock. */
+  private toggleFastTime() {
+    if (this.coopFlight) {
+      this.radio('NO FAST TIME IN CO-OP');
+      return;
+    }
+    this.accelerated = !this.accelerated;
+    if (this.mode === 'flying') this.radio(this.accelerated ? 'TIME X2' : 'TIME NORMAL');
   }
 
   /** Hand the flight back for the debrief, once. */
@@ -795,8 +805,9 @@ export class Game {
       this.insX = clamp(this.insX, -HALF, HALF);
       this.insZ = clamp(this.insZ, -HALF, HALF);
     }
-    // co-op: one clock for both, so no fast time on the map
-    const speed = this.mode === 'map' && this.accelerated && !this.coopFlight ? 2 : 1;
+    // co-op: one clock for both, so no fast time
+    const speed = (this.mode === 'map' || this.mode === 'flying') && this.accelerated && !this.coopFlight ? 2 : 1;
+    const hitBefore = this.combat.hitAt;
     this.acc += dt * speed;
     let first = true;
     while (this.acc >= STEP) {
@@ -809,6 +820,14 @@ export class Game {
         this.acc = 0;
         break;
       }
+    }
+    if (this.accelerated) {
+      // fast time stops for a landing, a challenge, the end, an incoming missile or a hit
+      const now = this.mode as Mode;
+      const busy = now === 'challenge' || now === 'landed' || now === 'ended';
+      const danger = (now === 'flying' || now === 'map') && (this.combat.hitAt !== hitBefore || this.warnings().missile);
+      if (busy || danger) this.accelerated = false;
+      if (danger) this.radio('TIME NORMAL');
     }
     this.coopOut(dt);
     this.sound.update(this.heli);
@@ -1311,6 +1330,7 @@ export class Game {
       hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
       heightHold: this.heightHold ? this.heightHold.agl : null,
       masked: masked(this.combat, h),
+      fastTime: this.accelerated,
       pullUp: terrainWarning(this.world, h),
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
       mate: this.crtMode === 'map' ? this.mapMate() : undefined,
