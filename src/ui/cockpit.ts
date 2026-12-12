@@ -8,6 +8,8 @@ import { airspeedKt, groundTrack, torque, vsiFpm, type Env, type Heli } from '..
 import { FT, wrapPi } from '../sim/math';
 import { gridRef, type World } from '../sim/terrain';
 import { CockpitArt, paintCockpitArt } from './cockpitArt';
+import { paintKiowaArt } from './cockpitKiowaArt';
+import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
@@ -129,6 +131,13 @@ const art = new CockpitArt({
   left: (g) => paintSideArt(g, 'left'),
   right: (g) => paintSideArt(g, 'right'),
 });
+/** The Kiowa's own front view; the side views are the Apache's for now. */
+const kiowaArt = new CockpitArt({
+  front: paintKiowaArt,
+  left: (g) => paintSideArt(g, 'left'),
+  right: (g) => paintSideArt(g, 'right'),
+});
+const artFor = (h: Heli) => (h.frame === 'kiowa' ? kiowaArt : art);
 
 export function drawCockpit(g: Gfx, s: CockpitState) {
   if (s.look !== 0) {
@@ -139,7 +148,7 @@ export function drawCockpit(g: Gfx, s: CockpitState) {
   else if (!s.classicSight) drawGunsight(g);
   drawTargeting(g, s, VIEW_CENTRE_Y);
   drawRadioLine(g, s);
-  art.draw(g, 'front', s.night);
+  artFor(s.heli).draw(g, 'front', s.night);
   drawDamageLamps(g, s.damage, s.clock);
   drawBars(g, s.heli);
   drawCompass(g, s);
@@ -205,7 +214,7 @@ function drawGunsight(g: Gfx) {
 function drawSideView(g: Gfx, s: CockpitState) {
   const left = s.look < 0;
   drawTargeting(g, s, VIEW_CENTRE_Y);
-  art.draw(g, left ? 'left' : 'right', s.night);
+  artFor(s.heli).draw(g, left ? 'left' : 'right', s.night);
   const label = left ? 'LEFT VIEW' : 'RIGHT VIEW';
   g.text(label, CX + 1, 17, 'rgba(0,0,0,0.6)', 'small', 'center');
   g.text(label, CX, 16, PAL.white, 'small', 'center');
@@ -255,8 +264,10 @@ function bar(g: Gfx, i: number, value: number, color: string) {
 function drawBars(g: Gfx, h: Heli) {
   const anyEngine = h.engOn[0] || h.engOn[1];
   const fuelCol = anyEngine ? PAL.yellow : PAL.blue;
-  bar(g, 0, h.fuel[0] / 156, fuelCol);
-  bar(g, 1, h.fuel[1] / 220, fuelCol);
+  // full is the helicopter's own tanks
+  const tanks = frameOf(h.frame).tanks;
+  bar(g, 0, h.fuel[0] / tanks[0], fuelCol);
+  bar(g, 1, h.fuel[1] / tanks[1], fuelCol);
   const [tp, ts] = torque(h);
   bar(g, 2, tp, PAL.yellow);
   bar(g, 3, ts, PAL.yellow);

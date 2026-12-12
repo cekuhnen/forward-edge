@@ -139,7 +139,7 @@ function paintCanopy(g: Gfx) {
   g.rect(0, 0, W, 1, ART.pillarDark);
 }
 
-function coamingPath(g: Gfx, dy = 0) {
+export function coamingPath(g: Gfx, dy = 0) {
   const c = g.ctx;
   const { y, sideY, inner } = COAMING;
   c.moveTo(0, H);
@@ -307,6 +307,11 @@ function paintSmallBoxes(g: Gfx) {
 export function paintCockpitArt(g: Gfx) {
   paintCanopy(g);
   paintPanel(g);
+  paintInstruments(g);
+}
+
+/** The housings and dials in their slots: the same in both helicopters, so the live layer fits either. */
+export function paintInstruments(g: Gfx) {
   paintSmallBoxes(g);
   paintBars(g);
   paintCompass(g);
