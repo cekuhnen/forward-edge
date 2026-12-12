@@ -1174,7 +1174,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate());
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt });
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();

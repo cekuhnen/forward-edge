@@ -11,14 +11,23 @@ import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
 import type { MapTroop } from './mapdraw';
-import { drawSectorPage, type MapObjective, type MapTeam, type MapWing } from './sectormap';
+import { drawSectorPage, sectorView, type MapObjective, type MapTeam, type MapWing } from './sectormap';
 import { keyFor, keyName, type Bindings } from '../app/keybinds';
-import { textWidth } from './font';
+import { textWidth, wrapText } from './font';
 
 export { drawObjectives, type MapObjective, type MapTeam } from './sectormap';
 
 /** The sector map in flight: you, the INS cross, the objectives and what intelligence knows. */
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing) {
+/** The latest radio message and how many seconds ago it came, for the map's radio line. */
+export interface MapRadio {
+  msg: string;
+  age: number;
+}
+
+/** How long a radio message stays on the map, as in the cockpit. */
+const MAP_RADIO_SECONDS = 10;
+
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing,
     heli: { x: h.x, z: h.z, heading: h.heading },
@@ -33,6 +42,21 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
   });
+  if (radio) drawMapRadio(g, radio);
+}
+
+/** The latest radio message along the foot of the map, so replies are not missed while it is up; fades over the last second. */
+function drawMapRadio(g: Gfx, r: MapRadio) {
+  if (!r.msg || r.age >= MAP_RADIO_SECONDS) return;
+  const v = sectorView();
+  const lines = wrapText(r.msg, 40).slice(0, 3);
+  const w = Math.max(...lines.map((l) => l.length)) * 4 + 4;
+  const h = lines.length * 6 + 2;
+  const cx = v.x + v.w / 2, top = v.y + v.h - h - 3;
+  g.ctx.globalAlpha = Math.min(1, MAP_RADIO_SECONDS - r.age);
+  g.rect(cx - w / 2, top, w, h, 'rgba(0,10,4,0.8)');
+  lines.forEach((l, i) => g.text(l, cx, top + 1.5 + i * 6, '#ffd060', 'small', 'center'));
+  g.ctx.globalAlpha = 1;
 }
 
 function cardBox(g: Gfx, x: number, y: number, w: number, h: number) {
