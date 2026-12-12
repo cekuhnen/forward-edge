@@ -244,7 +244,8 @@ export class Game {
     const team = this.combat.team;
     const y = this.padY()[0];
     const yLabel = y === 'KeyL' ? 'HEIGHT' : y === 'Digit1' || y === 'Digit2' ? 'START' : this.padY().length === 1 ? 'ROTOR' : 'STOP';
-    return { yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost' };
+    const wing = this.combat.wing !== null && this.combat.wing.mode !== 'down' && this.combat.wing.mode !== 'wreck';
+    return { yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen() };
   }
 
   /** An action's key is held down, by its binding. */
@@ -419,8 +420,12 @@ export class Game {
       if (this.combat.wing && (this.mode === 'flying' || this.mode === 'map')) {
         if (code === 'Period') {
           this.wingMenuAt = this.heli.time;
-          const names = key.direct && this.input.padActive ? WING_PAD_NAMES : WING_ORDERS.map((_, i) => `${i + 1}`);
-          this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${names[i]} ${ORDER_NAMES[o]}`).join(' ')}`);
+          // on a touch screen the orders come up as buttons along the top (touch.ts)
+          if (key.direct && this.input.touchActive) this.radio(`${this.combat.wing.callsign}: TAP AN ORDER`);
+          else {
+            const names = key.direct && this.input.padActive ? WING_PAD_NAMES : WING_ORDERS.map((_, i) => `${i + 1}`);
+            this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${names[i]} ${ORDER_NAMES[o]}`).join(' ')}`);
+          }
           continue;
         }
         // the number keys as they are, whatever the flight actions on them were moved to

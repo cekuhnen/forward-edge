@@ -674,11 +674,8 @@ export class TransitScreen extends Menu {
       g.text(touch ? 'WINGMAN:' : pad ? 'WINGMAN (Y):' : 'WINGMAN (W):', 14, y, P.ink, 'bold');
       radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
       y += 20;
-      const orders = pad ? `hold {blue:BACK}, then {blue:${WING_PAD_NAMES.join(' ')}}` : `${k('Period', '')} then {blue:1}-{blue:5}`;
-      // the touch controls have no wingman orders: it keeps to its first order, following you
-      const hint = touch ? 'In flight it follows you: the touch controls give it no orders. Its kills give half points.'
-        : `In flight ${orders}: follow, hold, engage your target, hunt, go home. Its kills give half points.`;
-      if (this.app.ctx.settings.wingman) g.rich(hint, 14, y, W - 28, P.text, PAPER_COLORS, 'small');
+      const orders = touch ? 'tap {blue:WING}, then an order' : pad ? `hold {blue:BACK}, then {blue:${WING_PAD_NAMES.join(' ')}}` : `${k('Period', '')} then {blue:1}-{blue:5}`;
+      if (this.app.ctx.settings.wingman) g.rich(`In flight ${orders}: follow, hold, engage your target, hunt, go home. Its kills give half points.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small');
     }
     button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'BACK', () => this.app.arming(), { style: 'grey' });
     button(g, this.hits, { x: 180, y: 182, w: 136, h: 14 }, 'MAN THE AIRCRAFT', () => this.app.fly(), { style: 'green' });

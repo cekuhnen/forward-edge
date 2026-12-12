@@ -53,6 +53,23 @@ export interface TouchExtras {
   lase: boolean;
   /** The scout can be sent forward. */
   scout: boolean;
+  /** A wingman is flying and takes orders. */
+  wing?: boolean;
+  /** Its order menu is open: the five orders are up as buttons. */
+  wingMenu?: boolean;
+}
+
+/** The wingman's orders as buttons, in the order of the number keys (wingman.ts WING_ORDERS). */
+const WING_TAPS = ['FOLLOW', 'HOLD', 'ENGAGE', 'HUNT', 'RTB'];
+
+/** WING along the top, then the orders beside it while its menu is open (flight and map). */
+function wingButtons(x: TouchExtras): TouchButton[] {
+  if (!x.wing) return [];
+  const out: TouchButton[] = [{ id: 'wing', label: 'WING', code: 'Period', box: { x: 62, y: 2, w: 24, h: 12 } }];
+  if (x.wingMenu) {
+    WING_TAPS.forEach((label, i) => out.push({ id: `order${i + 1}`, label, code: `Digit${i + 1}`, box: { x: 89 + i * 28, y: 2, w: 26, h: 12 } }));
+  }
+  return out;
 }
 
 const COL = 34, BH = 14, GAP = 3;
@@ -66,9 +83,10 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
     { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
   ];
-  if (mode === 'map') return top;
+  if (mode === 'map') return [...top, ...wingButtons(x)];
   const out: TouchButton[] = [
     ...top,
+    ...wingButtons(x),
     { id: 'lookL', label: 'LOOK L', code: 'KeyQ', box: { x: 230, y: 2, w: 30, h: 12 } },
     { id: 'ahead', label: 'FWD', code: 'KeyR', box: { x: 262, y: 2, w: 22, h: 12 } },
     { id: 'lookR', label: 'LOOK R', code: 'KeyE', box: { x: 286, y: 2, w: 32, h: 12 } },

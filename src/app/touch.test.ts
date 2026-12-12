@@ -84,8 +84,24 @@ describe('touch controls', () => {
     expect(ids).toContain('scout');
   });
 
+  it('WING opens the wingman orders, which come up as buttons beside it, in flight and on the map', () => {
+    expect(touchButtons('flight', EXTRAS).some((b) => b.id === 'wing')).toBe(false);
+    for (const mode of ['flight', 'map'] as const) {
+      const closed = touchButtons(mode, { ...EXTRAS, wing: true });
+      expect(closed.find((b) => b.id === 'wing')?.code).toBe('Period');
+      expect(closed.some((b) => b.id.startsWith('order'))).toBe(false);
+      const open = touchButtons(mode, { ...EXTRAS, wing: true, wingMenu: true }).filter((b) => b.id.startsWith('order'));
+      expect(open.map((b) => b.label)).toEqual(['FOLLOW', 'HOLD', 'ENGAGE', 'HUNT', 'RTB']);
+      expect(open.map((b) => b.code)).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5']);
+    }
+    const t = new TouchControls();
+    t.mode = 'flight';
+    t.extras = { ...EXTRAS, wing: true, wingMenu: true };
+    expect(t.down(1, 89 + 2 * 28 + 5, 6)).toBe('Digit3');
+  });
+
   it('keeps buttons apart and clear of the thumb pad corners', () => {
-    const bs = touchButtons('flight', { yLabel: 'START', lase: true, scout: true });
+    const bs = touchButtons('flight', { yLabel: 'START', lase: true, scout: true, wing: true, wingMenu: true });
     const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (const a of bs) {
       for (const b of bs) if (a !== b) expect(overlap(a.box, b.box), `${a.id} ${b.id}`).toBe(false);
