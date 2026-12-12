@@ -25,6 +25,7 @@ import { area, button } from '../ui/widgets';
 import type { App } from './app';
 import { bigText, cycle, DIM, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
+import { frontTag } from '../sim/front';
 
 
 // ------------------------------------------------------------------------------ title
@@ -236,6 +237,8 @@ export class BriefingScreen extends Menu {
     g.text(m.unit, x + 84, 31, P.blue, 'bold');
     g.text('AREA:', x, 40, P.ink, 'bold');
     g.text(m.region, x + 40, 40, P.blue, 'bold');
+    const f = this.app.front;
+    if (f) g.text(frontTag(f), W - x, 40, f.km < 0 ? P.red : P.blue, 'bold', 'right');
 
     let y = 53;
     const section = (title: string, body: string) => {
@@ -250,7 +253,9 @@ export class BriefingScreen extends Menu {
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
     section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
-    section('DEPARTURE:', `Home base {blue:${gridRef(world.home.x, world.home.z)}}. Rearm at {blue:ALPHA} or {blue:BRAVO}.`);
+    const open = world.bases.filter((b) => b.forward && b.friendly).map((b) => `{blue:${b.name.split(' ').pop()}}`);
+    const rearm = open.length ? `Rearm at ${open.join(' or ')}.` : '{red:Forward bases overrun.}';
+    section('DEPARTURE:', `Home base {blue:${gridRef(world.home.x, world.home.z)}}. ${rearm}`);
   }
 
   private drawIntel(g: Gfx) {

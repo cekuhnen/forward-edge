@@ -1,6 +1,7 @@
 // Ground units: what they are, how tough they are, and where they stand in the sector.
 // Placement is seeded, so the same seed always gives the same targets.
 
+import { NO_MANS_LAND } from './front';
 import { REGION } from './region';
 import type { EnemyLine } from './mission';
 import { CAMP_SPREAD, HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
@@ -164,10 +165,15 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const k = SCALE;
   const themeOf = (i: number) => THEMES[i % THEMES.length];
   /** Room for a group here: not too near home or too far, clear of our forward bases and the other groups. */
+  // the front line (front.ts): groups keep north of it, and the near band starts there
+  const line = world.front;
+  const toLine = line === undefined ? 0 : Math.max(0, home.z - line - 2500 * k);
   const fits = (x: number, z: number, near: boolean) => {
+    // a mission needs two groups: late in the search the first two may cross the line
+    if (line !== undefined && z > line - NO_MANS_LAND && !(groups.length < 2 && tries > 400 * k * k)) return false;
     const d = Math.hypot(x - home.x, z - home.z);
     // first groups closer to home so there is something to find quickly
-    if (d < 2500 * k || d > (near ? 5000 * k : 9000 * k)) return false;
+    if (d < 2500 * k || d > (near && tries < 250 * k * k ? 5000 * k : 9000 * k) + toLine) return false;
     if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) return false;
     return !groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k);
   };

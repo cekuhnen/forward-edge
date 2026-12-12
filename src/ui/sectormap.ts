@@ -113,6 +113,15 @@ export interface SectorPage {
   note?: string;
   /** The ground team, in missions that have one. */
   team?: MapTeam;
+  /** In place of the troop legend (the replay's marks). */
+  legend?: LegendItem[];
+  /** Drawn over the map before the helicopter (the replay's track and marks). */
+  overlay?: (g: Gfx, v: MapView) => void;
+}
+
+export interface LegendItem {
+  label: string;
+  draw: (g: Gfx, x: number, y: number) => void;
 }
 
 /** Objective markers: a flashing box with its name, white once achieved. */
@@ -169,6 +178,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   }
   drawGridBars(g, v);
   drawBaseLabels(g, p.world, v);
+  if (p.world.front !== undefined) drawFront(g, v, p.world.front);
   drawTroops(g, v, p.troops, p.clock, 0.75);
   drawObjectives(g, v, p.objectives, p.clock);
   // over the objective labels: the team is often close to the primary
@@ -184,6 +194,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     drawCross(g, ix + 0.5, iy + 0.5, 4, PAL.black);
     drawCross(g, ix, iy, 4, PAL.red);
   }
+  p.overlay?.(g, v);
   // the turning rotor is enough to find the helicopter, so it stays on screen
   if (p.heli) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);
@@ -211,22 +222,44 @@ function drawPanel(g: Gfx, p: SectorPage) {
   }
   y += 4;
   g.rect(x + 3, y - 3, w - 6, 1, '#5878e0');
-  for (const [sym, name] of LEGEND) {
-    drawTroopSymbol(g, sym, x + 8, y + 2, TROOP_GOLD);
-    g.text(name, x + 15, y, PAL.white, 'small');
-    y += 8;
+  if (p.legend) {
+    for (const item of p.legend) {
+      item.draw(g, x + 8, y + 2);
+      g.text(item.label, x + 15, y, PAL.white, 'small');
+      y += 8;
+    }
+    y += 3;
+  } else {
+    for (const [sym, name] of LEGEND) {
+      drawTroopSymbol(g, sym, x + 8, y + 2, TROOP_GOLD);
+      g.text(name, x + 15, y, PAL.white, 'small');
+      y += 8;
+    }
+    const [bx] = [x + 6];
+    g.rect(bx - 2, y, 5, 4, PAL.white);
+    g.rect(bx + 1, y, 2, 2, PAL.black);
+    g.text('OUR BASE', x + 15, y, PAL.white, 'small');
+    y += 11;
   }
-  const [bx] = [x + 6];
-  g.rect(bx - 2, y, 5, 4, PAL.white);
-  g.rect(bx + 1, y, 2, 2, PAL.black);
-  g.text('OUR BASE', x + 15, y, PAL.white, 'small');
-  y += 11;
   g.rect(x + 3, y - 3, w - 6, 1, '#5878e0');
   for (const [k, what] of p.keys) {
     g.text(k, x + 4, y, PAL.yellow, 'small');
     g.text(what, x + w - 4, y, PAL.white, 'small', 'right');
     y += 8;
   }
+}
+
+/** The front line (front.ts): a red dashed line across the map, the enemy north of it. */
+export function drawFront(g: Gfx, v: MapView, z: number) {
+  const [, y] = toScreen(v, 0, z);
+  if (y < v.y || y > v.y + v.h) return;
+  const ctx = g.ctx;
+  ctx.save();
+  ctx.setLineDash([4, 3]);
+  g.line(v.x, y + 0.6, v.x + v.w, y + 0.6, 'rgba(0,0,0,0.6)', 1);
+  g.line(v.x, y, v.x + v.w, y, '#ff4040', 1);
+  ctx.restore();
+  g.text('FRONT', v.x + 2, y - 6, '#ff6060', 'small');
 }
 
 /** The usual top lines for an objective pair. */

@@ -95,6 +95,8 @@ export interface Base {
 
 export interface World {
   seed: number;
+  /** The front line as a z (front.ts): enemy groups keep north of it. Left out in training. */
+  front?: number;
   /** Smoke clouds on the battlefield now (smoke.ts); lineOfSight looks through them. Reset each flight. */
   smoke?: SmokeCloud[];
   hills: Hill[];

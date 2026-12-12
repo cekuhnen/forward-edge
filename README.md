@@ -88,6 +88,18 @@ Some missions give you a spotter with a laser designator, so your Hellfires can 
 
 Losing either one counts as losing one of your own units. For a summary in the game, pause and press **S** twice.
 
+## The radio
+
+Your gunner calls kills, Hinds that have seen you (by clock bearing), bingo fuel and empty racks. Sometimes a ground unit asks for help with the secondary objective. Pause and press **S** until the RADIO page to read the last messages. On that page, **R** turns on spoken radio: your browser reads the messages aloud, in whatever voice it has.
+
+## The front line
+
+Each pilot has a front line in each region: a red dashed line across the map, with our bases south of it and the enemy north. Both objectives push it 2 km north, one objective 1 km, and a mission with neither lets it slip 1 km south. Forward bases the line falls back past are overrun: no landing or rearming there until you take the ground back. Push the line 8 km north and the region is won: an Air Medal, and a new offensive starts from the start line. Training ignores the front.
+
+## Replay
+
+After a mission, press **M** on the debriefing (or click MAP) to see where you flew. The track is coloured by height: cyan low, yellow medium, red high, so you can see where you were exposed. Markers show where you were spotted, fired, were hit, made kills and landed. **Space** plays it back at 60x speed, the arrow keys step from one moment to the next, and **Esc** goes back.
+
 ## Running it on your own computer
 
 With [Node.js](https://nodejs.org/) 24 installed:

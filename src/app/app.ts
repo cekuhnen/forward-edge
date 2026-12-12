@@ -15,6 +15,8 @@ import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
 import type { PadMode } from './gamepad';
+import { hush } from './voice';
+import { applyFront, newFront, type Front } from '../sim/front';
 import { drawPadPointer } from '../ui/widgets';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
@@ -96,6 +98,14 @@ export class App {
     return this.roster.slots[this.roster.last];
   }
 
+  /** The pilot's front in the region flown now; null in training. Made on first use. */
+  get front(): Front | null {
+    const p = this.pilot;
+    const s = this.ctx.settings;
+    if (!p || s.training) return null;
+    return ((p.fronts ??= {})[regionFor(s)] ??= newFront());
+  }
+
   /** The flight in progress, for the browser console. */
   get game(): Game | null {
     return this.screen instanceof Game ? this.screen : null;
@@ -125,6 +135,8 @@ export class App {
   /** Orders for a fresh mission, then the briefing. */
   newMission() {
     const seed = Math.floor(Math.random() * 1e6);
+    // the enemy keeps north of the pilot's front, and forward bases past it are overrun
+    applyFront(this.ctx.world, this.front?.km ?? null);
     const groups = createCombat(this.ctx.world, seed).groups;
     this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: this.ctx.settings.timeOfDay, weather: this.ctx.settings.weather });
     this.briefing();
@@ -148,6 +160,7 @@ export class App {
   }
 
   debrief(r: FlightReport) {
+    hush();
     this.ctx.sound.update(null);
     this.ctx.sound.warning(false);
     this.go(new DebriefScreen(this, r));

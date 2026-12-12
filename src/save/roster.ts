@@ -2,6 +2,7 @@
 // releases can read older saves.
 
 import type { Medal } from '../sim/career';
+import type { Front } from '../sim/front';
 import type { PilotStatus } from '../sim/fate';
 import type { RegionId } from '../sim/region';
 import type { EnemyLine } from '../sim/mission';
@@ -23,6 +24,8 @@ export interface Pilot {
   medals: Partial<Record<Medal, number>>;
   /** Successful missions in each region (five make a tour). Missing in saves before regions. */
   tours?: Partial<Record<RegionId, number>>;
+  /** Where the front line stands in each region (front.ts). Missing in saves before the front moved. */
+  fronts?: Partial<Record<RegionId, Front>>;
   status: PilotStatus;
 }
 

@@ -82,8 +82,10 @@ const KEY_PAGES: { title: string; keys: [string, string][] }[] = [
 ];
 /** The controller page of the pause card, shown first when the pad is in use. */
 export const PAD_PAGE = KEY_PAGES.length - 1;
-/** Pages in all: the key pages and the spotters page. */
-export const PAUSE_PAGES = KEY_PAGES.length + 1;
+/** Pages in all: the key pages, the spotters page and the radio page. */
+export const PAUSE_PAGES = KEY_PAGES.length + 2;
+/** The last page: the radio messages so far, and the spoken radio switch. */
+export const RADIO_PAGE = KEY_PAGES.length + 1;
 /** The card ends here, clear of the bottom of the screen. */
 const CARD_H = 156;
 const SETTINGS_Y = 125;
@@ -96,8 +98,32 @@ export interface PauseInfo {
   autoFire: boolean;
   retro: boolean;
   sound: boolean;
-  /** Which page: the keys pages, then how the ground team and the scout work. */
+  /** Which page: the keys pages, then how the ground team and the scout work, then the radio. */
   page?: number;
+  /** The last radio messages, oldest first. */
+  radio?: { time: string; msg: string }[];
+  voice?: boolean;
+  /** The browser can read the radio aloud. */
+  canSpeak?: boolean;
+}
+
+/** The radio page: the messages so far, newest at the bottom, and the spoken radio switch. */
+function drawRadio(g: Gfx, p: PauseInfo) {
+  g.text(`RADIO  ${PAUSE_PAGES}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
+  g.rect(28, 22, 264, 1, PAL.grey);
+  const lines = p.radio ?? [];
+  if (!lines.length) g.text('NOTHING ON THE RADIO YET', 160, 60, PAL.grey, 'small', 'center');
+  // as many as fit, the latest last
+  const rows = 14;
+  lines.slice(-rows).forEach((r, i) => {
+    const y = 26 + i * 7;
+    g.text(r.time, 30, y, PAL.darkRed, 'small');
+    const msg = r.msg.length > 58 ? r.msg.slice(0, 57) + '..' : r.msg;
+    g.text(msg, 56, y, PAL.black, 'small');
+  });
+  g.rect(28, SETTINGS_Y - 2 + 24, 264, 1, PAL.grey);
+  g.text(p.canSpeak === false ? 'NO SPOKEN RADIO IN THIS BROWSER' : `R  SPOKEN RADIO: ${p.voice ? 'ON' : 'OFF'}`, 30, SETTINGS_Y + 25, PAL.blue);
+  g.text('P  CONTINUE', 200, SETTINGS_Y + 25, PAL.blue);
 }
 
 const SPOTTERS: [string, string[]][] = [
@@ -116,7 +142,7 @@ const SPOTTERS: [string, string[]][] = [
 
 /** Pause page two: the ground team and the scout helicopter. */
 function drawSpotters(g: Gfx) {
-  g.text(`SPOTTERS  ${PAUSE_PAGES}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
+  g.text(`SPOTTERS  ${PAUSE_PAGES - 1}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
   let y = 26;
   for (const [title, lines] of SPOTTERS) {
@@ -126,7 +152,7 @@ function drawSpotters(g: Gfx) {
     y += 1;
   }
   g.rect(28, SETTINGS_Y - 2 + 24, 264, 1, PAL.grey);
-  g.text('S  FIRST PAGE', 30, SETTINGS_Y + 25, PAL.blue);
+  g.text('S  NEXT PAGE', 30, SETTINGS_Y + 25, PAL.blue);
   g.text('P  CONTINUE', 200, SETTINGS_Y + 25, PAL.blue);
 }
 
@@ -136,6 +162,10 @@ export function card(g: Gfx, x: number, y: number, w: number, h: number) {
 
 export function drawPause(g: Gfx, p: PauseInfo) {
   cardBox(g, 20, 8, 280, CARD_H);
+  if ((p.page ?? 0) === RADIO_PAGE) {
+    drawRadio(g, p);
+    return;
+  }
   const page = KEY_PAGES[p.page ?? 0];
   if (!page) {
     drawSpotters(g);

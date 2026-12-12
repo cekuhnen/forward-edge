@@ -19,6 +19,8 @@ import { button, choiceRow, radioStack } from '../ui/widgets';
 import { regionFor, type App } from './app';
 import type { FlightReport } from './game';
 import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
+import { ReplayScreen } from './replay';
+import { moveFront, moveNews, type FrontMove } from '../sim/front';
 import { saveSettings } from './settings';
 
 const P = PAPER;
@@ -325,6 +327,8 @@ export class RealityScreen extends Menu {
 export class DebriefScreen extends Menu {
   private score: Score;
   private change: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
+  /** How the front moved (not in training or an aborted flight). */
+  private moved: FrontMove | null = null;
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -342,6 +346,15 @@ export class DebriefScreen extends Menu {
       wounded: scored && r.wounded, lost, region: scored ? regionFor(app.ctx.settings) : undefined,
     });
     if (lost) p.status = r.status;
+    const front = app.front;
+    if (scored && front) {
+      this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary);
+      // breaking the enemy line in a region: an Air Medal
+      if (this.moved.broke) {
+        p.medals.am = (p.medals.am ?? 0) + 1;
+        this.change.medals.splice(this.change.medals.indexOf('ph') >= 0 ? this.change.medals.indexOf('ph') : this.change.medals.length, 0, 'am');
+      }
+    }
     // the board shows the decorations the pilot holds after this mission
     const top = app.roster.top.find((t) => t.name === p.name && t.points === this.score.total && t.medals === '');
     if (top) Object.assign(top, { rank: p.rank, medals: medalLine(p.medals) });
@@ -355,6 +368,12 @@ export class DebriefScreen extends Menu {
 
   protected key(code: string) {
     if (code === 'Enter' || code === 'Space' || code === 'Escape') this.next();
+    else if (code === 'KeyM') this.replay();
+  }
+
+  /** The replay map; ESC there comes back here. */
+  private replay() {
+    if (this.r.log.track.length) this.app.go(new ReplayScreen(this.app, this.r, this));
   }
 
   private narrative(): string {
@@ -374,7 +393,8 @@ export class DebriefScreen extends Menu {
       : r.wounded ? ' {red:You were wounded.}' : '';
     const t = this.change.tour;
     const tour = t ? ` This completes your {green:${ORDINAL[t - 1] ?? `${t}th`} tour} in ${REGIONS[regionFor(this.app.ctx.settings)].place}.` : '';
-    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}`;
+    const front = this.moved ? ' ' + moveNews(this.moved).join(' ') : '';
+    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}`;
   }
 
   protected draw(g: Gfx) {
@@ -418,6 +438,7 @@ export class DebriefScreen extends Menu {
       const gap = 48, x0 = W / 2 - 14 - ((c.medals.length - 1) * gap) / 2;
       c.medals.forEach((m, i) => drawMedal(g, { x: x0 + i * gap, y: by + 3, w: 28, h: bh - 6 }, m));
     }
+    if (r.log.track.length) button(g, this.hits, { x: 152, y: 186, w: 80, h: 12 }, 'MAP (M)', () => this.replay(), { style: 'grey' });
     button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
   }
 }

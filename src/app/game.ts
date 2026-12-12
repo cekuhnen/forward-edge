@@ -6,9 +6,14 @@ import type { AppContext } from './app';
 import { WorldView } from '../render/world';
 import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
 import {
-  createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
+  createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
+import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
+import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
+import { canSpeak, hush, speak } from './voice';
+import { rng } from '../sim/math';
+import { clockTime } from './menu';
 import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
@@ -34,7 +39,7 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES } from '../ui/screens';
+import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { collectiveRate, mixAxis, type PadMode } from './gamepad';
@@ -55,6 +60,18 @@ const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
+const WINCHESTER: Record<Weapon, string> = { hellfire: 'HELLFIRES', rockets: 'ROCKETS', sidewinder: 'SIDEWINDERS', cannon: 'GUN' };
+/** The ground unit that asks for help with the secondary. */
+const HELP_CALLSIGN = 'IRON 6';
+/** Radio messages kept for the pause card. */
+const RADIO_LOG = 14;
+/** The clock hour (1 to 12) of a point seen from the helicopter. */
+function clockHour(h: Heli, x: number, z: number): number {
+  const b = Math.atan2(x - h.x, -(z - h.z)) - h.heading;
+  const hour = ((Math.round((b / (2 * Math.PI)) * 12) % 12) + 12) % 12;
+  return hour === 0 ? 12 : hour;
+}
+const SHOT_NAMES: Record<Weapon, string> = { hellfire: 'HELLFIRE', rockets: 'ROCKETS', sidewinder: 'AIM-9', cannon: '30MM GUN' };
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
 export interface FlightReport {
@@ -73,6 +90,8 @@ export interface FlightReport {
   wounded: boolean;
   /** Killed or taken prisoner ends the pilot's career. */
   status: PilotStatus;
+  /** Where you flew and what happened, for the replay map. */
+  log: FlightLog;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -130,6 +149,17 @@ export class Game {
   /** Off the ground since the last shut-down, so the next shut-down opens the menu. */
   private flown = false;
   private clock = 0;
+  /** The flight recorder, for the replay map after the debrief. */
+  private log: FlightLog = createLog();
+  /** Enemy units that have seen us at least once (each is marked on the replay once). */
+  private seenBy = new Set<number>();
+  /** Radio chatter (chatter.ts) and the last messages, for the pause card's radio page. */
+  private chat: ChatState = createChat(Math.random);
+  private radioLog: { t: number; msg: string }[] = [];
+  /** Fuel at take-off, for the bingo call. */
+  private fuelFull = 1;
+  /** Seconds into the flight the ground asks for help with the secondary. */
+  private helpAt = 0;
 
   constructor(
     private ctx: AppContext,
@@ -217,6 +247,7 @@ export class Game {
       lines: this.resultLines,
       wounded: this.fate.wounded,
       status: this.fate.status,
+      log: this.log,
     };
   }
 
@@ -241,6 +272,12 @@ export class Game {
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
     this.combat = createCombat(this.world, this.mission.seed);
+    this.log = createLog();
+    this.seenBy.clear();
+    this.chat = createChat(rng(this.mission.seed * 17 + 5));
+    this.radioLog = [];
+    this.fuelFull = Math.max(1, this.heli.fuel[0] + this.heli.fuel[1]);
+    this.helpAt = 240 + (this.mission.seed % 120);
     this.combat.stores = storesFor(this.loadout);
     this.combat.skill = SKILL[this.mission.line];
     this.combat.line = this.mission.line;
@@ -261,6 +298,9 @@ export class Game {
   private radio(msg: string) {
     this.message = msg;
     this.messageAt = this.heli.time;
+    this.radioLog.push({ t: this.heli.time, msg });
+    if (this.radioLog.length > RADIO_LOG) this.radioLog.shift();
+    if (this.settings.voice) speak(msg);
     // the message runs along the foot of the window, so it is only missed when looking out the side
     this.unread = this.crtMode !== 'msg' && !this.settings.hud && this.look !== 0;
     this.sound.chirp();
@@ -342,6 +382,10 @@ export class Game {
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
           else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
           else if (code === 'KeyB') this.settings.autoFire = !this.settings.autoFire;
+          else if (code === 'KeyR' && this.pausePage === RADIO_PAGE && canSpeak()) {
+            this.settings.voice = !this.settings.voice;
+            if (!this.settings.voice) hush();
+          }
           else if (code === 'KeyS') this.pausePage = (this.pausePage + 1) % PAUSE_PAGES;
           else if (code === 'KeyN') {
             this.ending = 'abort';
@@ -674,6 +718,10 @@ export class Game {
       this.end(['You {ink:crashed}.', `${sentenceCase(ev.crash)}.`, this.objectiveLine(), this.killLine()], true);
       return;
     }
+    sample(this.log, { t: h.time, x: h.x, z: h.z, agl: h.agl, kt: groundKt(h) });
+    this.stepChatter();
+    if (ev.liftoff) mark(this.log, { t: h.time, x: h.x, z: h.z, kind: 'liftoff', label: 'TAKE-OFF' });
+    if (ev.touchdown) mark(this.log, { t: h.time, x: h.x, z: h.z, kind: 'landed', label: ev.touchdown === 'perfect' ? 'LANDED' : 'HARD LANDING' });
     if (ev.touchdown) {
       const txt = ev.touchdown === 'perfect' ? 'PERFECT LANDING' : 'HARD LANDING';
       this.radio(`${txt}. 1 AND 2 SHUT DOWN ENGINES`);
@@ -713,6 +761,8 @@ export class Game {
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
       this.primaryDone = true;
+      const p = this.mission.primary;
+      mark(this.log, { t: h.time, x: p.x, z: p.z, kind: 'objective', label: 'PRIMARY DONE' });
       const s2 = this.mission.secondary;
       this.radio(this.secondaryDone ? 'PRIMARY OBJECTIVE ACHIEVED. RETURN TO BASE' : `PRIMARY ACHIEVED. SECONDARY AT ${s2.grid}`);
       if (!this.secondaryDone) {
@@ -722,6 +772,8 @@ export class Game {
     }
     if (!this.secondaryDone && objectiveDone(this.combat, this.mission.secondary.group)) {
       this.secondaryDone = true;
+      const s2 = this.mission.secondary;
+      mark(this.log, { t: h.time, x: s2.x, z: s2.z, kind: 'objective', label: 'SECONDARY DONE' });
       this.radio(this.primaryDone ? 'SECONDARY OBJECTIVE ACHIEVED. RETURN TO BASE' : 'SECONDARY OBJECTIVE ACHIEVED');
     }
     // our bases challenge us on the way in
@@ -791,6 +843,8 @@ export class Game {
     const alertBefore = this.combat.alertAt;
     const before = this.combat.lock;
     const promptBefore = this.combat.candidate;
+    const storesBefore = { ...this.combat.stores };
+    const aliveBefore = this.combat.units.map((u) => u.alive);
     stepCombat(this.combat, this.heli, this.world, input, STEP);
     // a new lock, or a new TARGET prompt, brings up the target camera
     const c = this.combat;
@@ -805,9 +859,57 @@ export class Game {
       this.crtBeforeTads = null;
     }
     const h = this.heli;
+    this.record(storesBefore, aliveBefore);
     for (const e of this.combat.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
     if (this.combat.hitAt !== hitBefore) this.flash = Math.max(this.flash, 0.45);
     if (this.combat.alertAt !== alertBefore) this.radio(this.combat.alert);
+  }
+
+  /** Replay marks for what this combat step changed: shots, hits taken, kills, first sightings. */
+  private record(storesBefore: Stores, aliveBefore: boolean[]) {
+    const c = this.combat, h = this.heli, t = h.time;
+    for (const w of ['hellfire', 'rockets', 'sidewinder', 'cannon'] as const) {
+      if (c.stores[w] < storesBefore[w]) mark(this.log, { t, x: h.x, z: h.z, kind: 'fired', label: SHOT_NAMES[w] });
+    }
+    if (c.hitAt === c.time) mark(this.log, { t, x: h.x, z: h.z, kind: 'hit', label: c.alert.replace(/^HIT!?\s*/, '') || 'HIT' });
+    c.units.forEach((u, i) => {
+      if (aliveBefore[i] && !u.alive) {
+        mark(this.log, { t, x: u.x, z: u.z, kind: 'kill', label: u.enemy ? unitName(u.kind) : `OUR ${unitName(u.kind)}` });
+        this.chatter(u.enemy ? { kind: 'kill', name: unitName(u.kind) } : { kind: 'friendlyKill', name: unitName(u.kind) });
+      }
+      if (u.enemy && u.alive && c.threats[i]?.seen && !this.seenBy.has(i)) {
+        this.seenBy.add(i);
+        mark(this.log, { t, x: u.x, z: u.z, kind: 'spotted', label: `SEEN BY ${unitName(u.kind)}` });
+        // a Hind that has seen us: the gunner calls it
+        if (u.air) this.chatter({ kind: 'hind', clock: clockHour(h, u.x, u.z), km: Math.hypot(u.x - h.x, u.z - h.z) / 1000 });
+      }
+    });
+    for (const w of ['hellfire', 'rockets', 'sidewinder', 'cannon'] as const) {
+      if (storesBefore[w] > 0 && c.stores[w] === 0 && !this.training) this.chatter({ kind: 'winchester', weapon: WINCHESTER[w] });
+    }
+  }
+
+  /** A chatter event: on the radio now, or once the radio is free. */
+  private chatter(ev: ChatEvent) {
+    const line = chat(this.chat, this.heli.time, this.messageAt, ev);
+    if (line) this.radio(line);
+  }
+
+  /** Chatter that comes from the state of the flight rather than one event, and lines that waited. */
+  private stepChatter() {
+    const h = this.heli;
+    if (!this.training && !h.onGround) {
+      const fuel = (h.fuel[0] + h.fuel[1]) / this.fuelFull;
+      if (fuel < 0.25) this.chatter({ kind: 'bingo' });
+      if (fuel < 0.1) this.chatter({ kind: 'fuelCritical' });
+      if (h.time > this.helpAt && !this.secondaryDone && !this.training) {
+        const s2 = this.mission.secondary;
+        this.chatter({ kind: 'help', callsign: HELP_CALLSIGN, task: s2.label, grid: s2.grid });
+      }
+    }
+    if (this.primaryDone && this.secondaryDone && !this.training) this.chatter({ kind: 'objectivesDone' });
+    const waiting = flush(this.chat, h.time, this.messageAt);
+    if (waiting) this.radio(waiting);
   }
 
   /** Lamps and the missile warning. */
@@ -950,7 +1052,7 @@ export class Game {
       drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
-    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage });
+    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak() });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
