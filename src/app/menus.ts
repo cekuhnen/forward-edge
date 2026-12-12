@@ -637,23 +637,26 @@ export class TransitScreen extends Menu {
     paperPage(g);
     g.text('PROCEEDING TO HELIBASE', W / 2, 12, P.ink, 'bold', 'center');
     const wing = !this.app.ctx.settings.training;
-    const pad = this.app.ctx.input.padActive;
-    /** A key as the player has it bound, or the pad button that does the same in flight. */
-    const k = (code: string, button: string) => `{blue:${pad ? button : withKeys(this.app.ctx.settings.keys, `{${code}}`)}}`;
+    // as the flight's hints: the touch buttons first, then the pad, else the keys
+    const touch = this.app.ctx.input.touchActive;
+    const pad = !touch && this.app.ctx.input.padActive;
+    /** A key as the player has it bound, or the pad or touch button that does the same in flight. */
+    const k = (code: string, button: string, tap = button) => `{blue:${touch ? tap : pad ? button : withKeys(this.app.ctx.settings.keys, `{${code}}`)}}`;
     // the choices need the room: a small picture in training only
     if (!wing) drawIcon(g, { x: W / 2 - 20, y: 22, w: 40, h: 30 }, 'fly');
     let y = wing ? 24 : 58;
-    const start = pad ? `Press {blue:Y} for {blue:both engines}, {blue:Y} again for the {blue:rotor}, and take off.`
+    const start = touch ? `Tap {blue:START} for {blue:both engines}, then {blue:ROTOR}, and take off.`
+      : pad ? `Press {blue:Y} for {blue:both engines}, {blue:Y} again for the {blue:rotor}, and take off.`
       : `Start {blue:both engines} (${k('Digit1', '')} and ${k('Digit2', '')}), engage the {blue:rotor} (${k('Digit3', '')}) and take off.`;
     y += g.rich(`Your AH-64A is armed and fueled at home base. ${start}`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
-    y += g.rich(`The INS is set on the primary. ${pad ? '{blue:START}' : '{blue:P}'} pauses and lists the controls.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    y += g.rich(`The INS is set on the primary. ${touch ? '{blue:PAUSE}' : pad ? '{blue:START}' : '{blue:P}'} pauses and lists the controls.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     if (m.standoff && m.team) {
       g.text('STANDOFF STRIKE:', 14, y, P.red, 'bold');
       y += 9;
       y += g.rich(`An air defence umbrella covers the primary. {blue:${supportName(m.team)}} is assigned, {blue:free}: ${supportKeys(m.team, k)} Stay out of the umbrella's sight and fire from behind the ridge for the {blue:UNSEEN} bonus.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 5;
     } else {
-      g.text(this.app.ctx.input.padActive ? 'SUPPORT (X):' : 'SUPPORT (S):', 14, y, P.ink, 'bold');
+      g.text(touch ? 'SUPPORT:' : pad ? 'SUPPORT (X):' : 'SUPPORT (S):', 14, y, P.ink, 'bold');
       const labels: Record<SupportChoice, string> = {
         none: 'None',
         ground: supportName(m.offers.ground),
@@ -661,17 +664,20 @@ export class TransitScreen extends Menu {
       };
       const list = this.supportChoices();
       y += radioStack(g, this.hits, 104, y, 200, list.map((c) => labels[c]), this.supportIndex(), (i) => this.setSupport(list[i])) + 2;
-      const cost = m.team?.kind === 'scout' ? `${k('KeyJ', 'R3')} sends it: {red:-${HELP_COST.scoutLaunch}}, then {red:-${HELP_COST.scoutMove}} a move. ${k('KeyG', 'L3')} lases: {red:-${HELP_COST.lase}} a call.`
-        : `On the hill at {blue:${m.team?.grid}}. ${k('KeyG', 'L3')} lases: {red:-${HELP_COST.lase}} a call.`;
+      const cost = m.team?.kind === 'scout' ? `${k('KeyJ', 'R3', 'SCOUT')} sends it: {red:-${HELP_COST.scoutLaunch}}, then {red:-${HELP_COST.scoutMove}} a move. ${k('KeyG', 'L3', 'LASE')} lases: {red:-${HELP_COST.lase}} a call.`
+        : `On the hill at {blue:${m.team?.grid}}. ${k('KeyG', 'L3', 'LASE')} lases: {red:-${HELP_COST.lase}} a call.`;
       if (m.team) y += g.rich(cost, 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 3;
       else y += 2;
     }
     if (wing) {
-      g.text(this.app.ctx.input.padActive ? 'WINGMAN (Y):' : 'WINGMAN (W):', 14, y, P.ink, 'bold');
+      g.text(touch ? 'WINGMAN:' : pad ? 'WINGMAN (Y):' : 'WINGMAN (W):', 14, y, P.ink, 'bold');
       radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
       y += 20;
       const orders = pad ? `hold {blue:BACK}, then {blue:${WING_PAD_NAMES.join(' ')}}` : `${k('Period', '')} then {blue:1}-{blue:5}`;
-      if (this.app.ctx.settings.wingman) g.rich(`In flight ${orders}: follow, hold, engage your target, hunt, go home. Its kills give half points.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small');
+      // the touch controls have no wingman orders: it keeps to its first order, following you
+      const hint = touch ? 'In flight it follows you: the touch controls give it no orders. Its kills give half points.'
+        : `In flight ${orders}: follow, hold, engage your target, hunt, go home. Its kills give half points.`;
+      if (this.app.ctx.settings.wingman) g.rich(hint, 14, y, W - 28, P.text, PAPER_COLORS, 'small');
     }
     button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'BACK', () => this.app.arming(), { style: 'grey' });
     button(g, this.hits, { x: 180, y: 182, w: 136, h: 14 }, 'MAN THE AIRCRAFT', () => this.app.fly(), { style: 'green' });
@@ -684,9 +690,9 @@ function supportName(t: TeamPlan | null): string {
   return `${t.kind === 'scout' ? 'Scout' : 'Ground team'} ${t.callsign}`;
 }
 
-/** How to use it in flight, with the key or pad button from k. */
-function supportKeys(t: TeamPlan, k: (code: string, button: string) => string): string {
-  return t.kind === 'scout' ? `In flight ${k('KeyJ', 'R3')} sends the scout forward, ${k('KeyG', 'L3')} lases.` : `On the hill at {blue:${t.grid}}. ${k('KeyG', 'L3')} lases.`;
+/** How to use it in flight, with the key, pad or touch button from k. */
+function supportKeys(t: TeamPlan, k: (code: string, button: string, tap?: string) => string): string {
+  return t.kind === 'scout' ? `In flight ${k('KeyJ', 'R3', 'SCOUT')} sends the scout forward, ${k('KeyG', 'L3', 'LASE')} lases.` : `On the hill at {blue:${t.grid}}. ${k('KeyG', 'L3', 'LASE')} lases.`;
 }
 
 // ------------------------------------------------------------------------------ checklist
