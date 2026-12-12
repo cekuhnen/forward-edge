@@ -45,7 +45,7 @@ export type Gone = 'landed' | 'down' | 'left';
 
 export type FlightMsg =
   | { t: 'heli'; s: number[]; jam: number; chaff: number; fired: number; aft: number; kiowa?: 1; laser?: number }
-  | { t: 'units'; u: number[]; see: number[]; smoke: number[] }
+  | { t: 'units'; u: number[]; see: number[]; smoke: number[]; gun?: number[]; shot?: number[] }
   | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[] }
   | { t: 'gone'; why: Gone; seed: number }
   /** One pause for both: either player pauses the flight, and either continues it. */
@@ -66,6 +66,8 @@ export class CoopFlight {
   private unitT = 0;
   /** Host: unit positions as last sent. */
   private sent: number[][];
+  /** Host: each gun's last shell time as sent, so each shot's flash goes once. */
+  private sentShot = new Map<number, number>();
   /** Guest: where the host last put each unit. */
   private goal = new Map<number, [number, number, number, number]>();
   /** Radio lines for the game to show. */
@@ -76,7 +78,7 @@ export class CoopFlight {
   matePaused = false;
   /** Pauses (true) and continues (false) from the other player, for the game to act on. */
   readonly pauses: boolean[] = [];
-  /** The other pilot's weapon sounds, for the game to play by distance. */
+  /** The other pilot's weapon sounds, and (guest) the host's enemy guns, for the game to play by distance. */
   readonly sounds: CombatEvent[] = [];
   private fxT = 0;
   /** Bursts already sent. */
@@ -113,7 +115,11 @@ export class CoopFlight {
     else if (m.t === 'units' && co.role === 'guest') this.takeUnits(m);
     else if (m.t === 'shots') {
       if (co.role === 'guest') {
-        for (const e of m.fire ?? []) if (!h.crashed) enemyFire(this.c, h, e);
+        for (const e of m.fire ?? []) {
+          // gun sounds go straight to the game: the next combat step would clear them from its events
+          if (e.k === 'sound') this.sounds.push({ sound: e.sound, p: e.p });
+          else if (!h.crashed) enemyFire(this.c, h, e);
+        }
         for (const id of m.deaths ?? []) {
           const u = this.c.units[id];
           if (!u?.alive) continue;
@@ -183,6 +189,11 @@ export class CoopFlight {
 
   private takeUnits(m: Extract<FlightMsg, { t: 'units' }>) {
     const c = this.c;
+    const co = c.coop!;
+    co.guns.clear();
+    const gun = m.gun ?? [];
+    for (let i = 0; i + 1 < gun.length; i += 2) co.guns.set(gun[i], gun[i + 1]);
+    for (const id of m.shot ?? []) co.gunShotAt.set(id, c.time);
     for (let i = 0; i + 5 < m.u.length; i += 6) {
       const [id, x, y, z, hdg, air] = m.u.slice(i, i + 6);
       const u = c.units[id];
@@ -369,7 +380,18 @@ export class CoopFlight {
     });
     const smoke: number[] = [];
     for (const s of this.world.smoke ?? []) smoke.push(round2(s.x), round2(s.y), round2(s.z), round2(s.age));
-    return { t: 'units', u, see, smoke };
+    // the guns firing, at either of us, for the guest's muzzle flashes
+    const gun: number[] = [], shot: number[] = [];
+    c.threats.forEach((st, id) => {
+      if (!c.units[id].alive) return;
+      const flags = (st.stream > 0 ? 1 : 0) | (st.burst > 0 ? 2 : 0);
+      if (flags) gun.push(id, flags);
+      if (st.shotAt > (this.sentShot.get(id) ?? -99)) {
+        this.sentShot.set(id, st.shotAt);
+        shot.push(id);
+      }
+    });
+    return { t: 'units', u, see, smoke, ...(gun.length ? { gun } : {}), ...(shot.length ? { shot } : {}) };
   }
 
   /** Guest: units close on where the host has them. */

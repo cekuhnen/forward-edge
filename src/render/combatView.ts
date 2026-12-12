@@ -618,6 +618,11 @@ export class CombatView {
     // co-op: the other pilot's shots, missiles and bursts, and the enemy fire at them, drawn with ours
     const gh = c.coop?.ghosts;
     const both = <T,>(mine: T[], theirs: T[] | undefined): T[] => (theirs?.length ? mine.concat(theirs) : mine);
+    // a gun's firing, as our enemy runs it or, for a co-op guest, as the host's does
+    const remote = c.coop?.role === 'guest' ? c.coop : null;
+    const streaming = (i: number) => (c.threats[i]?.stream ?? 0) > 0 || ((remote?.guns.get(i) ?? 0) & 1) !== 0;
+    const bursting = (i: number) => (c.threats[i]?.burst ?? 0) > 0 || ((remote?.guns.get(i) ?? 0) & 2) !== 0;
+    const shotAt = (i: number) => Math.max(c.threats[i]?.shotAt ?? -99, remote?.gunShotAt.get(i) ?? -99);
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
     this.syncScout(c);
     this.syncWing(c);
@@ -649,8 +654,8 @@ export class CombatView {
       const flashes = flashesOf(m);
       if (flashes.length) {
         const st = c.threats[i];
-        const since = c.time - (st?.shotAt ?? -99);
-        const firing = u.alive && !!st && (st.stream > 0 || st.burst > 0);
+        const since = c.time - shotAt(i);
+        const firing = u.alive && !!st && (streaming(i) || bursting(i));
         const shell = u.alive && since >= 0 && since < 0.08;
         for (const f of flashes) {
           if (u.kind === 's60') lightFlash(f, shell, 1 - since * 6);
@@ -693,7 +698,7 @@ export class CombatView {
       return f ? f.getWorldPosition(muzzle) : muzzle.set(u.x, u.y + up, u.z);
     };
     c.units.forEach((u, i) => {
-      if (!u.alive || !(c.threats[i]?.stream > 0)) return;
+      if (!u.alive || !streaming(i)) return;
       if (eye.distanceTo(muzzleOf(i, u, 3.2)) < GLOW_FROM) return;
       const flash = this.enemyGlow.next();
       flash.position.copy(muzzle);
@@ -706,7 +711,7 @@ export class CombatView {
       dot.scale.setScalar(Math.min(2.4, Math.max(0.3, eye.distanceTo(dot.position) * SHELL_SIZE)));
     }
     c.units.forEach((u, i) => {
-      const since = c.time - (c.threats[i]?.shotAt ?? -99);
+      const since = c.time - shotAt(i);
       if (!u.alive || since < 0 || since > 0.18) return;
       if (eye.distanceTo(muzzleOf(i, u, 5)) < GLOW_FROM * 2) return;
       const flash = this.enemyGlow.next();

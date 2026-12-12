@@ -189,6 +189,23 @@ describe('co-op flight', () => {
     expect(gh.missiles.length + gh.shells.length).toBe(0);
   });
 
+  it("the guest sees the host's guns flash and hears the guns firing at the host", () => {
+    // a ZSU that only the host is near enough to be seen by
+    const s = pair([['zsu', 0, -1200]], [0, 40, 0], [0, 40, 9000]);
+    let flashed = false, heard = false;
+    for (let t = 0; t < 10 && !(flashed && heard); t += DT) {
+      for (const side of [s.host, s.guest]) {
+        stepCombat(side.c, side.h, side.world, { ...idle(), realistic: true }, DT);
+        side.flight.step(DT, side.h);
+      }
+      if (s.guest.flight.sounds.splice(0).some((e) => e.sound === 'enemyGun')) heard = true;
+      if (s.guest.c.coop!.guns.has(0)) flashed = true;
+    }
+    expect(s.host.c.threats[0].mark ?? 0).toBe(0);
+    expect(flashed).toBe(true);
+    expect(heard).toBe(true);
+  });
+
   it('when the host leaves, the guest fights on alone', () => {
     const s = pair([['zsu', 0, -1200]], [0, 40, 9000], [0, 40, 0]);
     s.host.flight.leave('landed');

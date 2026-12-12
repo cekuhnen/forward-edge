@@ -82,6 +82,12 @@ export interface Coop {
   ghosts: Ghosts;
   /** Our weapon sounds this frame, for the other player to hear. */
   heard: CombatEvent[];
+  /**
+   * Guest: the host's guns firing now (unit id to 1 a long stream, 2 a burst, 3 both), and when each
+   * big gun last fired a shell (our time): for the muzzle flashes only, as the host runs the enemy.
+   */
+  guns: Map<number, number>;
+  gunShotAt: Map<number, number>;
 }
 
 /**
@@ -104,7 +110,7 @@ export function emptyGhosts(): Ghosts {
 }
 
 export function createCoop(role: 'host' | 'guest'): Coop {
-  return { role, mates: [], fire: [], hits: [], deaths: [], ghosts: emptyGhosts(), heard: [] };
+  return { role, mates: [], fire: [], hits: [], deaths: [], ghosts: emptyGhosts(), heard: [], guns: new Map(), gunShotAt: new Map() };
 }
 
 export function newMate(name: string, units: number): Mate {

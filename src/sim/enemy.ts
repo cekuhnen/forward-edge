@@ -268,7 +268,11 @@ function shoot(c: Combat, m: Mark, e: EnemyFire) {
     m.out.push(e);
     // the guns are heard here too, wherever they point
     if (e.k === 'sound') c.events.push({ sound: e.sound, p: e.p });
-  } else enemyFire(c, m.h, e);
+  } else {
+    enemyFire(c, m.h, e);
+    // and the guest hears the guns firing at the host
+    if (e.k === 'sound' && c.coop?.role === 'host' && c.coop.mates.length) c.coop.fire.push(e);
+  }
 }
 
 /** Enemy fire at helicopter `h`: from this battle, or from the host's at the guest. */
