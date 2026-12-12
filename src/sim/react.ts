@@ -1,0 +1,236 @@
+// How the enemy reacts to being hit (an option on the reality page; on by default).
+//
+// Period first: 1980s Soviet vehicles mostly carried smoke grenade launchers but no laser
+// warning receivers, so crews react to a hit or a missile bursting near them, not to the laser.
+//
+// When a unit of a group is hit, or a missile or rocket bursts within ALARM_RANGE of one:
+// - Smoke: each tank and BMP fires a salvo (two each) that makes a cloud about 40 m in front of
+//   it, toward where they think the shot came from (smoke.ts). Thick smoke blocks every line of
+//   sight, so your lock on a target behind it is lost and a Realistic Hellfire loses the spot.
+// - Scatter: vehicles and infantry drive to cover nearby, out of sight of where they think the
+//   shot came from (behind a rise, in a wood) or else away from it; they wait there, then go back.
+// - Search: the group's air defence looks hard toward where the shot came from for SEARCH_TIME:
+//   they see you farther and track you faster inside that cone. Firing twice from one spot is riskier.
+//
+// Their guess of where you are is your true position with an error of about GUESS_ERROR.
+//
+// Pure simulation: no three.js, no DOM.
+
+import { lineOfSight, type Combat } from './combat';
+import { stepSmoke, type SmokeCloud } from './smoke';
+import { onLowland, terrainHeight, type World } from './terrain';
+import type { Unit, UnitKind } from './units';
+import type { Vec3 } from './vec';
+
+export interface GroupReaction {
+  /** Combat time the alarm ends. */
+  until: number;
+  /** Where they think the shot came from. */
+  from: Vec3;
+}
+
+export interface UnitMove {
+  phase: 'out' | 'wait' | 'back';
+  /** Where it is going now. */
+  tx: number;
+  tz: number;
+  /** Where it stood before, to go back to. */
+  homeX: number;
+  homeZ: number;
+  homeHeading: number;
+  /** Seconds left waiting in cover. */
+  wait: number;
+}
+
+/** A burst this close to a unit alarms its group, metres. */
+export const ALARM_RANGE = 150;
+/** How long the group stays alarmed after the last alarm, seconds. */
+export const SEARCH_TIME = 30;
+/** Their guess of the shooter's position is off by about this much, metres. */
+const GUESS_ERROR = 250;
+/** Smoke is fired this far in front of the vehicle, toward the shooter. */
+const SMOKE_AHEAD = 40;
+/** Salvos of smoke each vehicle that carries launchers has. */
+const SALVOS = 2;
+const CARRIES_SMOKE: ReadonlySet<UnitKind> = new Set(['tank', 'bmp']);
+/** Who drives off, and how fast (m/s) and how far (metres). */
+const MOVES: Partial<Record<UnitKind, { speed: number; near: number; far: number }>> = {
+  tank: { speed: 6, near: 120, far: 300 },
+  bmp: { speed: 7, near: 120, far: 300 },
+  btr: { speed: 7, near: 120, far: 300 },
+  truck: { speed: 8, near: 150, far: 300 },
+  infantry: { speed: 2, near: 50, far: 110 },
+};
+/** Seconds in cover before going back. */
+const COVER_WAIT = 60;
+/** Inside this angle of the guessed bearing the search sees you better. */
+export const SEARCH_CONE = 30 * (Math.PI / 180);
+/** In the cone, their eyes reach this much farther and they track this much faster. */
+export const SEARCH_RANGE = 1.5;
+export const SEARCH_TRACK = 1.5;
+
+/** Per-flight state for reactions, made with the combat. */
+export function createReactions() {
+  return {
+    on: true,
+    /** Groups on the alert, by group id. */
+    groups: new Map<number, GroupReaction>(),
+    /** Units driving to cover, waiting there or driving back, by unit id. */
+    moves: new Map<number, UnitMove>(),
+    /** Smoke salvos fired, by unit id. */
+    salvosUsed: new Map<number, number>(),
+    /** The helicopter's eye, kept up to date each step: what the enemy guesses from. */
+    shooter: [0, 0, 0] as Vec3,
+    wind: [0, 0] as [number, number],
+    /** Last "smoke" and "moving" radio calls. */
+    calledAt: -99,
+    /** The clouds on the world, for the drawing (the same list as world.smoke, as of the last step). */
+    smoke: [] as SmokeCloud[],
+  };
+}
+export type Reactions = ReturnType<typeof createReactions>;
+
+/** A burst at `at`: every enemy group with a ground unit within ALARM_RANGE reacts. */
+export function alarmAt(c: Combat, world: World, at: Vec3) {
+  if (!c.react.on) return;
+  const hit = new Set<number>();
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air || u.post) continue;
+    if (Math.hypot(u.x - at[0], u.z - at[2]) < ALARM_RANGE) hit.add(u.group);
+  }
+  for (const g of hit) alarmGroup(c, world, g);
+}
+
+/** A unit of this group was hit: smoke, scatter, search. */
+export function alarmGroup(c: Combat, world: World, group: number) {
+  const r = c.react;
+  if (!r.on) return;
+  const now = c.time;
+  const was = r.groups.get(group);
+  if (was && was.until > now) {
+    // already on the alert: keep searching, no new salvo until the smoke has gone
+    was.until = now + SEARCH_TIME;
+    return;
+  }
+  const e = () => (c.rand() + c.rand() + c.rand() - 1.5) * GUESS_ERROR * 1.4;
+  const from: Vec3 = [r.shooter[0] + e(), r.shooter[1], r.shooter[2] + e()];
+  r.groups.set(group, { until: now + SEARCH_TIME, from });
+  c.alerted[group] = Math.max(c.alerted[group] ?? -99, now + SEARCH_TIME);
+
+  let smoked = false;
+  let moved = false;
+  for (const u of c.units) {
+    if (u.group !== group || !u.alive || !u.enemy || u.air || u.post) continue;
+    const used = r.salvosUsed.get(u.id) ?? 0;
+    if (CARRIES_SMOKE.has(u.kind) && used < SALVOS) {
+      r.salvosUsed.set(u.id, used + 1);
+      smoked = true;
+      const dx = from[0] - u.x, dz = from[2] - u.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const sx = u.x + (dx / d) * SMOKE_AHEAD, sz = u.z + (dz / d) * SMOKE_AHEAD;
+      world.smoke = world.smoke ?? [];
+      world.smoke.push({ x: sx, y: terrainHeight(world, sx, sz), z: sz, age: 0 });
+    }
+    if (MOVES[u.kind] && !r.moves.has(u.id)) {
+      const to = pickCover(c, world, u, from);
+      if (to) {
+        r.moves.set(u.id, { phase: 'out', tx: to[0], tz: to[1], homeX: u.x, homeZ: u.z, homeHeading: u.heading, wait: COVER_WAIT });
+        moved = true;
+      }
+    }
+  }
+  if ((smoked || moved) && now - r.calledAt > 8 && now - c.alertAt > 2) {
+    r.calledAt = now;
+    c.alert = smoked ? "THEY'RE POPPING SMOKE" : "THEY'RE MOVING";
+    c.alertAt = now;
+  }
+}
+
+/**
+ * Cover for one unit: a spot near it, on ground it can drive on, hidden from where it thinks
+ * the shot came from; failing that, the spot farthest from there. Null if nowhere suits.
+ */
+export function pickCover(c: Combat, world: World, u: Unit, from: Vec3): [number, number] | null {
+  const m = MOVES[u.kind];
+  if (!m) return null;
+  const smoke = world.smoke;
+  world.smoke = undefined; // judged on the ground alone: the smoke will be gone before they leave
+  let best: [number, number] | null = null;
+  let bestScore = -Infinity;
+  const start = c.rand() * Math.PI * 2;
+  for (let i = 0; i < 12; i++) {
+    const a = start + (i / 12) * Math.PI * 2;
+    for (const dist of [m.near, (m.near + m.far) / 2, m.far]) {
+      const x = u.x + Math.sin(a) * dist, z = u.z - Math.cos(a) * dist;
+      if (u.kind !== 'infantry' && !onLowland(world, x, z)) continue;
+      const y = terrainHeight(world, x, z);
+      if (!Number.isFinite(y)) continue;
+      const hidden = !lineOfSight(world, from, [x, y + 2.5, z]);
+      const away = Math.hypot(x - from[0], z - from[2]);
+      const score = (hidden ? 10000 : 0) + away * 0.5 - dist * 0.3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = [x, z];
+      }
+    }
+  }
+  world.smoke = smoke;
+  return best;
+}
+
+/** Smoke drifts and thins; units drive to cover, wait, and drive back; alarms run out. */
+export function stepReactions(c: Combat, world: World, dt: number) {
+  const r = c.react;
+  if (world.smoke?.length) world.smoke = stepSmoke(world.smoke, r.wind[0], r.wind[1], dt);
+  r.smoke = world.smoke ?? [];
+  for (const [g, gr] of r.groups) if (gr.until <= c.time) r.groups.delete(g);
+  for (const [id, mv] of r.moves) {
+    const u = c.units[id];
+    if (!u?.alive) {
+      r.moves.delete(id);
+      continue;
+    }
+    if (mv.phase === 'wait') {
+      mv.wait -= dt;
+      if (mv.wait <= 0) {
+        mv.phase = 'back';
+        mv.tx = mv.homeX;
+        mv.tz = mv.homeZ;
+      }
+      continue;
+    }
+    const dx = mv.tx - u.x, dz = mv.tz - u.z;
+    const d = Math.hypot(dx, dz);
+    const step = (MOVES[u.kind]?.speed ?? 5) * dt;
+    if (d <= step) {
+      u.x = mv.tx;
+      u.z = mv.tz;
+      if (mv.phase === 'out') mv.phase = 'wait';
+      else {
+        u.heading = mv.homeHeading;
+        r.moves.delete(id);
+      }
+    } else {
+      u.x += (dx / d) * step;
+      u.z += (dz / d) * step;
+      u.heading = Math.atan2(dx, -dz);
+    }
+    u.y = terrainHeight(world, u.x, u.z);
+  }
+}
+
+/** Is the helicopter inside the cone the group is searching? Then they see and track it better. */
+export function inSearchCone(c: Combat, u: Unit, hx: number, hz: number): boolean {
+  const gr = c.react.groups.get(u.group);
+  if (!gr || gr.until <= c.time) return false;
+  const a = Math.atan2(gr.from[0] - u.x, -(gr.from[2] - u.z));
+  const b = Math.atan2(hx - u.x, -(hz - u.z));
+  let d = Math.abs(a - b) % (Math.PI * 2);
+  if (d > Math.PI) d = Math.PI * 2 - d;
+  return d < SEARCH_CONE;
+}
+
+/** Is this unit moving or in cover right now (for the drawing)? */
+export function isMoving(c: Combat, u: Unit): boolean {
+  return c.react.moves.has(u.id);
+}

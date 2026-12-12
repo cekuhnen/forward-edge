@@ -24,6 +24,7 @@
 // and an alerted group tracks you twice as fast for a while. You are MASKED when no enemy
 // within 6 km has a line of sight to you (or ground clutter hides you from it).
 
+import { inSearchCone, SEARCH_RANGE, SEARCH_TRACK } from './react';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { lineOfSight } from './combat';
@@ -243,8 +244,10 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     }
     const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
     const dist = len(sub(hc, uc));
-    st.seen = alive && canSee(c, h, u, dist, t.reach && !radarBlocked ? range * t.reach : range);
-    const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1);
+    // a group that was just hit searches hard toward where it thinks the shot came from
+    const cone = inSearchCone(c, u, h.x, h.z);
+    st.seen = alive && canSee(c, h, u, dist, (t.reach && !radarBlocked ? range * t.reach : range) * (cone ? SEARCH_RANGE : 1));
+    const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
     if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {

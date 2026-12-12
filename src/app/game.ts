@@ -247,6 +247,8 @@ export class Game {
     this.combat.night = this.night;
     this.combat.airSight = SKIES[this.mission.sky].sight;
     this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
+    this.combat.react.on = this.settings.enemyReactions;
+    this.combat.react.wind = [this.env.windX, this.env.windZ];
     this.hover = null;
     this.heightHold = null;
     this.view.combat.setUnits(this.combat.units);

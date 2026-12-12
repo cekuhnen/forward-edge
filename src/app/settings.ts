@@ -26,6 +26,8 @@ export interface Settings extends FlightSettings {
   weather: WeatherSetting;
   /** Training: no damage, endless stores and fuel, crashes forgiven, nothing scored. */
   training: boolean;
+  /** The enemy pops smoke, scatters to cover and searches toward you when hit (reality page). */
+  enemyReactions: boolean;
   /** Where the pilot serves when not in training (duty page). */
   region: RegionId;
   /** CLASSIC pyramid hills or RUGGED mountain ranges (assignment screen). */
@@ -38,7 +40,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

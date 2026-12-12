@@ -1,6 +1,7 @@
 // three.js side of combat: low-poly ground units (each well under 100 triangles), their
 // wrecks, cannon tracers, rockets and missiles, explosions, dust and smoke.
 
+import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
 import type { BlastKind, Combat } from '../sim/combat';
 import { REGION, type Variant } from '../sim/region';
@@ -355,6 +356,12 @@ const SHELL_SIZE = 0.003;
  */
 export const EYE_LAYER = 1;
 const tmp = new THREE.Vector3();
+/** Puffs that make one smoke cloud: offset across, up and along (fractions of its size) and radius. */
+const SMOKE_PUFFS: [number, number, number, number][] = [
+  [0, 0.35, 0, 0.55], [-0.45, 0.25, 0.1, 0.42], [0.45, 0.3, -0.1, 0.45], [0.1, 0.3, 0.45, 0.4], [-0.1, 0.25, -0.45, 0.42],
+  [0.25, 0.7, 0.2, 0.38], [-0.3, 0.65, -0.2, 0.36], [0.05, 0.95, 0, 0.3],
+];
+
 const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak']);
 
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
@@ -421,6 +428,8 @@ export class CombatView {
   private enemyGlow: Pool<THREE.Mesh>;
   private enemyMissiles: Pool<THREE.Mesh>;
   private burning: Pool<THREE.Mesh>;
+  /** Smoke screens: drawn in every look, infrared too (they block the thermal sight as well). */
+  private smoke: Pool<THREE.Mesh>;
   private flames: Pool<THREE.Mesh>;
   private hellfires: Pool<THREE.Group>;
   private hellGlow: Pool<THREE.Mesh>;
@@ -474,6 +483,7 @@ export class CombatView {
     });
     this.flames = new Pool(this.group, glowing({ color: '#fff4c0' }));
     this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
+    this.smoke = new Pool(this.group, () => new THREE.Mesh(blastGeo, new THREE.MeshBasicMaterial({ color: '#b4b4ac', transparent: true, depthWrite: false })));
     this.burning = new Pool(this.effects, () => {
       const m = new THREE.MeshBasicMaterial({ color: '#303030', transparent: true, opacity: 0.45, depthWrite: false });
       m.userData.glow = true;
@@ -522,6 +532,11 @@ export class CombatView {
     this.syncScout(c);
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
+      // ground units drive to cover and back when their group is hit (react.ts)
+      if (!u.air && u.alive) {
+        m.position.set(u.x, u.y, u.z);
+        m.rotation.y = -u.heading;
+      }
       if (u.air) {
         m.position.set(u.x, u.y, u.z);
         // nose down when attacking, tumbling when hit
@@ -673,5 +688,24 @@ export class CombatView {
       }
     });
     this.burning.end();
+
+    // smoke screens: a heap of grey puffs per cloud, billowing out and thinning away
+    this.smoke.begin();
+    for (const s of c.react.smoke) {
+      const k = smokeSize(s);
+      const dens = smokeDensity(s);
+      for (let p = 0; p < SMOKE_PUFFS.length; p++) {
+        const [ox, oy, oz, r] = SMOKE_PUFFS[p];
+        const m = this.smoke.next();
+        const swirl = Math.sin(c.time * 0.3 + p * 1.7) * 0.06;
+        m.position.set(s.x + (ox + swirl) * SMOKE_RADIUS * k, s.y + oy * SMOKE_HEIGHT * k, s.z + oz * SMOKE_RADIUS * k);
+        m.scale.setScalar(r * SMOKE_RADIUS * k);
+        const mat = m.material as THREE.MeshBasicMaterial;
+        mat.color.set(this.look === 'flir' ? '#d8d8d8' : '#b4b4ac');
+        if (this.look === 'night') mat.color.multiplyScalar(0.12);
+        mat.opacity = 0.55 * dens;
+      }
+    }
+    this.smoke.end();
   }
 }

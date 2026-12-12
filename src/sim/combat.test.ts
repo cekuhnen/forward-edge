@@ -23,6 +23,8 @@ function setup(world: World, kinds: [UnitKind, number, number][], altitude = 20)
   c.units = kinds.map(([kind, x, z], id): Unit => ({ id, kind, x, y: 0, z, heading: 0, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: 0 }));
   c.los = c.units.map(() => true);
   c.threats = createThreatStates(c.units);
+  // these tests are about the weapons; reactions to being hit have their own (react.test.ts)
+  c.react.on = false;
   const h = createFlyingHeli(0, 0, 0, altitude);
   return { c, h };
 }

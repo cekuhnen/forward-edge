@@ -113,6 +113,7 @@ export class SummaryScreen extends Menu {
       s.terrain === 'rugged' ? 'Rugged terrain' : 'Classic terrain',
       { day: 'Day only', orders: 'Day or night', night: 'Night only' }[s.timeOfDay],
       s.weather === 'real' ? 'Real weather' : 'Clear skies',
+      s.enemyReactions ? 'Smoke & scatter' : 'No enemy reactions',
     ];
     bullets.forEach((b, i) => {
       const bx = x + 8 + (i % 2) * 150, by = 147 + Math.floor(i / 2) * 9;
@@ -246,6 +247,10 @@ export class RealityScreen extends Menu {
         notes: ['Ridges and valleys to hide in, fading into haze.', 'Open country with pyramid hills, as in 1989.'],
       },
       {
+        title: 'WEATHER', options: ['Always clear', 'Real'], sel: s.weather === 'clear' ? 0 : 1, set: (i) => (s.weather = i === 0 ? 'clear' : 'real'),
+        notes: ['Clear skies and light winds on every mission.', 'Haze, mist or gusty winds, changing by the day. Mist hides you, and hides them.'],
+      },
+      {
         title: 'ENEMY QUALITY', options: ['1st Line', '2nd Line', '3rd Line'], sel: lines.indexOf(r.line), set: (i) => (r.line = lines[i]),
         notes: ['Elite crews: sharp eyes, quick to fire. {blue:Score x1.3}.', 'Regular crews. {blue:Score x1.15}.', 'Reservists: slow to spot you, poor shots.'],
       },
@@ -258,8 +263,11 @@ export class RealityScreen extends Menu {
         ],
       },
       {
-        title: 'WEATHER', options: ['Always clear', 'Real'], sel: s.weather === 'clear' ? 0 : 1, set: (i) => (s.weather = i === 0 ? 'clear' : 'real'),
-        notes: ['Clear skies and light winds on every mission.', 'Haze, mist or gusty winds, changing by the day. Mist hides you, and hides them.'],
+        title: 'ENEMY REACTIONS', options: ['Smoke & scatter', 'None'], sel: s.enemyReactions ? 0 : 1, set: (i) => (s.enemyReactions = i === 0),
+        notes: [
+          'Hit a group: its armour {red:pops smoke} that blinds sight and laser, the rest {red:scatter}, its guns {red:search your way}.',
+          'Targets stay where they are and never hide in smoke.',
+        ],
       },
     ];
   }
@@ -301,16 +309,14 @@ export class RealityScreen extends Menu {
       c.y += 9;
       c.y += radioStack(g, this.hits, c.x + 4, c.y, 140, gr.options, gr.sel, (i) => this.set(gi, i)) + 4;
     });
-    // what the highlighted choice means
-    const r = col[1];
+    // what the highlighted choice means, across the foot of the page
     const gr = gs[this.row];
-    const box = { x: 166, y: r.y + 2, w: 144, h: 168 - r.y };
+    const box = { x: 8, y: Math.max(col[0].y, col[1].y) - 1, w: W - 16, h: 0 };
+    box.h = 189 - box.y;
     g.rect(box.x, box.y, box.w, box.h, P.ink);
     g.rect(box.x + 1, box.y + 1, box.w - 2, box.h - 2, '#f4f0e4');
-    g.text(gr.options[gr.sel].toUpperCase(), box.x + 5, box.y + 4, P.blue, 'bold');
-    g.rich(gr.notes[gr.sel], box.x + 5, box.y + 14, box.w - 10, P.text, PAPER_COLORS);
-    rule(g, 10, 174, W - 20);
-    g.rich(`Overall risk - {blue:${sentence(riskName(currentRisk(this.app)))}}`, 90, 179, W, P.ink, PAPER_COLORS);
+    g.rich(`{blue:${gr.options[gr.sel].toUpperCase()}:} ${gr.notes[gr.sel]}`, box.x + 4, box.y + 3, box.w - 12, P.text, PAPER_COLORS);
+    g.rich(`Overall risk - {blue:${sentence(riskName(currentRisk(this.app)))}}`, 90, 191, W, P.ink, PAPER_COLORS);
   }
 }
 

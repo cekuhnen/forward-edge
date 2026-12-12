@@ -53,6 +53,8 @@ import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './
 import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine } from './mission';
+import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import { smokeBlocks } from './smoke';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
 
@@ -99,6 +101,8 @@ export interface Missile {
   aim?: Vec3;
   /** Realistic Hellfire: last time its seeker or the laser on its target updated the aim. */
   spotAt?: number;
+  /** Realistic Hellfire: its spot went behind smoke (said once). */
+  obscured?: boolean;
   /** Realistic Hellfire: semi-active laser guidance, not fire and forget. */
   laser?: boolean;
   /** Hellfire: whose laser it rides, ours or the ground team's. */
@@ -242,6 +246,8 @@ export interface Combat {
   alerted: number[];
   /** Set when damage brings the craft down: the crash reason. */
   downed: string | null;
+  /** How the enemy reacts to being hit: smoke, scatter, search (react.ts). */
+  react: Reactions;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -394,6 +400,7 @@ function inGimbal(h: Heli, d: Vec3): boolean {
 
 /** True when no hill or wood stands between the two points. */
 export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
+  if (world.smoke?.length && smokeBlocks(world.smoke, a, b)) return false;
   const d = len(sub(b, a));
   const n = Math.ceil(d / 40);
   for (let i = 1; i < n; i++) {
@@ -410,6 +417,7 @@ export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
 
 export function createCombat(world: World, seed: number): Combat {
   const { units, groups } = placeUnits(world, seed);
+  world.smoke = [];
   return {
     units,
     groups,
@@ -463,6 +471,7 @@ export function createCombat(world: World, seed: number): Combat {
     aaaCallAt: -99,
     alerted: groups.map(() => -99),
     downed: null,
+    react: createReactions(),
   };
 }
 
@@ -600,6 +609,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   c.events = [];
   const eye = eyePos(h);
   const ax = viewAxes(h, input.look);
+  c.react.shooter = eye;
+  stepReactions(c, world, dt);
 
   // line of sight, a few units per step
   for (let k = 0; k < 3 && c.units.length; k++) {
@@ -621,7 +632,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     const ok = u.alive && len(d) < TADS_RANGE * 1.1 && inGimbal(h, d) && lineOfSight(world, eye, unitCentre(u));
     if (!ok) {
       c.lock = null;
-      if (u.alive) note(c, 'LOCK LOST');
+      if (u.alive) note(c, smokeBlocks(world.smoke, eye, unitCentre(u)) ? 'LOCK LOST: SMOKE' : 'LOCK LOST');
     }
   }
 
@@ -1023,6 +1034,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     if (hit) {
       blast(c, 'spark', hit.p);
       damage(c, hit.u, 'round', 1);
+      if (hit.u.enemy) alarmGroup(c, world, hit.u.group);
       continue;
     }
     // the canopy stops a round or a missile as the ground does
@@ -1063,6 +1075,7 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
       explode(c, m, at, hit?.u ?? null);
+      alarmAt(c, world, at);
       laserDone(c, m);
       continue;
     }
@@ -1124,6 +1137,14 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
         m.aim = spot;
         m.spotAt = c.time;
         m.target = lased!.id;
+      } else if (spot && !m.obscured && smokeBlocks(world.smoke, m.p, spot)) {
+        // the spot is behind smoke: the seeker loses it
+        m.obscured = true;
+        note(c, 'TARGET OBSCURED');
+        if (c.time - c.alertAt > 2) {
+          c.alert = 'HELLFIRE: TARGET OBSCURED';
+          c.alertAt = c.time;
+        }
       }
       // no spot for a while: it goes straight on
       tc = c.time - (m.spotAt ?? -99) <= HELLFIRE_GRACE ? (m.aim ?? null) : null;
