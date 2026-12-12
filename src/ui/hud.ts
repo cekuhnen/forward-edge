@@ -8,7 +8,7 @@
 
 import { PAL } from '../render/palette';
 import { airspeedKt, torque, vsiFpm } from '../sim/flight';
-import { FT, wrapPi } from '../sim/math';
+import { FT, KT, wrapPi } from '../sim/math';
 import { gridRef } from '../sim/terrain';
 import type { Weapon } from '../sim/combat';
 import type { CockpitState, TargetMark } from './cockpit';
@@ -153,6 +153,7 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   g.frame(f.speedRight - 30, f.cy - 6, 30, 13, HUD);
   hudText(g, String(Math.round(Math.abs(kt))).padStart(3, ' '), f.speedRight - 4, f.cy - 3, HUD, 'big', 'right');
   hudText(g, kt < -2 ? 'BACK' : 'KT', f.speedRight - 15, f.cy + 9, kt < -2 ? WARN : HUD, 'small', 'center');
+  drawWind(g, s, f.speedRight - 22, f.cy - 17, f.speedRight - 4);
 
   // selected weapon and range to the lock, under the airspeed
   const count = s.stores[s.selected];
@@ -179,6 +180,41 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   hudLine(g, ax - 4, f.cy - c, ax - 4, f.cy + c);
   hudLine(g, ax - 7, f.cy, ax - 4, f.cy);
   g.poly([[ax - 8, vy], [ax - 12, vy - 3], [ax - 12, vy + 3]], HUD);
+}
+
+/**
+ * Wind relative to the nose: its speed in knots and the angle it blows toward, 0 = straight
+ * ahead (a tailwind), PI = straight at the nose (a headwind), positive to the right.
+ */
+export function relativeWind(h: { heading: number }, env: { windX: number; windZ: number }): { kt: number; toward: number } {
+  const kt = Math.hypot(env.windX, env.windZ) / KT;
+  // forward is (sin heading, -cos heading), so a bearing is atan2(x, -z)
+  return { kt, toward: wrapPi(Math.atan2(env.windX, -env.windZ) - h.heading) };
+}
+
+/**
+ * Wind indicator above the airspeed box: a ring with an arrow pointing where the air is going,
+ * nose up (an arrow pointing down is a headwind), and the wind speed beside it. Flying slowly
+ * over the ground into a headwind still means real airspeed, and a turn downwind adds the wind
+ * to the ground speed, so this is what tells a slow bank or turn apart from a calm one.
+ */
+function drawWind(g: Gfx, s: CockpitState, x: number, y: number, textRight: number) {
+  const { kt, toward } = relativeWind(s.heli, s.env);
+  const r = 5;
+  g.circle(x, y, r + 0.6, undefined, 'rgba(0,0,0,0.6)');
+  g.circle(x, y, r, undefined, HUD);
+  if (kt < 1) {
+    hudText(g, 'CALM', textRight, y - 2, HUD, 'small', 'right');
+    return;
+  }
+  const dx = Math.sin(toward), dy = -Math.cos(toward);
+  const tx = x + dx * (r - 1), ty = y + dy * (r - 1); // tip
+  const bx = x - dx * (r - 1), by = y - dy * (r - 1); // tail
+  hudLine(g, bx, by, tx, ty);
+  // head: two barbs back from the tip
+  const px = -dy, py = dx;
+  g.poly([[tx, ty], [tx - dx * 3 + px * 2, ty - dy * 3 + py * 2], [tx - dx * 3 - px * 2, ty - dy * 3 - py * 2]], HUD);
+  hudText(g, String(Math.round(kt)), textRight, y - 2, HUD, 'small', 'right');
 }
 
 /** The 1989 sight: a thin white cross with an open centre. */
