@@ -5,7 +5,7 @@
 // Pure functions only: input.ts reads the pad and keeps the state.
 
 /** What the buttons mean depends on what is on screen. wingMenu: flying with the wingman's order menu open. */
-export type PadMode = 'flight' | 'wingMenu' | 'gameMenu' | 'menu' | 'none';
+export type PadMode = 'flight' | 'wingMenu' | 'gameMenu' | 'menu' | 'typing' | 'none';
 
 /** Shaped stick values, -1 to 1, 0 inside the dead zone. */
 export interface PadAxes {
@@ -81,6 +81,16 @@ export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, s
     [BTN.B]: 'Escape',
     [BTN.START]: 'Escape',
     [BTN.RB]: 'KeyS', // pause card: next page
+    [BTN.UP]: 'ArrowUp',
+    [BTN.DOWN]: 'ArrowDown',
+    [BTN.LEFT]: 'ArrowLeft',
+    [BTN.RIGHT]: 'ArrowRight',
+  },
+  // the letter picker (letterPicker.ts): the D-pad moves, A types, B deletes, START ends
+  typing: {
+    [BTN.A]: 'PadPick',
+    [BTN.B]: 'Backspace',
+    [BTN.START]: 'Enter',
     [BTN.UP]: 'ArrowUp',
     [BTN.DOWN]: 'ArrowDown',
     [BTN.LEFT]: 'ArrowLeft',

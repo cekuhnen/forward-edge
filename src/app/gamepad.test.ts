@@ -141,3 +141,17 @@ describe('Input with a pad', () => {
     expect(i.axes.cyclicX).toBe(0);
   });
 });
+
+describe('Input with a pad while typing', () => {
+  it('sends the picker keys and moves no pointer', () => {
+    const i = input();
+    i.poll('typing', 1 / 60, [pad([BTN.A])]);
+    i.poll('typing', 1 / 60, [pad([])]);
+    i.poll('typing', 1 / 60, [pad([BTN.RIGHT])]);
+    i.poll('typing', 1 / 60, [pad([BTN.B])]);
+    i.poll('typing', 1 / 60, [pad([BTN.START])]);
+    i.poll('typing', 1 / 60, [pad([], [1, 0, 0, 0])]);
+    expect(i.takeKeys().map((k) => k.code)).toEqual(['PadPick', 'ArrowRight', 'Backspace', 'Enter']);
+    expect(i.mouse).toBeNull();
+  });
+});

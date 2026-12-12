@@ -65,7 +65,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Start | Pause (RB: next page; the first page shows these buttons) |
 | In menus | Either stick moves a pointer, A picks, B goes back, D-pad moves |
 
-The countersign still needs the keyboard.
+No keyboard needed for typing either: when a controller is in use (or on a touch screen such as an iPad), the pilot's name and the countersign get a grid of letters. The D-pad moves, A types the letter, B deletes, START finishes; on a touch screen tap the letters, then OK.
 
 ### Your own keys and mouse flying
 

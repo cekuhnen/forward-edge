@@ -15,6 +15,8 @@ import type { HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
 import { actionFor, withKeys } from './keybinds';
+import { LETTERS, LetterPicker, wantPicker, type PickResult } from './letterPicker';
+import { PAL } from '../render/palette';
 import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
@@ -166,6 +168,8 @@ export class Game {
   /** Radio chatter (chatter.ts) and the last messages, for the pause card's radio page. */
   private chat: ChatState = createChat(Math.random);
   private radioLog: { t: number; msg: string }[] = [];
+  /** The countersign without a keyboard. */
+  private picker = new LetterPicker(LETTERS);
   /** Mouse flying: the virtual cyclic the captured mouse moves. */
   private mouseStick: MouseStick = newMouseStick();
   /** The mouse flying prompt has been given this flight. */
@@ -201,10 +205,10 @@ export class Game {
     return this.ctx.settings;
   }
 
-  /** What the pad's buttons do: fly in the air and on the map, menus on the cards, nothing while typing. */
+  /** What the pad's buttons do: fly in the air and on the map, menus on the cards, the letter picker for the countersign. */
   padMode(): PadMode {
     if (this.mode === 'flying' || this.mode === 'map') return this.wingMenuOpen() ? 'wingMenu' : 'flight';
-    if (this.mode === 'challenge') return 'none';
+    if (this.mode === 'challenge') return 'typing';
     return 'gameMenu';
   }
 
@@ -494,7 +498,7 @@ export class Game {
     }
     this.hits.mouse = this.input.mouse;
     for (const [x, y] of this.input.takeClicks()) {
-      if (this.mode === 'landed' || this.mode === 'ended' || this.mode === 'damage') {
+      if (this.mode === 'landed' || this.mode === 'ended' || this.mode === 'damage' || this.mode === 'challenge') {
         this.hits.click(x, y);
         if (this.done) return;
         continue;
@@ -520,8 +524,18 @@ export class Game {
     }
   }
 
+  /** The countersign from the letter picker (a pad, or taps). */
+  private challengePick(r: PickResult) {
+    if (!r) return;
+    if ('char' in r) {
+      if (this.reply.length < 12) this.reply += r.char;
+    } else if ('del' in r) this.reply = this.reply.slice(0, -1);
+    else this.challengeKey('Enter', null);
+  }
+
   private challengeKey(code: string, char: string | null) {
-    if (code === 'Backspace' || code === 'Delete') this.reply = this.reply.slice(0, -1);
+    if (code === 'PadPick' || code.startsWith('Arrow')) this.challengePick(this.picker.key(code));
+    else if (code === 'Backspace' || code === 'Delete') this.reply = this.reply.slice(0, -1);
     else if (code === 'Enter' || code === 'Escape') {
       const base = this.world.bases[this.challengeBase];
       const ok = answerChallenge(this.combat, this.clearance, this.challengeBase, code === 'Escape' ? '' : this.reply, this.mission.countersign);
@@ -872,6 +886,7 @@ export class Game {
     if (due >= 0 && (this.mode === 'flying' || this.mode === 'map')) {
       this.challengeBase = due;
       this.reply = '';
+      this.picker.reset();
       this.mode = 'challenge';
       this.look = 0;
       this.radio(`${this.world.bases[due].name}: HALT. ${this.mission.password}`);
@@ -1154,7 +1169,12 @@ export class Game {
       g.rect(cx, cy - 2, 1, 5, '#ffffff');
     }
     if (this.mode === 'challenge') {
-      drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
+      const pick = wantPicker(this.input.padActive);
+      drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock, picker: pick ? (this.input.padActive ? 'pad' : 'touch') : undefined });
+      if (pick) {
+        const { w } = this.picker.size();
+        this.picker.draw(g, this.hits, Math.round(160 - w / 2), 118, { cell: '#0c3018', hover: '#185830', text: PAL.crtLine, word: PAL.yellow, cursor: PAL.crtLine, cursorText: '#031008' }, this.input.padActive, (r) => this.challengePick(r));
+      }
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
     if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak(), keys: this.settings.keys });

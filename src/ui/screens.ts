@@ -241,11 +241,13 @@ export interface ChallengeInfo {
   password: string;
   reply: string;
   clock: number;
+  /** The letter picker sits below (letterPicker.ts): for a pad or for taps. */
+  picker?: 'pad' | 'touch';
 }
 
 /** A base on the radio asks for the countersign; the flight waits for the answer. */
 export function drawChallenge(g: Gfx, c: ChallengeInfo) {
-  const x = 50, y = 46, w = 220, h = 76;
+  const x = 50, y = 46, w = 220, h = c.picker ? 126 : 76;
   g.ctx.globalAlpha = 0.9;
   g.rect(x, y, w, h, '#031008');
   g.ctx.globalAlpha = 1;
@@ -255,8 +257,9 @@ export function drawChallenge(g: Gfx, c: ChallengeInfo) {
   g.text('COUNTERSIGN:', x + 14, y + 36, PAL.crtLine);
   g.text(c.reply, x + 92, y + 36, PAL.white);
   if (Math.floor(c.clock * 2.5) % 2 === 0) g.rect(x + 92 + c.reply.length * 6, y + 43, 5, 1, PAL.white);
-  g.text('TYPE IT AND PRESS ENTER. A WRONG ANSWER', 160, y + 54, PAL.grey, 'small', 'center');
-  g.text('OR ESC AND THE BASE GUNS FIRE ON YOU', 160, y + 61, PAL.grey, 'small', 'center');
+  const how = c.picker === 'pad' ? 'A PICKS, B DELETES, START ANSWERS' : c.picker === 'touch' ? 'TAP THE LETTERS, THEN OK' : 'TYPE IT AND PRESS ENTER';
+  g.text(`${how}. A WRONG ANSWER`, 160, y + 54, PAL.grey, 'small', 'center');
+  g.text(c.picker ? 'AND THE BASE GUNS FIRE ON YOU' : 'OR ESC AND THE BASE GUNS FIRE ON YOU', 160, y + 61, PAL.grey, 'small', 'center');
 }
 
 export interface LandedInfo {

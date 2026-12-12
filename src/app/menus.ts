@@ -29,6 +29,8 @@ import { frontTag } from '../sim/front';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { HELP_COST } from '../sim/scoring';
 import { saveSettings } from './settings';
+import { LetterPicker, NAME_CHARS, wantPicker, type PickResult } from './letterPicker';
+import type { PadMode } from './gamepad';
 
 
 // ------------------------------------------------------------------------------ title
@@ -61,6 +63,8 @@ export class RosterScreen extends Menu {
   private sel: number;
   private mode: 'list' | 'name' | 'confirm' = 'list';
   private name = '';
+  /** Typing the name without a keyboard: a pad or taps. */
+  private picker = new LetterPicker(NAME_CHARS);
 
   constructor(app: App) {
     super(app);
@@ -69,6 +73,32 @@ export class RosterScreen extends Menu {
 
   protected get typing() {
     return this.mode === 'name';
+  }
+
+  padMode(): PadMode {
+    return this.mode === 'name' ? 'typing' : 'menu';
+  }
+
+  private startName(name: string) {
+    this.mode = 'name';
+    this.name = name;
+    this.picker.reset();
+  }
+
+  private endName() {
+    if (!this.name.trim()) return;
+    const p = this.slots[this.sel];
+    if (p) p.name = this.name.trim();
+    else this.slots[this.sel] = newPilot(this.name.trim());
+    this.app.saveRoster();
+    this.mode = 'list';
+  }
+
+  private picked(r: PickResult) {
+    if (!r) return;
+    if ('char' in r) this.typed([r.char]);
+    else if ('del' in r) this.name = this.name.slice(0, -1);
+    else this.endName();
   }
 
   private get slots() {
@@ -85,15 +115,13 @@ export class RosterScreen extends Menu {
 
   protected key(code: string) {
     if (this.mode === 'name') {
-      if (code === 'Backspace' || code === 'Delete') this.name = this.name.slice(0, -1);
+      const pad = this.app.ctx.input.padActive;
+      // the pad's B on an empty name goes back, as Esc does
+      if ((code === 'Backspace' || code === 'Delete') && pad && this.name === '') this.mode = 'list';
+      else if (code === 'Backspace' || code === 'Delete') this.name = this.name.slice(0, -1);
       else if (code === 'Escape') this.mode = 'list';
-      else if (code === 'Enter' && this.name.trim()) {
-        const p = this.slots[this.sel];
-        if (p) p.name = this.name.trim();
-        else this.slots[this.sel] = newPilot(this.name.trim());
-        this.app.saveRoster();
-        this.mode = 'list';
-      }
+      else if (code === 'Enter') this.endName();
+      else this.picked(this.picker.key(code));
       return;
     }
     if (this.mode === 'confirm') {
@@ -109,18 +137,14 @@ export class RosterScreen extends Menu {
     else if (code === 'ArrowDown') this.sel = (this.sel + 1) % SLOTS;
     else if (code === 'Escape') this.app.title();
     else if (code === 'Enter' || code === 'Space') this.fly();
-    else if (code === 'KeyR' && p) {
-      this.mode = 'name';
-      this.name = p.name;
-    } else if ((code === 'Backspace' || code === 'Delete') && p) this.mode = 'confirm';
+    else if (code === 'KeyR' && p) this.startName(p.name);
+    else if ((code === 'Backspace' || code === 'Delete') && p) this.mode = 'confirm';
   }
 
   private fly() {
     const p = this.slots[this.sel];
-    if (!p) {
-      this.mode = 'name';
-      this.name = '';
-    } else if (p.status === 'active') {
+    if (!p) this.startName('');
+    else if (p.status === 'active') {
       this.app.roster.last = this.sel;
       this.app.saveRoster();
       this.app.summary();
@@ -147,7 +171,9 @@ export class RosterScreen extends Menu {
       if (sel && this.mode === 'name') {
         g.text(this.name, cols.name, y + 4, P.red, 'bold');
         if (this.blink) g.rect(cols.name + textWidth(this.name, 'bold') + 1, y + 11, 6, 1, P.red);
-        g.text('TYPE A NAME, THEN ENTER', W - 10, y + 5, P.blue, 'small', 'right');
+        const help = !wantPicker(this.app.ctx.input.padActive) ? 'TYPE A NAME, THEN ENTER'
+          : this.app.ctx.input.padActive ? 'A PICKS  B DELETES  START ENDS' : 'TAP THE LETTERS, THEN OK';
+        g.text(help, W - 10, y + 5, P.blue, 'small', 'right');
         return;
       }
       if (!p) {
@@ -166,9 +192,19 @@ export class RosterScreen extends Menu {
     const p = this.slots[this.sel];
     if (this.mode === 'list') {
       button(g, this.hits, { x: 4, y: 185, w: 96, h: 12 }, p ? 'FLY' : 'NEW PILOT', () => this.fly(), { style: 'green', disabled: !!p && p.status !== 'active' });
-      button(g, this.hits, { x: 106, y: 185, w: 70, h: 12 }, 'RENAME', () => { this.mode = 'name'; this.name = p?.name ?? ''; }, { disabled: !p });
+      button(g, this.hits, { x: 106, y: 185, w: 70, h: 12 }, 'RENAME', () => this.startName(p?.name ?? ''), { disabled: !p });
       button(g, this.hits, { x: 182, y: 185, w: 70, h: 12 }, 'REMOVE', () => (this.mode = 'confirm'), { style: 'red', disabled: !p });
       button(g, this.hits, { x: 258, y: 185, w: 58, h: 12 }, 'TITLE', () => this.app.title(), { style: 'grey' });
+    }
+    if (this.mode === 'name' && wantPicker(this.app.ctx.input.padActive)) {
+      // a card with the letters, clear of the row being named
+      const { w, h } = this.picker.size();
+      const cw = w + 12, ch = h + 12;
+      const cx = (W - cw) / 2, cy = this.sel < SLOTS / 2 ? 196 - ch : 22;
+      g.rect(cx + 2, cy + 2, cw, ch, '#707078');
+      g.rect(cx, cy, cw, ch, P.bg);
+      g.frame(cx, cy, cw, ch, P.ink);
+      this.picker.draw(g, this.hits, cx + 6, cy + 6, { cell: '#e4e4e8', hover: '#c8c8d0', text: P.ink, word: P.blue, cursor: P.blue, cursorText: P.bg }, this.app.ctx.input.padActive, (r) => this.picked(r));
     }
     if (this.mode === 'confirm') {
       g.rect(62, 72, 200, 56, '#707078');

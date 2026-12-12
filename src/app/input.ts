@@ -205,7 +205,7 @@ export class Input {
     const a = (i: number) => r.axes[i] ?? 0;
     const pick = (u: number, v: number) => (Math.abs(u) > Math.abs(v) ? u : v);
     const dx = shapeAxis(pick(a(0), a(2))), dy = shapeAxis(pick(a(1), a(3)));
-    if (mode !== 'none' && (dx !== 0 || dy !== 0)) {
+    if (mode !== 'none' && mode !== 'typing' && (dx !== 0 || dy !== 0)) {
       const [x, y] = this.padPointer && this.mouse ? this.mouse : [W / 2, H / 2];
       const speed = 220 * dt;
       this.mouse = [Math.min(W - 1, Math.max(0, x + dx * speed)), Math.min(H - 1, Math.max(0, y + dy * speed))];
