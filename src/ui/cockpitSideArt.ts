@@ -71,7 +71,7 @@ function paintFrame(g: Gfx) {
   strut(g, 225, 24, 257, 25, 3.2);
 }
 
-function stripes(g: Gfx, r: Rect) {
+export function stripes(g: Gfx, r: Rect) {
   g.clip(r.x, r.y, r.w, r.h, () => {
     g.rect(r.x, r.y, r.w, r.h, '#d8b020');
     for (let x = r.x - r.h; x < r.x + r.w; x += 4) {
@@ -81,12 +81,12 @@ function stripes(g: Gfx, r: Rect) {
   g.rect(r.x + 3, r.y + 2.5, r.w - 6, r.h - 5, '#111');
 }
 
-function toggle(g: Gfx, x: number, y: number) {
+export function toggle(g: Gfx, x: number, y: number) {
   fillPath(g, () => g.ctx.ellipse(x, y, 1.6, 1.6 / PIXEL_ASPECT, 0, 0, Math.PI * 2), '#5c656e');
   g.line(x, y, x + 0.6, y - 3.2, '#c9d0d6', 0.9);
 }
 
-function knob(g: Gfx, x: number, y: number, r = 3) {
+export function knob(g: Gfx, x: number, y: number, r = 3) {
   fillPath(g, () => g.ctx.ellipse(x + 0.5, y + 0.5, r + 0.4, (r + 0.4) / PIXEL_ASPECT, 0, 0, Math.PI * 2), ART.shadow);
   fillPath(g, () => g.ctx.ellipse(x, y, r, r / PIXEL_ASPECT, 0, 0, Math.PI * 2), linear(g, x - r, y - r, x + r, y + r, [[0, '#9aa3ab'], [1, '#2c3238']]));
   g.line(x, y, x + r * 0.7, y - (r * 0.7) / PIXEL_ASPECT, '#e8ecef', 0.6);
@@ -121,6 +121,20 @@ function paintLeftConsole(g: Gfx) {
 
 /** Right: keyboard unit, clock, knob panel. */
 function paintRightConsole(g: Gfx) {
+  paintKeyboardAndClock(g);
+
+  // knob panel
+  const p: Rect = { x: 168, y: 165, w: 108, h: 31 };
+  housing(g, p);
+  for (let row = 0; row < 2; row++) {
+    g.rect(p.x + 6, p.y + 6 + row * 13 - 3, p.w - 12, 1.2, 'rgba(47,191,85,0.55)');
+    for (let i = 0; i < 6; i++) knob(g, p.x + 13 + i * 16.5, p.y + 9 + row * 13);
+  }
+  stripes(g, { x: 290, y: 128, w: 22, h: 10 });
+}
+
+/** The keyboard unit round its live display, and the clock face its live hands turn on. */
+export function paintKeyboardAndClock(g: Gfx) {
   const k: Rect = { x: 30, y: 160, w: 76, h: 37 };
   housing(g, k);
   const d = KEYPAD_DISPLAY;
@@ -140,13 +154,4 @@ function paintRightConsole(g: Gfx) {
   plate(g, cl);
   bezel(g, cl);
   ticks(g, cl, 0, 330, 11, 1.6, ART.marking, 0.7);
-
-  // knob panel
-  const p: Rect = { x: 168, y: 165, w: 108, h: 31 };
-  housing(g, p);
-  for (let row = 0; row < 2; row++) {
-    g.rect(p.x + 6, p.y + 6 + row * 13 - 3, p.w - 12, 1.2, 'rgba(47,191,85,0.55)');
-    for (let i = 0; i < 6; i++) knob(g, p.x + 13 + i * 16.5, p.y + 9 + row * 13);
-  }
-  stripes(g, { x: 290, y: 128, w: 22, h: 10 });
 }

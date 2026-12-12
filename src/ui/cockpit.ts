@@ -9,6 +9,7 @@ import { FT, wrapPi } from '../sim/math';
 import { gridRef, type World } from '../sim/terrain';
 import { CockpitArt, paintCockpitArt } from './cockpitArt';
 import { paintKiowaArt } from './cockpitKiowaArt';
+import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
@@ -131,11 +132,11 @@ const art = new CockpitArt({
   left: (g) => paintSideArt(g, 'left'),
   right: (g) => paintSideArt(g, 'right'),
 });
-/** The Kiowa's own front view; the side views are the Apache's for now. */
+/** The Kiowa's own cabin: right seat, the pilot's door on the right, the console on the left. */
 const kiowaArt = new CockpitArt({
   front: paintKiowaArt,
-  left: (g) => paintSideArt(g, 'left'),
-  right: (g) => paintSideArt(g, 'right'),
+  left: (g) => paintKiowaSideArt(g, 'left'),
+  right: (g) => paintKiowaSideArt(g, 'right'),
 });
 const artFor = (h: Heli) => (h.frame === 'kiowa' ? kiowaArt : art);
 
@@ -218,7 +219,8 @@ function drawSideView(g: Gfx, s: CockpitState) {
   const label = left ? 'LEFT VIEW' : 'RIGHT VIEW';
   g.text(label, CX + 1, 17, 'rgba(0,0,0,0.6)', 'small', 'center');
   g.text(label, CX, 16, PAL.white, 'small', 'center');
-  if (!left) {
+  // the keyboard unit and clock: right console in the Apache, the centre console (left) in the Kiowa
+  if (left === (s.heli.frame === 'kiowa')) {
     const h = s.heli;
     const d = KEYPAD_DISPLAY;
     const hdg = String(Math.round(((h.heading * 180) / Math.PI + 3600) % 360)).padStart(3, '0');
