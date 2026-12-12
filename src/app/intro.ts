@@ -19,7 +19,7 @@ import {
 import { Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { area } from '../ui/widgets';
 import type { App } from './app';
-import { DIM, Menu } from './menu';
+import { Menu } from './menu';
 
 const DEG = Math.PI / 180;
 
@@ -327,7 +327,6 @@ export class IntroScreen extends Menu {
     }
     if (!this.started) {
       if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 96, '#ffffff', 'bold', 'center');
-      g.text('O PIXEL LOOK  -  V SOUND  -  P IN FLIGHT FOR CONTROLS', W / 2, 192, DIM, 'small', 'center');
     } else if (t < 4.5) g.text('ANY KEY SKIPS', 4, 5, 'rgba(255,255,255,0.55)', 'small');
   }
 }
