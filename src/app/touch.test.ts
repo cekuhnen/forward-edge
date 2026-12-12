@@ -75,6 +75,8 @@ describe('touch controls', () => {
 
   it('shows the map only what it needs, and the helpers only when there are some', () => {
     expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map']);
+    // the team and the scout can be called from the map too
+    expect(touchButtons('map', { ...EXTRAS, lase: true, scout: true }).map((b) => b.id)).toEqual(['pause', 'map', 'lase', 'scout']);
     const t = new TouchControls();
     t.mode = 'map';
     expect(t.pads()).toEqual(['right']);

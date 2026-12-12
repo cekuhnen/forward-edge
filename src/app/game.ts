@@ -1029,8 +1029,9 @@ export class Game {
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       storeTarget: flying && edges.includes('KeyT'),
       clearStored: flying && edges.includes('Shift+KeyT'),
-      callTeam: flying && edges.includes('KeyG'),
-      sendScout: flying && edges.includes('KeyJ'),
+      // the team and the scout answer the radio while the map is up too
+      callTeam: (flying || this.mode === 'map') && edges.includes('KeyG'),
+      sendScout: (flying || this.mode === 'map') && edges.includes('KeyJ'),
       select: null,
       look: this.look,
       realistic: this.settings.realisticFlight,

@@ -83,7 +83,7 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
     { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
   ];
-  if (mode === 'map') return [...top, ...wingButtons(x)];
+  if (mode === 'map') return [...top, ...wingButtons(x), ...helperButtons(x)];
   const out: TouchButton[] = [
     ...top,
     ...wingButtons(x),
@@ -98,7 +98,14 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'target', label: 'TARGET', code: 'Tab', box: right(1) },
     { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
     { id: 'fire', label: 'FIRE', code: 'Space', box: right(3, 2 * BH + GAP + 6), hold: true },
+    ...helperButtons(x),
   ];
+  return out;
+}
+
+/** The ground team's and the scout's calls, where they sit in the cockpit (flight and map). */
+function helperButtons(x: TouchExtras): TouchButton[] {
+  const out: TouchButton[] = [];
   if (x.lase) out.push({ id: 'lase', label: 'LASE', code: 'KeyG', box: left(4) });
   if (x.scout) out.push({ id: 'scout', label: 'SCOUT', code: 'KeyJ', box: left(x.lase ? 5 : 4) });
   return out;
