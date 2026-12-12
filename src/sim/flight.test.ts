@@ -112,6 +112,25 @@ describe('forward flight', () => {
     expect(Math.hypot(h.vx, h.vz) / KT).toBeLessThan(40);
   });
 
+  it('a slow bank into a headwind stays a sidestep, as in calm air', () => {
+    // 20 kt from the north, nose north, creeping forward at 5 kt over the ground: 25 kt of airspeed
+    const windy: Env = { ...env(), windZ: 20 * KT };
+    const h = createFlyingHeli(0, 0, 0, 300 * FT);
+    h.vz = -5 * KT;
+    h.lever = h.coll = 0.9;
+    run(h, 8, hold(0, 20, 0.9), windy);
+    expect(Math.abs(h.heading)).toBeLessThan(2 * DEG);
+  });
+
+  it('a bank at cruise into a headwind still turns', () => {
+    const windy: Env = { ...env(), windZ: 20 * KT };
+    const h = createFlyingHeli(0, 0, 0, 300 * FT, 80);
+    h.pitch = -6 * DEG;
+    h.lever = h.coll = 0.9;
+    run(h, 8, hold(-6, 20, 0.9), windy);
+    expect(h.heading).toBeGreaterThan(30 * DEG);
+  });
+
   it('the tail rotor turns the nose only when slow', () => {
     const h = createFlyingHeli(0, 0, 0, 300 * FT);
     h.lever = h.coll = 0.9;

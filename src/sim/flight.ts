@@ -385,8 +385,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   }
   // Realistic: in forward flight the fin keeps the nose straight and the tail rotor only trims,
   // so turning is done by banking. Easy: A and D turn the nose at any speed.
-  // Forward airspeed only: sidestepping or backing up from the hover, the tail rotor still holds the nose.
-  const fwdKt = Math.max(0, uf) / KT;
+  // Forward speed only: sidestepping or backing up from the hover, the tail rotor still holds the nose.
+  // The slower of airspeed and ground speed, so flying slowly over the ground into a wind still
+  // counts as slow: there a bank is a sidestep, as in calm air, not a turn that swings the nose
+  // round and then adds the wind to the ground speed.
+  const fwdKt = Math.max(0, Math.min(uf, h.vx * fhx + h.vz * fhz)) / KT;
   const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, fwdKt) : 1;
   if (s.realisticFlight && fwdKt > 40) h.pedal = 0;
   const canYaw = !h.onGround || h.thrustRatio > 0.9;
