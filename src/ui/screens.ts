@@ -183,6 +183,22 @@ export function card(g: Gfx, x: number, y: number, w: number, h: number) {
   cardBox(g, x, y, w, h);
 }
 
+/**
+ * The lines of the pause card that can be tapped or clicked, with the key each stands for
+ * (what the page prints in front of it), for a player with no keyboard.
+ */
+export function pauseTaps(page: number, canSpeak = true): { x: number; y: number; w: number; h: number; code: string }[] {
+  const y = SETTINGS_Y;
+  const at = (col: 0 | 1, row: number, code: string) => ({ x: col ? 196 : 28, y: y + row * 8, w: col ? 96 : 168, h: 8, code });
+  if (page === RADIO_PAGE) return [...(canSpeak ? [at(0, 3, 'KeyR')] : []), at(1, 3, 'KeyP')];
+  if (!KEY_PAGES[page]) return [at(0, 3, 'KeyS'), at(1, 3, 'KeyP')];
+  return [
+    at(0, 0, 'KeyF'), at(0, 1, 'KeyG'), at(0, 2, 'KeyT'), at(0, 3, 'KeyK'),
+    at(1, 0, 'KeyN'), at(1, 1, 'KeyP'), at(1, 2, 'KeyS'), at(1, 3, 'KeyB'),
+    ...(page !== PAD_PAGE ? [{ x: 228, y: 12, w: 66, h: 9, code: 'KeyC' }] : []),
+  ];
+}
+
 export function drawPause(g: Gfx, p: PauseInfo) {
   cardBox(g, 20, 8, 280, CARD_H);
   if ((p.page ?? 0) === RADIO_PAGE) {

@@ -16,6 +16,7 @@ import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/
 import { canSpeak, hush, speak } from './voice';
 import { actionFor, withKeys } from './keybinds';
 import { LETTERS, LetterPicker, wantPicker, type PickResult } from './letterPicker';
+import { drawTouch, type TouchExtras, type TouchMode } from './touch';
 import { PAL } from '../render/palette';
 import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
@@ -45,7 +46,7 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, RADIO_PAGE } from '../ui/screens';
+import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { collectiveRate, mixAxis, WING_PAD_NAMES, type PadMode } from './gamepad';
@@ -217,9 +218,26 @@ export class Game {
     return this.combat.wing !== null && this.heli.time - this.wingMenuAt < WING_MENU_TIME;
   }
 
-  /** A prompt naming keys or pad buttons; {Code} in the key form becomes the key bound to that action. */
-  private hint(key: string, pad: string): string {
-    return this.input.padActive ? pad : withKeys(this.settings.keys, key);
+  /**
+   * A prompt naming keys, pad buttons or the on-screen touch controls; {Code} in the key form
+   * becomes the key bound to that action. The touch form is the pad's unless given.
+   */
+  private hint(key: string, pad: string, touch = pad): string {
+    return this.input.touchActive ? touch : this.input.padActive ? pad : withKeys(this.settings.keys, key);
+  }
+
+  /** The touch controls are up in flight and on the map (touch.ts). */
+  touchMode(): TouchMode {
+    return this.mode === 'flying' ? 'flight' : this.mode === 'map' ? 'map' : null;
+  }
+
+  /** What the touch buttons say now: the start-up button follows the pad's Y. */
+  private touchExtras(): TouchExtras {
+    const h = this.heli;
+    const team = this.combat.team;
+    const y = this.padY()[0];
+    const yLabel = y === 'KeyL' ? 'HEIGHT' : y === 'Digit1' || y === 'Digit2' ? 'START' : this.padY().length === 1 ? 'ROTOR' : 'STOP';
+    return { yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost' };
   }
 
   /** An action's key is held down, by its binding. */
@@ -329,7 +347,7 @@ export class Game {
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
     this.flown = false;
-    this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES'));
+    this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES', 'TAP START TO START ENGINES'));
   }
 
   private radio(msg: string) {
@@ -517,6 +535,12 @@ export class Game {
         continue;
       }
       if (this.mode === 'flying') continue;
+      if (this.mode === 'paused') {
+        // a tap on one of the card's lines is its key (no keyboard on a tablet)
+        const t = pauseTaps(this.pausePage, canSpeak()).find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+        if (t) this.input.requeue([{ code: t.code, char: null, shift: false, direct: true }]);
+        continue;
+      }
       if (this.mode !== 'map') continue;
       const v = sectorView();
       if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
@@ -567,7 +591,7 @@ export class Game {
       this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
     } else if (code === 'Digit4' || code === 'Escape') {
       this.mode = 'flying';
-      this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES'));
+      this.radio(this.hint('PRESS {Digit1} AND {Digit2} TO START ENGINES', 'PRESS Y TO START ENGINES', 'TAP START TO START ENGINES'));
     } else if (code === 'Digit5') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';
@@ -728,7 +752,7 @@ export class Game {
       } else {
         const was = this.hover.settled;
         Object.assign(c, hoverControls(this.hover, this.heli, this.settings, STEP));
-        if (!was && this.hover.settled) this.radio(this.hint('HOVERING. ARROWS OR {KeyW} {KeyS} TAKE OVER', 'HOVERING. A STICK TAKES OVER'));
+        if (!was && this.hover.settled) this.radio(this.hint('HOVERING. ARROWS OR {KeyW} {KeyS} TAKE OVER', 'HOVERING. A STICK TAKES OVER', 'HOVERING. A THUMB PAD TAKES OVER'));
       }
     }
     return c;
@@ -836,15 +860,15 @@ export class Game {
     if (ev.liftoff && this.tutorial < 3) {
       this.tutorial = 3;
       this.liftoffAt = h.time;
-      this.radio(this.hint('ARROWS FLY. {KeyA} {KeyD} TAIL ROTOR. {KeyM} FOR MAP', 'RIGHT STICK FLIES. BACK FOR MAP'));
+      this.radio(this.hint('ARROWS FLY. {KeyA} {KeyD} TAIL ROTOR. {KeyM} FOR MAP', 'RIGHT STICK FLIES. BACK FOR MAP', 'RIGHT THUMB PAD FLIES. LEFT: COLLECTIVE'));
     }
     // tutorial prompts during start-up
     if (this.tutorial === 0 && h.eng[0] > 0.75 && h.eng[1] > 0.75) {
       this.tutorial = 1;
-      this.radio(this.hint('PRESS {Digit3} TO ENGAGE ROTOR', 'PRESS Y TO ENGAGE ROTOR'));
+      this.radio(this.hint('PRESS {Digit3} TO ENGAGE ROTOR', 'PRESS Y TO ENGAGE ROTOR', 'TAP ROTOR TO ENGAGE ROTOR'));
     } else if (this.tutorial === 1 && h.rotorEngaged && h.rotor > 0.9) {
       this.tutorial = 2;
-      this.radio(this.hint('RAISE COLLECTIVE WITH {KeyW}. SHIFT+{KeyW} IS FAST', 'LEFT STICK UP RAISES COLLECTIVE'));
+      this.radio(this.hint('RAISE COLLECTIVE WITH {KeyW}. SHIFT+{KeyW} IS FAST', 'LEFT STICK UP RAISES COLLECTIVE', 'LEFT THUMB PAD UP RAISES COLLECTIVE'));
     }
     if (this.tutorial === 3 && h.time - this.liftoffAt > 10) {
       this.tutorial = 4;
@@ -855,12 +879,12 @@ export class Game {
     const team = this.combat.team;
     if (team && !team.scout && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. ${this.hint('{KeyG}', 'L3')} FOR LASER`);
+      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. ${this.hint('{KeyG}', 'L3', 'LASE')} FOR LASER`);
     }
     // the scout reminds you once you are airborne
     if (team?.scout && !this.teamHailed && team.scout.mode === 'pad' && !h.onGround && h.agl > 15) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: SCOUT ON THE PAD. ${this.hint('{KeyJ}', 'R3')} TO SEND ME FORWARD`);
+      this.radio(`${team.callsign}: SCOUT ON THE PAD. ${this.hint('{KeyJ}', 'R3', 'SCOUT')} TO SEND ME FORWARD`);
     }
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
@@ -1072,12 +1096,14 @@ export class Game {
     }
     if (this.mode === 'map') {
       d.clear3D();
-      drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
+      const mg = d.begin2D();
+      drawSectorMap(mg, this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
         { ...this.mission.primary, done: this.primaryDone, name: 'PRI' },
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
       } : undefined);
+      if (this.input.touchActive) drawTouch(mg, this.input.touch);
       return;
     }
     const hud = this.settings.hud;
@@ -1157,6 +1183,10 @@ export class Game {
     };
     if (hud) drawHud(g, state);
     else drawCockpit(g, state);
+    if (this.input.touchActive && this.touchMode()) {
+      this.input.touch.extras = this.touchExtras();
+      drawTouch(g, this.input.touch);
+    }
     if (this.mode === 'flying' && this.input.locked) {
       // mouse flying: a small box with a cross where the mouse has put the stick
       const m = this.mouseStick, bx = 294, by = 30, r = 10;

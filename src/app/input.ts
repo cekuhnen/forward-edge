@@ -5,6 +5,8 @@
 import { flightAxes, LONG_PRESS, NO_AXES, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
 import { W, H } from '../ui/gfx';
 import { keyFor, type Bindings } from './keybinds';
+import { TouchControls } from './touch';
+import { touchOnly } from './orientation';
 
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'Escape', 'Enter', 'Backspace', 'Equal', 'Minus',
@@ -27,9 +29,14 @@ export class Input {
   /** Last mouse position in logical pixels, null once it leaves the screen. */
   mouse: [number, number] | null = null;
   /** Flight sticks of the pad, all 0 without one. */
-  axes: PadAxes = NO_AXES;
+  private padAxes: PadAxes = NO_AXES;
   /** The last thing touched was the pad (prompts then name pad buttons). */
   padActive = false;
+  /** On-screen thumb pads and buttons (touch.ts); the screen sets its mode each frame. */
+  readonly touch = new TouchControls();
+  /** The last thing used was a finger on the screen: the touch controls are drawn and prompts name them. */
+  touchActive = touchOnly();
+  private touchPedalPrev = 0;
   /** A pad was just connected: its name, until the game reads it. */
   padConnected: string | null = null;
   /** The pad moved the pointer lately: it is drawn, and A clicks there. */
@@ -55,6 +62,7 @@ export class Input {
       if (!e.repeat) this.pressed.push({ code: e.code, char: e.key.length === 1 ? e.key : null, shift: e.shiftKey });
       this.down.add(e.code);
       this.padActive = false;
+      this.touchActive = false;
     });
     target.addEventListener('keyup', (e) => {
       this.shift = e.shiftKey;
@@ -86,6 +94,32 @@ export class Input {
       // each notch nudges the collective: away from you raises it
       if (e.deltaY !== 0) this.pressed.push({ code: e.deltaY < 0 ? 'KeyW' : 'KeyS', char: null, shift: e.shiftKey, direct: true });
     }, { passive: false });
+    // fingers: the touch controls take what lands on them; any other tap stays a click
+    // (the browser follows it with mousedown unless the pointerdown was taken)
+    clickTarget.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      this.touchActive = true;
+      this.padActive = false;
+      const [x, y] = toLogical(e.clientX, e.clientY);
+      const code = this.touch.down(e.pointerId, x, y);
+      if (code === null) return;
+      e.preventDefault();
+      if (code) this.pressed.push({ code, char: null, shift: false, direct: true });
+      // keep the finger's moves coming here even when it slides off the screen's edge
+      try {
+        clickTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // a pointer the browser no longer knows: nothing to capture
+      }
+    });
+    clickTarget.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') this.touch.move(e.pointerId, ...toLogical(e.clientX, e.clientY));
+    });
+    const lift = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') this.touch.up(e.pointerId);
+    };
+    clickTarget.addEventListener('pointerup', lift);
+    clickTarget.addEventListener('pointercancel', lift);
     clickTarget.addEventListener('mousemove', (e) => {
       if (this.locked) {
         this.mouseMove[0] += e.movementX;
@@ -106,7 +140,15 @@ export class Input {
 
   /** An action's key is down: by its bindings (keybinds.ts) when given, and the pad's and mouse's buttons as they are. */
   held(code: string, binds?: Bindings): boolean {
-    return this.down.has(binds ? keyFor(binds, code) : code) || this.padHeld.has(code) || this.mouseHeld.has(code);
+    return this.down.has(binds ? keyFor(binds, code) : code) || this.padHeld.has(code) || this.mouseHeld.has(code) || this.touch.held.has(code);
+  }
+
+  /** The flight sticks: the pad's and the touch pads' added up. */
+  get axes(): PadAxes {
+    const t = this.touch.axes();
+    const p = this.padAxes;
+    const add = (a: number, b: number) => Math.max(-1, Math.min(1, a + b));
+    return { cyclicX: add(p.cyclicX, t.cyclicX), cyclicY: add(p.cyclicY, t.cyclicY), collective: add(p.collective, t.collective), pedal: add(p.pedal, t.pedal) };
   }
 
   /** Capture the mouse for mouse flying (a click on the view). */
@@ -132,6 +174,10 @@ export class Input {
    * for the given mode; in menus the sticks move a pointer.
    */
   poll(mode: PadMode, dt: number, pads: (Gamepad | null)[] = navigator.getGamepads?.() ?? []) {
+    // the left thumb pad pushed well over taps the tail rotor, as the pad's stick does
+    const tp = this.touch.axes().pedal;
+    for (const code of pedalTaps(this.touchPedalPrev, tp)) this.pressed.push({ code, char: null, shift: false, direct: true });
+    this.touchPedalPrev = tp;
     let pad = this.padIndex !== null ? pads[this.padIndex] : null;
     if (!pad?.connected) {
       pad = null;
@@ -149,7 +195,7 @@ export class Input {
     }
     if (!pad) {
       this.padIndex = null;
-      this.axes = NO_AXES;
+      this.padAxes = NO_AXES;
       this.padHeld.clear();
       this.padHoldTime.clear();
       this.padPointer = false;
@@ -161,7 +207,10 @@ export class Input {
     const pressed = pressedSince(this.padPrev, r.buttons);
     const prev = this.padPrev;
     this.padPrev = r.buttons;
-    if (pressed.length) this.padActive = true;
+    if (pressed.length) {
+      this.padActive = true;
+      this.touchActive = false;
+    }
     const send = (code: string) => this.pressed.push({ code, char: null, shift: false, direct: true });
     // buttons with a long code: a tap sends its code when let go, a hold the long code
     for (const [k, longCode] of Object.entries(long)) {
@@ -192,14 +241,14 @@ export class Input {
       if (r.buttons[b] && code && PAD_HELD.has(code)) this.padHeld.add(code);
     }
     if (mode === 'flight' || mode === 'wingMenu') {
-      this.axes = flightAxes(r);
-      for (const code of pedalTaps(this.pedalPrev, this.axes.pedal)) this.pressed.push({ code, char: null, shift: false, direct: true });
-      this.pedalPrev = this.axes.pedal;
-      if (Object.values(this.axes).some((v) => v !== 0)) this.padActive = true;
+      this.padAxes = flightAxes(r);
+      for (const code of pedalTaps(this.pedalPrev, this.padAxes.pedal)) this.pressed.push({ code, char: null, shift: false, direct: true });
+      this.pedalPrev = this.padAxes.pedal;
+      if (Object.values(this.padAxes).some((v) => v !== 0)) this.padActive = true;
       this.padPointer = false;
       return;
     }
-    this.axes = NO_AXES;
+    this.padAxes = NO_AXES;
     this.pedalPrev = 0;
     // menus: either stick moves the pointer
     const a = (i: number) => r.axes[i] ?? 0;

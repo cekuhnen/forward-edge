@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { PAD_RADIUS, PAD_ZONES, TouchControls, touchButtons } from './touch';
+import { pauseTaps, PAD_PAGE, RADIO_PAGE } from '../ui/screens';
+
+const EXTRAS = { yLabel: 'START', lase: false, scout: false };
+
+function flying() {
+  const t = new TouchControls();
+  t.mode = 'flight';
+  return t;
+}
+
+const centre = (b: { x: number; y: number; w: number; h: number }): [number, number] => [b.x + b.w / 2, b.y + b.h / 2];
+
+describe('touch controls', () => {
+  it('are nowhere outside a flight, and a tap on no control stays a tap', () => {
+    const t = new TouchControls();
+    expect(t.down(1, 30, 170)).toBeNull();
+    const f = flying();
+    expect(f.down(1, 160, 150)).toBeNull(); // the centre screen
+  });
+
+  it('buttons send their codes, FIRE stays held while the finger is down', () => {
+    const t = flying();
+    const fire = t.buttons().find((b) => b.id === 'fire')!;
+    expect(t.down(1, ...centre(fire.box))).toBe('Space');
+    expect(t.held.has('Space')).toBe(true);
+    expect(t.pressed('fire')).toBe(true);
+    t.up(1);
+    expect(t.held.has('Space')).toBe(false);
+    const target = t.buttons().find((b) => b.id === 'target')!;
+    expect(t.down(2, ...centre(target.box))).toBe('Tab');
+    expect(t.held.size).toBe(0);
+  });
+
+  it('the right pad is the cyclic, centred where the thumb lands, and springs back', () => {
+    const t = flying();
+    const [x, y] = centre(PAD_ZONES.right);
+    expect(t.down(1, x, y)).toBe('');
+    expect(t.axes().cyclicX).toBe(0);
+    t.move(1, x + PAD_RADIUS, y); // all the way right
+    expect(t.axes().cyclicX).toBeCloseTo(1);
+    t.move(1, x, y - PAD_RADIUS / 1.2); // all the way up: stick forward
+    expect(t.axes().cyclicY).toBeCloseTo(1);
+    expect(t.axes().cyclicX).toBe(0);
+    t.move(1, x + PAD_RADIUS * 3, y); // past the ring: still full
+    expect(t.axes().cyclicX).toBeCloseTo(1);
+    t.up(1);
+    expect(t.axes()).toEqual({ cyclicX: 0, cyclicY: 0, collective: 0, pedal: 0 });
+  });
+
+  it('the left pad is collective and pedals; two thumbs fly at once', () => {
+    const t = flying();
+    const [lx, ly] = centre(PAD_ZONES.left), [rx, ry] = centre(PAD_ZONES.right);
+    t.down(1, lx, ly);
+    t.down(2, rx, ry);
+    t.move(1, lx - PAD_RADIUS, ly);
+    t.move(2, rx, ry + PAD_RADIUS / 1.2);
+    const a = t.axes();
+    expect(a.pedal).toBeCloseTo(-1);
+    expect(a.cyclicY).toBeCloseTo(-1);
+    // a second finger in a held pad's corner does not take it over
+    expect(t.down(3, lx + 5, ly)).toBeNull();
+  });
+
+  it('lets go of everything when the flight leaves the cockpit', () => {
+    const t = flying();
+    const fire = t.buttons().find((b) => b.id === 'fire')!;
+    t.down(1, ...centre(fire.box));
+    t.down(2, ...centre(PAD_ZONES.right));
+    t.mode = null;
+    expect(t.held.size).toBe(0);
+    expect(t.pad('right')).toBeNull();
+  });
+
+  it('shows the map only what it needs, and the helpers only when there are some', () => {
+    expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map']);
+    const t = new TouchControls();
+    t.mode = 'map';
+    expect(t.pads()).toEqual(['right']);
+    expect(touchButtons('flight', EXTRAS).some((b) => b.id === 'lase')).toBe(false);
+    const ids = touchButtons('flight', { yLabel: 'HEIGHT', lase: true, scout: true }).map((b) => b.id);
+    expect(ids).toContain('lase');
+    expect(ids).toContain('scout');
+  });
+
+  it('keeps buttons apart and clear of the thumb pad corners', () => {
+    const bs = touchButtons('flight', { yLabel: 'START', lase: true, scout: true });
+    const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const a of bs) {
+      for (const b of bs) if (a !== b) expect(overlap(a.box, b.box), `${a.id} ${b.id}`).toBe(false);
+      for (const z of Object.values(PAD_ZONES)) expect(overlap(a.box, z), a.id).toBe(false);
+    }
+  });
+});
+
+describe('pause card taps', () => {
+  it('cover the settings lines of a keys page and the change-keys label', () => {
+    const codes = pauseTaps(0).map((t) => t.code);
+    expect(codes).toEqual(['KeyF', 'KeyG', 'KeyT', 'KeyK', 'KeyN', 'KeyP', 'KeyS', 'KeyB', 'KeyC']);
+    expect(pauseTaps(PAD_PAGE).map((t) => t.code)).not.toContain('KeyC');
+  });
+
+  it('give the radio page its switch only where the browser can speak', () => {
+    expect(pauseTaps(RADIO_PAGE).map((t) => t.code)).toEqual(['KeyR', 'KeyP']);
+    expect(pauseTaps(RADIO_PAGE, false).map((t) => t.code)).toEqual(['KeyP']);
+  });
+});

@@ -79,6 +79,19 @@ Every flight key can be moved: open **KEYS** from the summary page (K) or from t
 
 Open the game in Safari, tap Share, then **Add to Home Screen**. From the home screen it opens full screen, without Safari's bars, and fills the iPad's 4:3 screen in landscape. Held upright, it waits behind a card until you turn it sideways. A Bluetooth controller (Xbox, PlayStation and others) flies it, and the letter grid types names and countersigns without a keyboard.
 
+**With nothing but your fingers**, the cockpit gets touch controls:
+
+| Control | Action |
+|---|---|
+| Left thumb pad (lower left) | Up / down: collective (let go and it stays). Left / right: tail rotor |
+| Right thumb pad (lower right) | Cyclic; springs back when you let go. On the map it moves the INS cross |
+| START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
+| HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
+| WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing |
+| PAUSE, MAP, LOOK L, FWD, LOOK R | Along the top |
+
+A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else still work: the centre screen turns its page, the map takes a spot. On the pause card, tap a line to use it.
+
 ## Spotters
 
 Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.

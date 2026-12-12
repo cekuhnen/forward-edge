@@ -20,6 +20,7 @@ import { KeysScreen } from './keysScreen';
 import { applyFront, newFront, type Front } from '../sim/front';
 import { drawPadPointer } from '../ui/widgets';
 import { drawTurnCard, needsTurn, touchOnly } from './orientation';
+import type { TouchMode } from './touch';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
 import { createCombat } from '../sim/combat';
@@ -48,6 +49,8 @@ export interface Screen {
   render(): void;
   /** What the pad's buttons mean on this screen; menus when left out. */
   padMode?(): PadMode;
+  /** Where the on-screen touch controls are up (touch.ts); nowhere when left out. */
+  touchMode?(): TouchMode;
 }
 
 /** Shared services handed to every screen. */
@@ -175,6 +178,7 @@ export class App {
       const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 0;
       this.last = t;
       const input = this.ctx.input;
+      input.touch.mode = this.screen.touchMode?.() ?? null;
       input.poll(this.screen.padMode?.() ?? 'menu', dt);
       // a tablet held upright: everything waits (and hears nothing) until it is turned
       const upright = needsTurn(window.innerWidth, window.innerHeight, touchOnly());

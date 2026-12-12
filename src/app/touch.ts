@@ -1,0 +1,232 @@
+// Touch controls for flying with no keyboard and no controller (an iPad). Two thumb pads over
+// the cockpit's lower corners and buttons along the canopy sides, drawn see-through.
+//
+// The pads work like a controller's sticks and feed the same axes (input.ts): the left pad's
+// up and down is the collective (a rate: let go and the lever stays), its left and right the
+// tail rotor; the right pad is the cyclic and springs back to the middle. A pad's centre is
+// where the thumb lands, so nothing jumps. The buttons send the same codes as the pad's
+// buttons (direct presses: the key bindings do not touch them); FIRE stays held while pressed.
+// A touch that lands on no control is left alone, so a tap still turns the centre screen's page
+// or picks a spot on the map.
+//
+// Plain logic over logical screen coordinates (320 x 200); input.ts feeds it pointer events.
+
+import type { Gfx } from '../ui/gfx';
+import { NO_AXES, shapeAxis, type PadAxes } from './gamepad';
+
+/** Where the touch controls are up: in flight, on the map, or not at all. */
+export type TouchMode = 'flight' | 'map' | null;
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TouchButton {
+  id: string;
+  label: string;
+  /** The code it sends, as a pad button would. */
+  code: string;
+  box: Box;
+  /** Stays held while the finger is down (FIRE). */
+  hold?: boolean;
+}
+
+export type PadSide = 'left' | 'right';
+
+/** The area a thumb can start a pad in, and how far it moves for full deflection. */
+export const PAD_ZONES: Record<PadSide, Box> = {
+  left: { x: 0, y: 124, w: 84, h: 76 },
+  right: { x: 236, y: 124, w: 84, h: 76 },
+};
+/** Thumb travel for a full deflection, in logical pixels across (screen pixels are 1.2 taller). */
+export const PAD_RADIUS = 20;
+const PIXEL_ASPECT = 1.2;
+
+/** What the game tells the layer each frame: labels and which helpers are there. */
+export interface TouchExtras {
+  /** The start-up button: START, ROTOR, STOP on the ground; HEIGHT (hold) in the air. */
+  yLabel: string;
+  /** The ground team or scout can lase. */
+  lase: boolean;
+  /** The scout can be sent forward. */
+  scout: boolean;
+}
+
+const COL = 34, BH = 14, GAP = 3;
+const left = (row: number, h = BH): Box => ({ x: 2, y: 20 + row * (BH + GAP), w: COL, h });
+const right = (row: number, h = BH): Box => ({ x: 320 - 2 - COL, y: 20 + row * (BH + GAP), w: COL, h });
+
+/** The buttons for a mode, with the game's labels. */
+export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
+  if (!mode) return [];
+  const top: TouchButton[] = [
+    { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
+    { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
+  ];
+  if (mode === 'map') return top;
+  const out: TouchButton[] = [
+    ...top,
+    { id: 'lookL', label: 'LOOK L', code: 'KeyQ', box: { x: 230, y: 2, w: 30, h: 12 } },
+    { id: 'ahead', label: 'FWD', code: 'KeyR', box: { x: 262, y: 2, w: 22, h: 12 } },
+    { id: 'lookR', label: 'LOOK R', code: 'KeyE', box: { x: 286, y: 2, w: 32, h: 12 } },
+    { id: 'start', label: x.yLabel, code: 'PadY', box: left(0) },
+    { id: 'hover', label: 'HOVER', code: 'KeyZ', box: left(1) },
+    { id: 'flare', label: 'FLARE', code: 'KeyF', box: left(2) },
+    { id: 'chaff', label: 'CHAFF', code: 'KeyC', box: left(3) },
+    { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
+    { id: 'target', label: 'TARGET', code: 'Tab', box: right(1) },
+    { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
+    { id: 'fire', label: 'FIRE', code: 'Space', box: right(3, 2 * BH + GAP + 6), hold: true },
+  ];
+  if (x.lase) out.push({ id: 'lase', label: 'LASE', code: 'KeyG', box: left(4) });
+  if (x.scout) out.push({ id: 'scout', label: 'SCOUT', code: 'KeyJ', box: left(x.lase ? 5 : 4) });
+  return out;
+}
+
+const inside = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+
+type Grab = { kind: 'pad'; side: PadSide; ox: number; oy: number; x: number; y: number } | { kind: 'button'; button: TouchButton };
+
+export class TouchControls {
+  private modeNow: TouchMode = null;
+  extras: TouchExtras = { yLabel: 'START', lase: false, scout: false };
+  private grabs = new Map<number, Grab>();
+  /** Codes held down by a finger (FIRE). */
+  readonly held = new Set<string>();
+
+  get mode(): TouchMode {
+    return this.modeNow;
+  }
+
+  /** The game says where it is; leaving a mode lets go of everything held. */
+  set mode(m: TouchMode) {
+    if (m === this.modeNow) return;
+    this.modeNow = m;
+    this.grabs.clear();
+    this.held.clear();
+  }
+
+  buttons(): TouchButton[] {
+    return touchButtons(this.modeNow, this.extras);
+  }
+
+  /** The pads in use for this mode (on the map only the right one: it moves the INS cross). */
+  pads(): PadSide[] {
+    return this.modeNow === 'flight' ? ['left', 'right'] : this.modeNow === 'map' ? ['right'] : [];
+  }
+
+  /**
+   * A finger down. Returns the code to press (a button), '' for a pad, or null when it landed
+   * on no control (then it is an ordinary tap).
+   */
+  down(id: number, x: number, y: number): string | null {
+    if (!this.modeNow) return null;
+    const b = this.buttons().find((b) => inside(b.box, x, y));
+    if (b) {
+      this.grabs.set(id, { kind: 'button', button: b });
+      if (b.hold) this.held.add(b.code);
+      return b.code;
+    }
+    const side = this.pads().find((s) => inside(PAD_ZONES[s], x, y) && ![...this.grabs.values()].some((g) => g.kind === 'pad' && g.side === s));
+    if (side) {
+      this.grabs.set(id, { kind: 'pad', side, ox: x, oy: y, x, y });
+      return '';
+    }
+    return null;
+  }
+
+  move(id: number, x: number, y: number) {
+    const g = this.grabs.get(id);
+    if (g?.kind === 'pad') {
+      g.x = x;
+      g.y = y;
+    }
+  }
+
+  up(id: number) {
+    const g = this.grabs.get(id);
+    this.grabs.delete(id);
+    if (g?.kind === 'button' && g.button.hold && ![...this.grabs.values()].some((o) => o.kind === 'button' && o.button.code === g.button.code)) this.held.delete(g.button.code);
+  }
+
+  /** Is a finger on this button (for drawing it pressed)? */
+  pressed(id: string): boolean {
+    return [...this.grabs.values()].some((g) => g.kind === 'button' && g.button.id === id);
+  }
+
+  /** Where a pad's thumb is: its centre and the thumb, or null when nobody holds it. */
+  pad(side: PadSide): { ox: number; oy: number; x: number; y: number } | null {
+    for (const g of this.grabs.values()) if (g.kind === 'pad' && g.side === side) return g;
+    return null;
+  }
+
+  /** A pad's deflection, -1 to 1 each way, round (y up is +), before shaping. */
+  deflection(side: PadSide): [number, number] {
+    const p = this.pad(side);
+    if (!p) return [0, 0];
+    let dx = (p.x - p.ox) / PAD_RADIUS;
+    let dy = (-(p.y - p.oy) * PIXEL_ASPECT) / PAD_RADIUS;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      dx /= len;
+      dy /= len;
+    }
+    return [dx, dy];
+  }
+
+  /** The pads as a controller's sticks would give them. */
+  axes(): PadAxes {
+    if (!this.modeNow) return NO_AXES;
+    const [lx, ly] = this.deflection('left');
+    const [rx, ry] = this.deflection('right');
+    return { cyclicX: shapeAxis(rx), cyclicY: shapeAxis(ry), collective: shapeAxis(ly), pedal: shapeAxis(lx) };
+  }
+}
+
+// ------------------------------------------------------------------------------ drawing
+
+/** A ring as it looks on screen: round, though logical pixels are 1.2 taller than wide. */
+function ring(cx: number, cy: number, r: number): [number, number][] {
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * r, cy + (Math.sin(a) * r) / PIXEL_ASPECT]);
+  }
+  return pts;
+}
+
+/** The controls over the cockpit, see-through so the instruments show. */
+export function drawTouch(g: Gfx, t: TouchControls) {
+  const ctx = g.ctx;
+  for (const b of t.buttons()) {
+    const on = t.pressed(b.id);
+    ctx.globalAlpha = on ? 0.75 : 0.4;
+    g.rect(b.box.x, b.box.y, b.box.w, b.box.h, b.id === 'fire' ? '#801010' : '#101820');
+    ctx.globalAlpha = on ? 1 : 0.7;
+    g.frame(b.box.x, b.box.y, b.box.w, b.box.h, on ? '#ffffff' : '#a0b0c0');
+    ctx.globalAlpha = 1;
+    g.text(b.label, b.box.x + b.box.w / 2, b.box.y + (b.box.h - 5) / 2, '#ffffff', 'small', 'center');
+  }
+  for (const side of t.pads()) {
+    const p = t.pad(side);
+    const z = PAD_ZONES[side];
+    // where the thumb landed, or the middle of the corner while nobody holds it
+    const ox = p ? p.ox : z.x + z.w / 2, oy = p ? p.oy : z.y + z.h / 2;
+    ctx.globalAlpha = p ? 0.8 : 0.35;
+    g.polyline(ring(ox, oy, PAD_RADIUS), '#ffffff');
+    const [dx, dy] = t.deflection(side);
+    ctx.globalAlpha = p ? 0.7 : 0.3;
+    g.poly(ring(ox + dx * PAD_RADIUS, oy - (dy * PAD_RADIUS) / PIXEL_ASPECT, 7), '#ffffff');
+    ctx.globalAlpha = 1;
+    // the name on a dark strip at the screen's bottom edge, where the instruments leave room
+    const label = side === 'right' ? (t.mode === 'map' ? 'MOVE CROSS' : 'CYCLIC') : 'COLLECTIVE';
+    const lw = label.length * 4 + 3, lx = z.x + z.w / 2;
+    ctx.globalAlpha = 0.65;
+    g.rect(lx - lw / 2, 193, lw, 7, '#000000');
+    ctx.globalAlpha = 1;
+    g.text(label, lx, 194, '#ffffff', 'small', 'center');
+  }
+}
