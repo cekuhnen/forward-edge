@@ -97,6 +97,12 @@ describe('Input with a pad', () => {
     expect(i.axes.collective).toBe(0);
   });
 
+  it('X in a menu picks the next support choice', () => {
+    const i = input();
+    i.poll('menu', 1 / 60, [pad([BTN.X])]);
+    expect(i.takeKeys()).toEqual([{ code: 'PadX', char: null, shift: false, direct: true }]);
+  });
+
   it('sends Shift+Tab and nothing while typing', () => {
     const i = input();
     i.poll('menu', 1 / 60, [pad([BTN.LB])]);

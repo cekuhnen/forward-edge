@@ -43,7 +43,8 @@ export const BTN = {
 /**
  * Key code each button sends. Codes starting with "Pad" are handled by the game itself:
  * PadWeapon picks the next weapon, PadY is height hold in the air and start-up or shut-down
- * on the ground, PadA is a click where the pad pointer is (or Enter when it is hidden).
+ * on the ground, PadA is a click where the pad pointer is (or Enter when it is hidden), PadX picks the
+ * next support on the transit screen.
  */
 const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.A]: 'KeyC', // chaff
@@ -100,6 +101,7 @@ export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, s
     [BTN.A]: 'PadA',
     [BTN.B]: 'Escape',
     [BTN.START]: 'Enter',
+    [BTN.X]: 'PadX', // transit screen: next support choice
     [BTN.LB]: 'Shift+Tab',
     [BTN.RB]: 'Tab',
     [BTN.UP]: 'ArrowUp',

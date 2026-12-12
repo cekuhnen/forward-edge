@@ -602,7 +602,7 @@ export class TransitScreen extends Menu {
     else if (code === 'Enter' || code === 'Space') this.app.fly();
     else if (code === 'KeyW' && !training) this.setWing(!this.app.ctx.settings.wingman);
     else if ((code === 'ArrowUp' || code === 'ArrowDown') && !training) this.setWing(code === 'ArrowDown');
-    else if (code === 'KeyS' && !this.app.mission?.standoff) {
+    else if ((code === 'KeyS' || code === 'PadX') && !this.app.mission?.standoff) {
       const list = this.supportChoices();
       this.setSupport(list[(this.supportIndex() + 1) % list.length]);
     }
@@ -647,7 +647,7 @@ export class TransitScreen extends Menu {
       y += 9;
       y += g.rich(`An air defence umbrella covers the primary. {blue:${supportName(m.team)}} is assigned, {blue:free}: ${supportKeys(m.team)} Stay out of the umbrella's sight and fire from behind the ridge for the {blue:UNSEEN} bonus.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 5;
     } else {
-      g.text('SUPPORT (S):', 14, y, P.ink, 'bold');
+      g.text(this.app.ctx.input.padActive ? 'SUPPORT (X):' : 'SUPPORT (S):', 14, y, P.ink, 'bold');
       const labels: Record<SupportChoice, string> = {
         none: 'None',
         ground: supportName(m.offers.ground),
