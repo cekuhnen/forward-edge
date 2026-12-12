@@ -742,6 +742,11 @@ export class Game {
     return m && m.age < MATE_TIMEOUT ? { x: m.h.x, z: m.h.z, heading: m.h.heading, lost: m.h.crashed } : undefined;
   }
 
+  /** Your own missiles in flight, for the maps: not the AI wingman's. */
+  private ownShots() {
+    return this.combat.missiles.filter((m) => !m.by).map((m) => ({ x: m.p[0], z: m.p[2], vx: m.v[0], vz: m.v[2] }));
+  }
+
   /** Co-op: the other player's missiles in flight, for the maps. */
   private mateShots() {
     return (this.combat.coop?.ghosts.missiles ?? []).map((m) => ({ x: m.p[0], z: m.p[2], vx: m.v[0], vz: m.v[2] }));
@@ -1229,7 +1234,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots());
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots());
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
@@ -1310,6 +1315,7 @@ export class Game {
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
       mate: this.crtMode === 'map' ? this.mapMate() : undefined,
       mateShots: this.crtMode === 'map' ? this.mateShots() : undefined,
+      ownShots: this.crtMode === 'map' ? this.ownShots() : undefined,
       damage: this.combat.damage.systems,
       threats: threatPicture(this.combat, h),
       warnings: this.warnings(),

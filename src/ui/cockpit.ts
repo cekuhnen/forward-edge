@@ -115,6 +115,8 @@ export interface CockpitState {
   /** Co-op: the other helicopter and its missiles, for the map page. */
   mate?: MapWing;
   mateShots?: MapShot[];
+  /** Your own missiles in flight, for the map page. */
+  ownShots?: MapShot[];
   /** Fourteen systems in lamp order: 0 OK, 1 damaged, 2 destroyed. */
   damage: SystemState[];
   threats: Blip[];
@@ -451,6 +453,7 @@ function drawMfd(g: Gfx, s: CockpitState) {
         else drawHeliSprite(g, ox, oy, s.mate.heading, '#70b0ff', Math.min(16, Math.max(5, 32 / Math.sqrt(s.mapScale))), s.clock);
       }
       if (s.mateShots?.length) drawMapShots(g, v, s.mateShots, '#70b0ff', s.clock);
+      if (s.ownShots?.length) drawMapShots(g, v, s.ownShots, PAL.yellow, s.clock);
       // the helicopter grows as the map zooms in: about 22 px long at 4 m per pixel, 6 at 60
       const len = Math.min(22, Math.max(6, 44 / Math.sqrt(s.mapScale)));
       const mx = r.x + r.w / 2, my = r.y + r.h / 2;

@@ -27,9 +27,9 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[]) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[]) {
   drawSectorPage(g, {
-    world, clock, objectives, troops, team, wing, shots,
+    world, clock, objectives, troops, team, wing, shots, ownShots,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },
     note: accelerated ? 'TIME X2' : 'STILL FLYING',

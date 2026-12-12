@@ -117,6 +117,8 @@ export interface SectorPage {
   wing?: MapWing;
   /** Co-op: the other player's missiles in flight. */
   shots?: MapShot[];
+  /** Your own missiles in flight. */
+  ownShots?: MapShot[];
   /** In place of the troop legend (the replay's marks). */
   legend?: LegendItem[];
   /** Drawn over the map before the helicopter (the replay's track and marks). */
@@ -212,6 +214,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     else drawHeliSprite(g, wx, wy, p.wing.heading, '#70b0ff', 9, p.clock);
   }
   if (p.shots?.length) drawMapShots(g, v, p.shots, '#70b0ff', p.clock);
+  if (p.ownShots?.length) drawMapShots(g, v, p.ownShots, PAL.yellow, p.clock);
   // the turning rotor is enough to find the helicopter, so it stays on screen
   if (p.heli) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);
