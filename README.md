@@ -1,5 +1,7 @@
 # FORWARD EDGE
 
+[![The intro: an AH-64A Apache hovers over a treeline at dusk, above the FORWARD EDGE title its gun has just written](docs/intro.png)](https://cekuhnen.github.io/forward-edge/)
+
 An AH-64A attack helicopter sim that runs in your browser.
 
 ## [▶ Play it now](https://cekuhnen.github.io/forward-edge/)
