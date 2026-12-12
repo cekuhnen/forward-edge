@@ -8,6 +8,17 @@ An AH-64A attack helicopter sim that runs in your browser.
 
 Nothing to install. You need a keyboard.
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/cockpit.png" alt="The cockpit over the home base: the HUD in the window, the wingman's Apache hovering ahead, arched hangars and fuel tanks below"><br>Lifting off from home base with your wingman</td>
+    <td width="50%"><img src="docs/town.png" alt="Full HUD view over a town: a church with its tower, town blocks and houses with red roofs, a river and mountains behind"><br>Over a town in the full HUD view</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/night.png" alt="The cockpit at night: an infrared picture in the window and the target camera locked on a T-74 tank 1.29 km away"><br>At night: infrared in the window, the target camera on a T-74</td>
+    <td width="50%"><img src="docs/map.png" alt="The sector map: terrain, rivers and roads, enemy units, the primary and secondary objectives, the bases and the front line"><br>The sector map: objectives, enemy units and the front line</td>
+  </tr>
+</table>
+
 ## Getting into the air
 
 1. Press any key to start the intro, and any key again to skip it.
