@@ -21,11 +21,14 @@ import { Gfx, H, W } from '../ui/gfx';
 import { drawTerrainMap, troopsFrom, type MapTroop, type MapView } from '../ui/mapdraw';
 import { drawSectorPage, objectiveLines } from '../ui/sectormap';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
-import { area, button } from '../ui/widgets';
+import { area, button, radioStack } from '../ui/widgets';
 import type { App } from './app';
 import { bigText, cycle, DIM, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
 import { frontTag } from '../sim/front';
+import { WING_CALLSIGN } from '../sim/wingman';
+import { HELP_COST } from '../sim/scoring';
+import { saveSettings } from './settings';
 
 
 // ------------------------------------------------------------------------------ title
@@ -550,6 +553,13 @@ export class TransitScreen extends Menu {
   protected key(code: string) {
     if (code === 'Escape') this.app.arming();
     else if (code === 'Enter' || code === 'Space') this.app.fly();
+    else if (code === 'KeyW' && !this.app.ctx.settings.training) this.setWing(!this.app.ctx.settings.wingman);
+    else if ((code === 'ArrowUp' || code === 'ArrowDown') && !this.app.ctx.settings.training) this.setWing(code === 'ArrowDown');
+  }
+
+  private setWing(on: boolean) {
+    this.app.ctx.settings.wingman = on;
+    saveSettings(this.app.ctx.settings);
   }
 
   protected draw(g: Gfx) {
@@ -558,11 +568,19 @@ export class TransitScreen extends Menu {
     const P = PAPER;
     paperPage(g);
     g.text('PROCEEDING TO HELIBASE', W / 2, 12, P.ink, 'bold', 'center');
-    drawIcon(g, { x: W / 2 - 30, y: 26, w: 60, h: 44 }, 'fly');
-    let y = 80;
+    const wing = !this.app.ctx.settings.training;
+    // room for the wingman choice: a smaller picture
+    drawIcon(g, wing ? { x: W / 2 - 20, y: 22, w: 40, h: 30 } : { x: W / 2 - 30, y: 26, w: 60, h: 44 }, 'fly');
+    let y = wing ? 58 : 80;
     y += g.rich('Your AH-64A is armed and fueled at home base. Start {blue:both engines} (1 and 2), engage the {blue:rotor} (3) and take off.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
     y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 6;
-    g.rich('The INS is set on the primary. {blue:P} pauses and lists the controls.', 14, y, W - 28, P.text, PAPER_COLORS);
+    y += g.rich('The INS is set on the primary. {blue:P} pauses and lists the controls.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    if (wing) {
+      g.text('WINGMAN (W):', 14, y, P.ink, 'bold');
+      radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
+      y += 20;
+      if (this.app.ctx.settings.wingman) g.rich(`In flight {blue:.} then {blue:1}-{blue:5}: follow, hold, engage your target, hunt, go home. Its kills give half points.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small');
+    }
     button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'BACK', () => this.app.arming(), { style: 'grey' });
     button(g, this.hits, { x: 180, y: 182, w: 136, h: 14 }, 'MAN THE AIRCRAFT', () => this.app.fly(), { style: 'green' });
   }

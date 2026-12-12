@@ -28,6 +28,8 @@ export interface Settings extends FlightSettings {
   training: boolean;
   /** The enemy pops smoke, scatters to cover and searches toward you when hit (reality page). */
   enemyReactions: boolean;
+  /** Take the AI wingman along (transit screen); it costs points. */
+  wingman: boolean;
   /** Radio messages read aloud by the browser's speech (pause card, radio page). */
   voice: boolean;
   /** Where the pilot serves when not in training (duty page). */
@@ -42,7 +44,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

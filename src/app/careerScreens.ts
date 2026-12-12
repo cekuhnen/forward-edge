@@ -20,6 +20,7 @@ import { regionFor, type App } from './app';
 import type { FlightReport } from './game';
 import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
 import { ReplayScreen } from './replay';
+import { WING_CALLSIGN } from '../sim/wingman';
 import { moveFront, moveNews, type FrontMove } from '../sim/front';
 import { saveSettings } from './settings';
 
@@ -413,10 +414,15 @@ export class DebriefScreen extends Menu {
     } else {
       g.rich(`Mission Score: {blue:${num(s.total)}}   Total Score: {blue:${num(p?.score ?? 0)}}`, 10, y, W, P.ink, PAPER_COLORS, 'bold');
       y += 9;
-      const kinds = new Map<UnitKind, number>();
-      for (const k of r.kills) kinds.set(k, (kinds.get(k) ?? 0) + 1);
-      const killed = [...kinds].map(([k, c]) => `${c} ${unitName(k)}`).join(', ');
-      g.text(`OBJ ${num(s.objectives)} + TGT ${num(s.targets)}  X RISK ${this.app.risk.toFixed(2)}  X TIME ${s.timeFactor.toFixed(2)}  X ${s.survival.toFixed(1)}`, 10, y, P.text, 'small');
+      const tally = (list: UnitKind[]) => {
+        const kinds = new Map<UnitKind, number>();
+        for (const k of list) kinds.set(k, (kinds.get(k) ?? 0) + 1);
+        return [...kinds].map(([k, c]) => `${c} ${unitName(k)}`).join(', ');
+      };
+      const wing = r.wingKills.length ? `${WING_CALLSIGN} AT HALF: ${tally(r.wingKills)}` : '';
+      const killed = [tally(r.kills), wing].filter(Boolean).join('; ');
+      const help = s.help ? ` INCL HELP -${num(s.help)}` : '';
+      g.text(`OBJ ${num(s.objectives)} + TGT ${num(s.targets)}${help}  X RISK ${this.app.risk.toFixed(2)}  X TIME ${s.timeFactor.toFixed(2)}  X ${s.survival.toFixed(1)}`, 10, y, P.text, 'small');
       if (killed) g.text(killed.length > 76 ? killed.slice(0, 74) + '..' : killed, 10, y + 7, P.text, 'small');
     }
     y += 18;

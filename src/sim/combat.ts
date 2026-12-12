@@ -54,6 +54,7 @@ import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
@@ -117,6 +118,8 @@ export interface Missile {
   trail: number;
   /** Seconds since launch. */
   age?: number;
+  /** Fired by the wingman: its kills are its own, and our Hellfire readout leaves it out. */
+  by?: 'wing';
 }
 
 export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak';
@@ -248,6 +251,17 @@ export interface Combat {
   downed: string | null;
   /** How the enemy reacts to being hit: smoke, scatter, search (react.ts). */
   react: Reactions;
+  /** The AI wingman, when you took one (wingman.ts). */
+  wing: Wingman | null;
+  /** Help asked for this flight: it costs points (scoring.ts). */
+  help: Help;
+}
+
+/** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
+export interface Help {
+  lase: number;
+  scoutLaunch: number;
+  scoutMove: number;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -325,7 +339,7 @@ const SIDEWINDER_COAST = 0.35;
 const SIDEWINDER_BITE = 1.1;
 const GUN_AZIMUTH = 95 * DEG;
 
-type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
+export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
 const DAMAGE: Record<Hit, Record<Armor, number>> = {
   sidewinder: { soft: 0, light: 12, heavy: 0, bunker: 0 },
   round: { soft: 1, light: 0.5, heavy: 0.12, bunker: 0.05 },
@@ -472,6 +486,8 @@ export function createCombat(world: World, seed: number): Combat {
     alerted: groups.map(() => -99),
     downed: null,
     react: createReactions(),
+    wing: null,
+    help: { lase: 0, scoutLaunch: 0, scoutMove: 0 },
   };
 }
 
@@ -725,6 +741,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   stepRounds(c, world, dt);
   stepMissiles(c, world, dt);
   stepTeam(c, h, world, dt);
+  if (c.wing) stepWingman(c, c.wing, h, world, dt);
   stepEnemies(c, h, world, dt, input.realistic);
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
@@ -906,7 +923,7 @@ function storeKeys(c: Combat, input: CombatInput) {
 }
 
 /** The highest hill or tree between a launch and the target (the last 250 m aside): a height to clear it by, and where it is. */
-function clearHeight(world: World, from: Vec3, to: Vec3): { clear?: number; clearAt?: [number, number] } {
+export function clearHeight(world: World, from: Vec3, to: Vec3): { clear?: number; clearAt?: [number, number] } {
   const d = Math.hypot(to[0] - from[0], to[2] - from[2]);
   let top = -Infinity;
   let at: [number, number] | undefined;
@@ -963,7 +980,7 @@ export interface HellfireStatus {
 }
 
 export function hellfireStatus(c: Combat): HellfireStatus | null {
-  const flying = c.missiles.filter((m) => m.kind === 'hellfire').sort((a, b) => timeToGo(a) - timeToGo(b));
+  const flying = c.missiles.filter((m) => m.kind === 'hellfire' && !m.by).sort((a, b) => timeToGo(a) - timeToGo(b));
   if (flying.length === 0) return null;
   const m = flying[0];
   return {
@@ -1182,14 +1199,16 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
     const r = UNIT_TYPES[u.kind].radius;
     const d = u === direct ? 0 : Math.max(0, len(sub(unitCentre(u), at)) - r);
     if (d > R) continue;
-    damage(c, u, m.kind, 1 - d / R);
+    damage(c, u, m.kind, 1 - d / R, m.by);
   }
 }
 
-function damage(c: Combat, u: Unit, kind: Hit, f: number) {
+/** Harm a unit; `by` the wingman marks a kill as its own. */
+export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing') {
   u.hp -= DAMAGE[kind][UNIT_TYPES[u.kind].armor] * f;
   if (u.hp > 0 || !u.alive) return;
   u.alive = false;
+  if (by) u.killer = by;
   if (u.enemy) c.kills++;
   else c.friendlyKills++;
   c.los[u.id] = false;

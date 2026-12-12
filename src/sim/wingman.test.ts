@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { createCombat, type Combat, type CombatInput, stepCombat } from './combat';
+import { createThreatStates } from './enemy';
+import { createFlyingHeli, createHeli, type Heli } from './flight';
+import { generateWorld, type World } from './terrain';
+import { UNIT_TYPES, type Unit, type UnitKind } from './units';
+import { createWingman, orderWing, stepWingman, WING_BURST, wingSpot, hurtWing } from './wingman';
+import { FRIENDLY_PENALTY, HELP_COST, helpCost, scoreMission, TARGET_VALUE } from './scoring';
+import { callTeam, createTeam } from './team';
+
+const DT = 1 / 30;
+
+function flatWorld(): World {
+  return { ...generateWorld(1986), hills: [], grid: new Map() };
+}
+
+/** Enemy units as [kind, x, z]; you hover at (0, 0) 20 m up, facing north. */
+function setup(world: World, kinds: [UnitKind, number, number][]): { c: Combat; h: Heli } {
+  const c = createCombat(world, 7);
+  c.units = kinds.map(([kind, x, z], id): Unit => ({ id, kind, x, y: 0, z, heading: 0, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: 0 }));
+  c.los = c.units.map(() => true);
+  c.threats = createThreatStates(c.units);
+  c.alerted = [-99];
+  c.react.on = false;
+  const h = createFlyingHeli(0, 0, 0, 20);
+  h.agl = 20;
+  c.wing = createWingman(world, h);
+  return { c, h };
+}
+
+const idle = (): CombatInput => ({ firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 });
+
+function run(c: Combat, h: Heli, world: World, seconds: number) {
+  for (let t = 0; t < seconds; t += DT) {
+    stepCombat(c, h, world, idle(), DT);
+    // you just hover: no flight model here
+    h.agl = 20;
+  }
+}
+
+describe('wingman', () => {
+  it('waits on the pad until you lift, then takes its place off your wing', () => {
+    const world = flatWorld();
+    const h0 = createHeli(0, 0, 0, 0);
+    const c = createCombat(world, 3);
+    c.wing = createWingman(world, h0);
+    stepWingman(c, c.wing, h0, world, DT);
+    expect(c.wing.mode).toBe('pad');
+    const { c: c2, h } = setup(world, []);
+    run(c2, h, world, 25);
+    const w = c2.wing!;
+    expect(w.mode).toBe('fly');
+    const [sx, sz] = wingSpot(h);
+    expect(Math.hypot(w.x - sx, w.z - sz)).toBeLessThan(40);
+    // behind you and out to the right
+    expect(w.z).toBeGreaterThan(h.z);
+    expect(w.x).toBeGreaterThan(h.x);
+  });
+
+  it('engages your target with a Hellfire and the kill is its own', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -3000]]);
+    run(c, h, world, 10);
+    c.lock = 0;
+    orderWing(c, c.wing!, 'engage', world);
+    expect(c.wing!.target).toBe(0);
+    run(c, h, world, 60);
+    expect(c.units[0].alive).toBe(false);
+    expect(c.units[0].killer).toBe('wing');
+    expect(c.wing!.hellfires).toBeLessThan(8);
+    expect(c.wing!.order).toBe('follow');
+  });
+
+  it('with no target it says so and keeps its order', () => {
+    const world = flatWorld();
+    const { c } = setup(world, []);
+    orderWing(c, c.wing!, 'engage', world);
+    expect(c.wing!.order).toBe('follow');
+    expect(c.alert).toMatch(/NO TARGET/);
+  });
+
+  it('hunts what it sees, air defence first', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 300, -2500], ['zsu', -300, -2600]]);
+    run(c, h, world, 10);
+    orderWing(c, c.wing!, 'hunt', world);
+    run(c, h, world, 3);
+    expect(c.wing!.target).toBe(1);
+  });
+
+  it('goes home and lands, out of the fight', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    run(c, h, world, 5);
+    orderWing(c, c.wing!, 'home', world);
+    run(c, h, world, 400);
+    expect(c.wing!.mode).toBe('landed');
+    expect(Math.hypot(c.wing!.x - world.home.x - 60, c.wing!.z - world.home.z)).toBeLessThan(20);
+  });
+
+  it('is worn down by air defence that sees it, and lost counts as one of ours', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['zsu', 300, 1500]]);
+    run(c, h, world, 20);
+    expect(c.wing!.hp).toBeLessThan(100);
+    hurtWing(c, c.wing!, WING_BURST * 10);
+    expect(c.wing!.mode).toBe('down');
+    expect(c.friendlyKills).toBe(1);
+    run(c, h, world, 15);
+    expect(c.wing!.mode).toBe('wreck');
+  });
+});
+
+describe('help costs points', () => {
+  it('adds up the calls and the wingman', () => {
+    expect(helpCost({ lase: 2, scoutLaunch: 1, scoutMove: 1, wingman: true })).toBe(2 * HELP_COST.lase + HELP_COST.scoutLaunch + HELP_COST.scoutMove + HELP_COST.wingman);
+    expect(helpCost({ lase: 0, scoutLaunch: 0, scoutMove: 0, wingman: false })).toBe(0);
+  });
+
+  it('comes off the score, and the wingman kills give half', () => {
+    const base = { primary: true, secondary: false, elapsed: 600, ending: 'base' as const, risk: 1 };
+    const alone = scoreMission({ ...base, kills: ['tank', 'tank'] });
+    const helped = scoreMission({ ...base, kills: ['tank'], wingKills: ['tank'], help: { lase: 1, scoutLaunch: 0, scoutMove: 0, wingman: true } });
+    expect(alone.total - helped.total).toBe(TARGET_VALUE.tank / 2 + HELP_COST.lase + HELP_COST.wingman);
+    expect(helped.help).toBe(HELP_COST.lase + HELP_COST.wingman);
+    expect(FRIENDLY_PENALTY).toBeGreaterThan(0);
+  });
+
+  it('counts a laser call to the ground team', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -1000]]);
+    c.team = createTeam(world, { kind: 'ground', callsign: 'DAGGER 1', x: 0, z: -200, grid: '' });
+    c.team.p = [0, 5, -200];
+    callTeam(c, world);
+    expect(c.help.lase).toBe(1);
+    // standing them down is free
+    callTeam(c, world);
+    expect(c.help.lase).toBe(1);
+  });
+});

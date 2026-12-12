@@ -420,10 +420,12 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
       const side = Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
       fx -= side * rhx;
       fz -= side * rhz;
+      // the track over the ground comes round with the nose, ignoring the wind: turning downwind
+      // from a slow crawl into it does not throw the wind onto the ground speed
       const c1 = Math.cos(turnRate * dt), s1 = Math.sin(turnRate * dt);
-      const tx = h.vx - env.windX, tz = h.vz - env.windZ;
-      h.vx = env.windX + tx * c1 - tz * s1;
-      h.vz = env.windZ + tx * s1 + tz * c1;
+      const tx = h.vx, tz = h.vz;
+      h.vx = tx * c1 - tz * s1;
+      h.vz = tx * s1 + tz * c1;
     }
   }
 

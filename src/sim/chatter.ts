@@ -11,6 +11,7 @@
 export type ChatEvent =
   | { kind: 'kill'; name: string }
   | { kind: 'friendlyKill'; name: string }
+  | { kind: 'wingKill'; callsign: string; name: string }
   | { kind: 'hind'; clock: number; km: number }
   | { kind: 'bingo' }
   | { kind: 'fuelCritical' }
@@ -24,6 +25,7 @@ type Kind = ChatEvent['kind'];
 const RULES: Record<Kind, { cooldown: number; priority: number }> = {
   kill: { cooldown: 6, priority: 1 },
   friendlyKill: { cooldown: 0, priority: 3 },
+  wingKill: { cooldown: 6, priority: 1 },
   hind: { cooldown: 20, priority: 3 },
   bingo: { cooldown: 9999, priority: 2 },
   fuelCritical: { cooldown: 9999, priority: 3 },
@@ -57,6 +59,8 @@ export function wordings(ev: ChatEvent): string[] {
       return [`GUNNER: SPLASH ONE ${ev.name}`, `GUNNER: ${ev.name} DESTROYED`, `GUNNER: GOOD HIT. ${ev.name} BURNING`, 'GUNNER: TARGET DOWN', `GUNNER: SCRATCH ONE ${ev.name}`];
     case 'friendlyKill':
       return [`GUNNER: CEASE FIRE! THAT WAS OUR ${ev.name}`, `GUNNER: CHECK FIRE! FRIENDLY ${ev.name} HIT`];
+    case 'wingKill':
+      return [`${ev.callsign}: SPLASH ONE ${ev.name}`, `${ev.callsign}: ${ev.name} DESTROYED`, `${ev.callsign}: GOOD HIT ON ${ev.name}`];
     case 'hind':
       return [`GUNNER: HIND, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM`, `GUNNER: HIND AT ${ev.clock} O'CLOCK. ${ev.km.toFixed(1)} KM`, `GUNNER: HELICOPTER, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM. IT'S A HIND`];
     case 'bingo':

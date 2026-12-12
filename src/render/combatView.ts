@@ -301,6 +301,30 @@ function scoutModel(): THREE.Group {
   return g;
 }
 
+/** Our wingman's AH-64A: narrow body, stepped tandem canopy, stub wings with Hellfires, a long boom. */
+function apacheModel(): THREE.Group {
+  const g = new THREE.Group();
+  const BODY = '#3c4430', DARK = '#262b1e', GLASS = '#1c2838';
+  g.add(hull(1.4, 1.9, 8, 1.9, BODY, 0.5));
+  // the gunner's canopy in front and lower, the pilot's behind and higher
+  g.add(box(1, 0.7, 1.4, GLASS, 0, 2.1, -3.2), box(1.1, 0.9, 1.5, GLASS, 0, 2.5, -1.7));
+  g.add(box(0.3, 0.3, 1.1, DARK, 0, 0.9, -4.4)); // nose sight
+  g.add(barrel(1.6, 0.08, DARK, 0, 0.4, -2.4)); // chain gun under the chin
+  g.add(box(4.6, 0.2, 1.1, BODY, 0, 1.4, 0.2)); // stub wings
+  for (const x of [-2, -1.3, 1.3, 2]) g.add(box(0.35, 0.35, 1.6, DARK, x, 1.05, 0.2));
+  g.add(box(0.8, 0.7, 2.2, BODY, -0.9, 2.4, 0.3), box(0.8, 0.7, 2.2, BODY, 0.9, 2.4, 0.3)); // engines
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.55, 7, 5), lambert(BODY));
+  boom.rotation.x = Math.PI / 2;
+  boom.position.set(0, 2, 6.8);
+  g.add(boom, box(0.2, 2.2, 1.2, BODY, 0, 2.8, 10.2), box(2.4, 0.12, 0.8, BODY, 0, 1.4, 10));
+  g.add(box(0.2, 0.9, 0.2, DARK, 0, 3.3, 0.1));
+  const rotor = new THREE.Mesh(new THREE.CylinderGeometry(7.3, 7.3, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
+  rotor.position.y = 3.8;
+  rotor.name = 'rotor';
+  g.add(rotor);
+  return g;
+}
+
 function wreckify(g: THREE.Group, u: Unit) {
   for (const f of flashesOf(g)) f.removeFromParent();
   g.userData.flashes = [];
@@ -419,6 +443,8 @@ export class CombatView {
   }
   private unitMeshes: THREE.Group[] = [];
   private wrecked: boolean[] = [];
+  /** Our wingman's Apache, when one flies with you. */
+  private wingMesh: THREE.Group | null = null;
   /** Our scout helicopter, when the mission has one. */
   private scoutMesh: THREE.Group | null = null;
   private tracers: Pool<THREE.Mesh>;
@@ -508,6 +534,37 @@ export class CombatView {
     m.rotation.set(moving ? -0.12 : 0, -s.heading, s.mode === 'down' ? 0.5 : 0, 'YXZ');
   }
 
+  private syncWing(c: Combat) {
+    const w = c.wing;
+    if (!w) {
+      if (this.wingMesh) this.wingMesh.visible = false;
+      return;
+    }
+    if (!this.wingMesh) {
+      this.wingMesh = apacheModel();
+      this.group.add(this.wingMesh);
+    }
+    const m = this.wingMesh;
+    m.visible = true;
+    m.position.set(w.x, w.y, w.z);
+    // nose down with speed, tumbling when it goes down, flat and dark as a wreck
+    const pitch = w.mode === 'down' ? -0.35 : -Math.min(0.2, w.speed / 300);
+    m.rotation.set(pitch, -w.heading, w.mode === 'down' ? 0.5 : w.mode === 'wreck' ? 0.3 : 0, 'YXZ');
+    const rotor = m.getObjectByName('rotor');
+    if (rotor) rotor.visible = w.mode !== 'wreck';
+    if (w.mode === 'wreck' && !m.userData.wrecked) {
+      m.userData.wrecked = true;
+      m.traverse((o) => {
+        if (o instanceof THREE.Mesh && o.name !== 'rotor') o.material = lambert(WRECK);
+      });
+    }
+    if (w.mode !== 'wreck' && m.userData.wrecked) {
+      // a new flight: a fresh model
+      this.group.remove(m);
+      this.wingMesh = null;
+    }
+  }
+
   /** The model drawn for unit `i`, for the target camera to frame. */
   unitObject(i: number): THREE.Object3D | undefined {
     return this.unitMeshes[i];
@@ -530,6 +587,7 @@ export class CombatView {
   sync(c: Combat, eye: THREE.Vector3) {
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
     this.syncScout(c);
+    this.syncWing(c);
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
       // ground units drive to cover and back when their group is hit (react.ts)

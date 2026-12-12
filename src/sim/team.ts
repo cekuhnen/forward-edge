@@ -216,6 +216,8 @@ export function callTeam(c: Combat, world: World) {
       }
       t.target = id;
       t.state = 'acquiring';
+      // asking for a laser is asking for help: it costs points (scoring.ts)
+      c.help.lase++;
       t.timer = ACQUIRE_MIN + c.rand() * ACQUIRE_MORE;
       t.window = TEAM_WINDOW;
       say(c, t, `WILCO. LASER ON ${unitName(c.units[id].kind)} IN ${Math.ceil(t.timer)} SECONDS`);

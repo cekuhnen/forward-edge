@@ -88,6 +88,28 @@ Some missions give you a spotter with a laser designator, so your Hellfires can 
 
 Losing either one counts as losing one of your own units. For a summary in the game, pause and press **S** twice.
 
+## Wingman
+
+Before take-off, on the "Proceeding to helibase" screen, press **W** (or click) to take **WOLF 2**, an AI-flown Apache, along. It waits on the pad and lifts when you do. In flight press **.** (full stop) and then a number:
+
+1. **Follow**: it flies about 300 m off your right side and fights only Hinds that come close.
+2. **Hold**: it hovers low in the nearest cover and stays there.
+3. **Engage**: it goes after your lock, or your first stored target. It closes until it can see the target, fires, and comes back to your wing.
+4. **Hunt**: it attacks what it sees, the most dangerous first, and goes looking when it sees nothing.
+5. **Return**: it flies home and lands, out of the fight.
+
+It carries 8 Hellfires and its gun. Air defence and Hinds can shoot it down, and then it counts as one of your own units lost. It shows on the map in blue.
+
+## Help costs points
+
+Asking for help lowers your score:
+
+- each laser call to a ground team or the scout: **-50**
+- sending the scout forward: **-100**, and moving it again: **-50**
+- taking the wingman: **-200**, and its kills give you only half their points (they still count for the objectives)
+
+The debriefing shows the help taken off.
+
 ## The radio
 
 Your gunner calls kills, Hinds that have seen you (by clock bearing), bingo fuel and empty racks. Sometimes a ground unit asks for help with the secondary objective. Pause and press **S** until the RADIO page to read the last messages. On that page, **R** turns on spoken radio: your browser reads the messages aloud, in whatever voice it has.

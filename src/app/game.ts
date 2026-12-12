@@ -10,6 +10,8 @@ import {
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
+import { createWingman, orderWing, ORDER_NAMES, WING_CALLSIGN, WING_ORDERS } from '../sim/wingman';
+import type { HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
 import { rng } from '../sim/math';
@@ -60,6 +62,8 @@ const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
+/** Seconds the wingman's order menu waits for a number. */
+const WING_MENU_TIME = 5;
 const WINCHESTER: Record<Weapon, string> = { hellfire: 'HELLFIRES', rockets: 'ROCKETS', sidewinder: 'SIDEWINDERS', cannon: 'GUN' };
 /** The ground unit that asks for help with the secondary. */
 const HELP_CALLSIGN = 'IRON 6';
@@ -92,6 +96,10 @@ export interface FlightReport {
   status: PilotStatus;
   /** Where you flew and what happened, for the replay map. */
   log: FlightLog;
+  /** Enemy units the wingman destroyed: half points. */
+  wingKills: UnitKind[];
+  /** Help asked for: it costs points. */
+  help: HelpUsed;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -156,6 +164,8 @@ export class Game {
   /** Radio chatter (chatter.ts) and the last messages, for the pause card's radio page. */
   private chat: ChatState = createChat(Math.random);
   private radioLog: { t: number; msg: string }[] = [];
+  /** When the wingman's order menu was opened (it takes a number for a few seconds). */
+  private wingMenuAt = -99;
   /** Fuel at take-off, for the bingo call. */
   private fuelFull = 1;
   /** Seconds into the flight the ground asks for help with the secondary. */
@@ -228,9 +238,9 @@ export class Game {
     saveSettings(this.settings);
   }
 
-  /** Units destroyed so far, enemy only. */
+  /** Units you destroyed so far, enemy only (the wingman's are its own). */
   private kills(): UnitKind[] {
-    return this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind);
+    return this.combat.units.filter((u) => !u.alive && u.enemy && u.killer !== 'wing').map((u) => u.kind);
   }
 
   private report(): FlightReport {
@@ -241,6 +251,8 @@ export class Game {
       training: this.training,
       night: this.night,
       kills: this.kills(),
+      wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
+      help: { ...this.combat.help, wingman: this.combat.wing !== null },
       elapsed: this.heli.time,
       hits: this.combat.damage.hits,
       friendlyKills: this.combat.friendlyKills,
@@ -284,6 +296,8 @@ export class Game {
     this.combat.night = this.night;
     this.combat.airSight = SKIES[this.mission.sky].sight;
     this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
+    this.combat.wing = this.settings.wingman && !this.training ? createWingman(this.world, this.heli) : null;
+    this.wingMenuAt = -99;
     this.combat.react.on = this.settings.enemyReactions;
     this.combat.react.wind = [this.env.windX, this.env.windZ];
     this.hover = null;
@@ -339,6 +353,24 @@ export class Game {
       if (this.mode === 'challenge') {
         this.challengeKey(code, char);
         continue;
+      }
+      // the wingman's orders: . opens the menu on the radio, then a number
+      if (this.combat.wing && (this.mode === 'flying' || this.mode === 'map')) {
+        if (code === 'Period') {
+          this.wingMenuAt = this.heli.time;
+          this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${i + 1} ${ORDER_NAMES[o]}`).join(' ')}`);
+          continue;
+        }
+        const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(code);
+        if (n >= 0 && this.heli.time - this.wingMenuAt < WING_MENU_TIME) {
+          this.wingMenuAt = -99;
+          const before = this.combat.alertAt;
+          orderWing(this.combat, this.combat.wing, WING_ORDERS[n], this.world);
+          // its answer goes out on the radio now (the combat step only passes on its own alerts)
+          if (this.combat.alertAt !== before) this.radio(this.combat.alert);
+          else if (this.combat.noteAt === this.combat.time) this.radio(this.combat.note);
+          continue;
+        }
       }
       if (code === 'KeyO') {
         this.settings.retro = !this.settings.retro;
@@ -874,8 +906,10 @@ export class Game {
     if (c.hitAt === c.time) mark(this.log, { t, x: h.x, z: h.z, kind: 'hit', label: c.alert.replace(/^HIT!?\s*/, '') || 'HIT' });
     c.units.forEach((u, i) => {
       if (aliveBefore[i] && !u.alive) {
-        mark(this.log, { t, x: u.x, z: u.z, kind: 'kill', label: u.enemy ? unitName(u.kind) : `OUR ${unitName(u.kind)}` });
-        this.chatter(u.enemy ? { kind: 'kill', name: unitName(u.kind) } : { kind: 'friendlyKill', name: unitName(u.kind) });
+        const wing = u.killer === 'wing' ? `${WING_CALLSIGN}: ` : '';
+        mark(this.log, { t, x: u.x, z: u.z, kind: 'kill', label: `${wing}${u.enemy ? unitName(u.kind) : `OUR ${unitName(u.kind)}`}` });
+        this.chatter(!u.enemy ? { kind: 'friendlyKill', name: unitName(u.kind) }
+          : wing ? { kind: 'wingKill', callsign: WING_CALLSIGN, name: unitName(u.kind) } : { kind: 'kill', name: unitName(u.kind) });
       }
       if (u.enemy && u.alive && c.threats[i]?.seen && !this.seenBy.has(i)) {
         this.seenBy.add(i);
@@ -968,7 +1002,9 @@ export class Game {
       drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
         { ...this.mission.primary, done: this.primaryDone, name: 'PRI' },
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
-      ], troopsFrom(this.combat.units), this.mapTeam());
+      ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
+        x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
+      } : undefined);
       return;
     }
     const hud = this.settings.hud;

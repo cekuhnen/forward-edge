@@ -113,10 +113,19 @@ export interface SectorPage {
   note?: string;
   /** The ground team, in missions that have one. */
   team?: MapTeam;
+  /** The wingman's Apache. */
+  wing?: MapWing;
   /** In place of the troop legend (the replay's marks). */
   legend?: LegendItem[];
   /** Drawn over the map before the helicopter (the replay's track and marks). */
   overlay?: (g: Gfx, v: MapView) => void;
+}
+
+export interface MapWing {
+  x: number;
+  z: number;
+  heading: number;
+  lost: boolean;
 }
 
 export interface LegendItem {
@@ -195,6 +204,11 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     drawCross(g, ix, iy, 4, PAL.red);
   }
   p.overlay?.(g, v);
+  if (p.wing) {
+    const [wx, wy] = toScreen(v, p.wing.x, p.wing.z);
+    if (p.wing.lost) drawCross(g, wx, wy, 3, '#70b0ff');
+    else drawHeliSprite(g, wx, wy, p.wing.heading, '#70b0ff', 9, p.clock);
+  }
   // the turning rotor is enough to find the helicopter, so it stays on screen
   if (p.heli) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);

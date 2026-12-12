@@ -7,6 +7,9 @@
 //
 // Achieving neither objective rates a poor mission whatever else was destroyed.
 // Each of our own units destroyed costs FRIENDLY_PENALTY points.
+// Asking for help costs points (HELP_COST): each laser call to the ground team or the scout,
+// sending the scout forward (moving it again costs less), and taking the wingman along. The
+// wingman's own kills count for the objectives but give half their target value.
 
 import type { EnemyLine } from './mission';
 import type { UnitKind } from './units';
@@ -21,6 +24,23 @@ export const TARGET_VALUE: Record<UnitKind, number> = {
 
 /** Points off for each of our own units destroyed. */
 export const FRIENDLY_PENALTY = 300;
+
+/** Points off for each kind of help asked for. */
+export const HELP_COST = { lase: 50, scoutLaunch: 100, scoutMove: 50, wingman: 200 };
+/** Share of the target value the wingman's kills give you. */
+export const WING_SHARE = 0.5;
+
+export interface HelpUsed {
+  lase: number;
+  scoutLaunch: number;
+  scoutMove: number;
+  wingman: boolean;
+}
+
+/** What the help asked for costs, in points. */
+export function helpCost(h: HelpUsed): number {
+  return h.lase * HELP_COST.lase + h.scoutLaunch * HELP_COST.scoutLaunch + h.scoutMove * HELP_COST.scoutMove + (h.wingman ? HELP_COST.wingman : 0);
+}
 
 export interface RiskInput {
   style: Style;
@@ -55,11 +75,17 @@ export interface Outcome {
   risk: number;
   /** Our own units destroyed. */
   friendlyKills?: number;
+  /** Enemy units the wingman destroyed: half value. */
+  wingKills?: UnitKind[];
+  /** Help asked for. */
+  help?: HelpUsed;
 }
 
 export interface Score {
   objectives: number;
   targets: number;
+  /** Points off for help asked for (already taken off targets). */
+  help: number;
   timeFactor: number;
   survival: number;
   total: number;
@@ -75,12 +101,14 @@ export function timeFactor(seconds: number): number {
 
 export function scoreMission(o: Outcome): Score {
   const objectives = (o.primary ? 1000 : 0) + (o.secondary ? 600 : 0);
-  const targets = o.kills.reduce((s, k) => s + TARGET_VALUE[k], 0) - FRIENDLY_PENALTY * (o.friendlyKills ?? 0);
+  const help = o.help ? helpCost(o.help) : 0;
+  const wing = Math.round((o.wingKills ?? []).reduce((s, k) => s + TARGET_VALUE[k], 0) * WING_SHARE);
+  const targets = o.kills.reduce((s, k) => s + TARGET_VALUE[k], 0) + wing - FRIENDLY_PENALTY * (o.friendlyKills ?? 0) - help;
   const tf = timeFactor(o.elapsed);
   const survival = o.ending === 'base' ? 1 : o.ending === 'crash' ? 0.4 : 0.7;
   const rating = o.primary && o.secondary ? 'OUTSTANDING' : o.primary || o.secondary ? 'GOOD' : 'POOR';
   // a poor mission earns half credit for whatever was destroyed
   const base = (objectives + targets) * (rating === 'POOR' ? 0.5 : 1);
   const total = o.ending === 'abort' ? 0 : Math.max(0, Math.round(base * o.risk * tf * survival));
-  return { objectives, targets, timeFactor: tf, survival, total, rating };
+  return { objectives, targets, help, timeFactor: tf, survival, total, rating };
 }

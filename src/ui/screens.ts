@@ -11,14 +11,14 @@ import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
 import type { MapTroop } from './mapdraw';
-import { drawSectorPage, type MapObjective, type MapTeam } from './sectormap';
+import { drawSectorPage, type MapObjective, type MapTeam, type MapWing } from './sectormap';
 
 export { drawObjectives, type MapObjective, type MapTeam } from './sectormap';
 
 /** The sector map in flight: you, the INS cross, the objectives and what intelligence knows. */
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing) {
   drawSectorPage(g, {
-    world, clock, objectives, troops, team,
+    world, clock, objectives, troops, team, wing,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },
     note: accelerated ? 'TIME X2' : 'STILL FLYING',
@@ -27,6 +27,7 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       { label: 'INS', value: gridRef(insX, insZ), color: '#ff6060' },
       ...objectives.map((o) => ({ label: o.name, value: gridRef(o.x, o.z), color: o.done ? PAL.white : PAL.violet })),
       ...(team ? [{ label: team.air ? 'SCOUT' : 'TEAM', value: team.hidden ? 'PAD' : gridRef(team.x, team.z), color: team.lost ? PAL.white : '#70b0ff' }] : []),
+      ...(wing ? [{ label: 'WING', value: wing.lost ? 'LOST' : gridRef(wing.x, wing.z), color: wing.lost ? PAL.white : '#70b0ff' }] : []),
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
   });
@@ -137,6 +138,12 @@ const SPOTTERS: [string, string[]][] = [
     'Waits at home. {red:J} sends it to a station facing you near the primary, about 2 minutes away. It stores up to 4 targets there.',
     '{red:J} again: a new station facing you. {red:G} lases as the team does.',
     'Spotted, it takes a hit and moves. A Hind hunts it: it runs to you, and you have about a minute to kill the Hind.',
+  ]],
+  ['WINGMAN (TAKEN BEFORE THE FLIGHT)', [
+    '{red:.} then {red:1} follow, {red:2} hold in cover, {red:3} engage your lock or first stored target, {red:4} hunt, {red:5} go home.',
+  ]],
+  ['HELP COSTS POINTS', [
+    'Each laser call {red:-50}, sending the scout {red:-100} (moving it {red:-50}), the wingman {red:-200} and half points for its kills.',
   ]],
 ];
 
