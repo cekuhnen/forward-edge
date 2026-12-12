@@ -2,7 +2,7 @@
 // layout works on US, German and other keyboards. A gamepad (gamepad.ts) sends the same key
 // codes from its buttons, gives analog sticks for the flight, and moves a pointer in menus.
 
-import { flightAxes, NO_AXES, PAD_HELD, PAD_KEYS, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
+import { flightAxes, LONG_PRESS, NO_AXES, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
 import { W, H } from '../ui/gfx';
 import { keyFor, type Bindings } from './keybinds';
 
@@ -37,6 +37,8 @@ export class Input {
   private padIndex: number | null = null;
   private padPrev: boolean[] = [];
   private padHeld = new Set<string>();
+  /** Seconds each button with a long code has been down; -1 once its long code went out. */
+  private padHoldTime = new Map<number, number>();
   private pedalPrev = 0;
   private pointerIdle = 0;
   /** Mouse flying: the mouse is captured (pointer lock) and moves the cyclic. */
@@ -149,17 +151,37 @@ export class Input {
       this.padIndex = null;
       this.axes = NO_AXES;
       this.padHeld.clear();
+      this.padHoldTime.clear();
       this.padPointer = false;
       return;
     }
     const r = readPad(pad);
     const keys = mode === 'none' ? {} : PAD_KEYS[mode];
+    const long = mode === 'none' ? {} : PAD_LONG[mode] ?? {};
     const pressed = pressedSince(this.padPrev, r.buttons);
+    const prev = this.padPrev;
     this.padPrev = r.buttons;
     if (pressed.length) this.padActive = true;
+    const send = (code: string) => this.pressed.push({ code, char: null, shift: false, direct: true });
+    // buttons with a long code: a tap sends its code when let go, a hold the long code
+    for (const [k, longCode] of Object.entries(long)) {
+      const b = Number(k);
+      const t = this.padHoldTime.get(b);
+      if (r.buttons[b]) {
+        if (t === undefined) this.padHoldTime.set(b, 0);
+        else if (t >= 0 && t + dt >= LONG_PRESS) {
+          this.padHoldTime.set(b, -1);
+          if (longCode) send(longCode);
+        } else if (t >= 0) this.padHoldTime.set(b, t + dt);
+      } else if (t !== undefined) {
+        this.padHoldTime.delete(b);
+        if (t >= 0 && prev[b] && keys[b]) send(keys[b]!);
+      }
+    }
+    for (const b of this.padHoldTime.keys()) if (!(b in long)) this.padHoldTime.delete(b);
     for (const b of pressed) {
       const code = keys[b];
-      if (!code) continue;
+      if (!code || b in long) continue;
       if (code === 'Shift+Tab') this.pressed.push({ code: 'Tab', char: null, shift: true, direct: true });
       else if (code === 'PadA' && this.padPointer && this.mouse) this.clicks.push([...this.mouse]);
       else this.pressed.push({ code: code === 'PadA' ? 'Enter' : code, char: null, shift: false, direct: true });
@@ -169,7 +191,7 @@ export class Input {
       const code = keys[b];
       if (r.buttons[b] && code && PAD_HELD.has(code)) this.padHeld.add(code);
     }
-    if (mode === 'flight') {
+    if (mode === 'flight' || mode === 'wingMenu') {
       this.axes = flightAxes(r);
       for (const code of pedalTaps(this.pedalPrev, this.axes.pedal)) this.pressed.push({ code, char: null, shift: false, direct: true });
       this.pedalPrev = this.axes.pedal;

@@ -1,7 +1,7 @@
 // The AI wingman: a second AH-64A, WOLF 2, flown by code. You choose to take it before the
 // flight (it costs points: scoring.ts). It waits on the pad beside you and lifts when you do.
 //
-// Orders (. then a number, or the pad's menu):
+// Orders (. then a number; on a pad, hold BACK then UP, LEFT, RIGHT, DOWN or Y):
 //   1 FOLLOW ME   holds 320 m off your right side, a little behind and lower; fights only Hinds
 //   2 HOLD HERE   hovers low in the nearest cover and stays there
 //   3 ENGAGE      your lock, or your first stored target: it closes until it sees it and fires

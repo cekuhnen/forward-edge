@@ -46,7 +46,7 @@ import { drawHud } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
-import { collectiveRate, mixAxis, type PadMode } from './gamepad';
+import { collectiveRate, mixAxis, WING_PAD_NAMES, type PadMode } from './gamepad';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
 
 const STEP = 1 / 60;
@@ -203,12 +203,16 @@ export class Game {
 
   /** What the pad's buttons do: fly in the air and on the map, menus on the cards, nothing while typing. */
   padMode(): PadMode {
-    if (this.mode === 'flying' || this.mode === 'map') return 'flight';
+    if (this.mode === 'flying' || this.mode === 'map') return this.wingMenuOpen() ? 'wingMenu' : 'flight';
     if (this.mode === 'challenge') return 'none';
     return 'gameMenu';
   }
 
-  /** A prompt naming the key, or the pad button when the pad is in use. */
+  /** The wingman's order menu is waiting for a number (or a pad button). */
+  private wingMenuOpen(): boolean {
+    return this.combat.wing !== null && this.heli.time - this.wingMenuAt < WING_MENU_TIME;
+  }
+
   /** A prompt naming keys or pad buttons; {Code} in the key form becomes the key bound to that action. */
   private hint(key: string, pad: string): string {
     return this.input.padActive ? pad : withKeys(this.settings.keys, key);
@@ -377,12 +381,13 @@ export class Game {
       if (this.combat.wing && (this.mode === 'flying' || this.mode === 'map')) {
         if (code === 'Period') {
           this.wingMenuAt = this.heli.time;
-          this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${i + 1} ${ORDER_NAMES[o]}`).join(' ')}`);
+          const names = key.direct && this.input.padActive ? WING_PAD_NAMES : WING_ORDERS.map((_, i) => `${i + 1}`);
+          this.radio(`${this.combat.wing.callsign}: ${WING_ORDERS.map((o, i) => `${names[i]} ${ORDER_NAMES[o]}`).join(' ')}`);
           continue;
         }
         // the number keys as they are, whatever the flight actions on them were moved to
         const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(key.code);
-        if (n >= 0 && this.heli.time - this.wingMenuAt < WING_MENU_TIME) {
+        if (n >= 0 && this.wingMenuOpen()) {
           this.wingMenuAt = -99;
           const before = this.combat.alertAt;
           orderWing(this.combat, this.combat.wing, WING_ORDERS[n], this.world);

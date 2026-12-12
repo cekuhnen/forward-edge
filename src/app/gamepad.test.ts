@@ -105,6 +105,33 @@ describe('Input with a pad', () => {
     expect(i.takeKeys()).toEqual([]);
   });
 
+  it('BACK: a tap is the map when let go, a hold the wingman menu', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.BACK])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.1, [pad()]);
+    expect(i.takePressed()).toEqual(['KeyM']);
+    i.poll('flight', 1 / 60, [pad([BTN.BACK])]);
+    i.poll('flight', 0.3, [pad([BTN.BACK])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.3, [pad([BTN.BACK])]);
+    expect(i.takePressed()).toEqual(['Period']);
+    i.poll('flight', 0.3, [pad([BTN.BACK])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]); // no map after the hold
+  });
+
+  it('in the wingman menu the D-pad and Y give the orders and the sticks still fly', () => {
+    const i = input();
+    i.poll('wingMenu', 1 / 60, [pad([BTN.UP], [0, -1, 0, 0])]);
+    expect(i.takePressed()).toEqual(['Digit1']);
+    expect(i.axes.collective).toBeCloseTo(1);
+    i.poll('wingMenu', 1 / 60, [pad([BTN.Y])]);
+    expect(i.takePressed()).toEqual(['Digit5']);
+    i.poll('flight', 1 / 60, [pad([BTN.UP])]);
+    expect(i.takePressed()).toEqual(['KeyR']);
+  });
+
   it('lets go when the pad is unplugged', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.RT], [0, 0, 1, 0])]);

@@ -4,8 +4,8 @@
 //
 // Pure functions only: input.ts reads the pad and keeps the state.
 
-/** What the buttons mean depends on what is on screen. */
-export type PadMode = 'flight' | 'gameMenu' | 'menu' | 'none';
+/** What the buttons mean depends on what is on screen. wingMenu: flying with the wingman's order menu open. */
+export type PadMode = 'flight' | 'wingMenu' | 'gameMenu' | 'menu' | 'none';
 
 /** Shaped stick values, -1 to 1, 0 inside the dead zone. */
 export interface PadAxes {
@@ -45,8 +45,7 @@ export const BTN = {
  * PadWeapon picks the next weapon, PadY is height hold in the air and start-up or shut-down
  * on the ground, PadA is a click where the pad pointer is (or Enter when it is hidden).
  */
-export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, string>>> = {
-  flight: {
+const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.A]: 'KeyC', // chaff
     [BTN.B]: 'KeyF', // flare
     [BTN.X]: 'KeyZ', // hover hold
@@ -63,6 +62,18 @@ export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, s
     [BTN.DOWN]: 'KeyN', // centre screen page
     [BTN.LEFT]: 'KeyQ',
     [BTN.RIGHT]: 'KeyE',
+};
+
+export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, string>>> = {
+  flight: FLIGHT_KEYS,
+  // the wingman's orders (the number keys), for the few seconds the menu is open; the rest still flies
+  wingMenu: {
+    ...FLIGHT_KEYS,
+    [BTN.UP]: 'Digit1', // follow
+    [BTN.LEFT]: 'Digit2', // hold
+    [BTN.RIGHT]: 'Digit3', // engage
+    [BTN.DOWN]: 'Digit4', // hunt
+    [BTN.Y]: 'Digit5', // return to base
   },
   // the pause card, damage report, after-landing menu and result inside a flight
   gameMenu: {
@@ -87,6 +98,21 @@ export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, s
     [BTN.RIGHT]: 'ArrowRight',
   },
 };
+
+/** The wingman menu's pad buttons, in order (1 to 5), for the prompt on the radio. */
+export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
+
+/**
+ * Buttons that do something else when held: the long code goes out once the button has been
+ * down LONG_PRESS seconds, the button's usual code only when it is let go sooner.
+ */
+export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
+  flight: { [BTN.BACK]: 'Period' }, // hold BACK: the wingman's orders (a tap is the sector map)
+  wingMenu: { [BTN.BACK]: 'Period' },
+};
+
+/** Seconds a button is held for its long code. */
+export const LONG_PRESS = 0.5;
 
 /** Buttons whose key stays held while the button is down (the rest are presses only). */
 export const PAD_HELD = new Set(['Space']);
