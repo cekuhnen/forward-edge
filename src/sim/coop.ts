@@ -11,7 +11,7 @@
 //
 // Pure simulation: no three.js, no DOM.
 
-import type { CombatSound } from './combat';
+import type { Blast, CombatEvent, CombatSound, Missile, Round, Shell } from './combat';
 import type { FrameId } from './airframe';
 import type { Seeker } from './units';
 import type { Vec3 } from './vec';
@@ -78,10 +78,33 @@ export interface Coop {
   hits: MateHit[];
   /** Host: units that died this step, to send to the guest. */
   deaths: number[];
+  /** What the other computer is showing: its pilot's weapons and the enemy fire at them. */
+  ghosts: Ghosts;
+  /** Our weapon sounds this frame, for the other player to hear. */
+  heard: CombatEvent[];
+}
+
+/**
+ * The other player's shots, missiles and bursts, and the enemy fire at them: drawn only. Each
+ * computer judges the hits of what it flies itself (its own weapons, the fire aimed at it).
+ */
+export interface Ghosts {
+  rounds: Round[];
+  enemyRounds: Round[];
+  shells: Shell[];
+  missiles: Missile[];
+  enemyMissiles: { p: Vec3; v: Vec3 }[];
+  blasts: Blast[];
+  /** Seconds since the last picture of the flying things. */
+  age: number;
+}
+
+export function emptyGhosts(): Ghosts {
+  return { rounds: [], enemyRounds: [], shells: [], missiles: [], enemyMissiles: [], blasts: [], age: 0 };
 }
 
 export function createCoop(role: 'host' | 'guest'): Coop {
-  return { role, mates: [], fire: [], hits: [], deaths: [] };
+  return { role, mates: [], fire: [], hits: [], deaths: [], ghosts: emptyGhosts(), heard: [] };
 }
 
 export function newMate(name: string, units: number): Mate {

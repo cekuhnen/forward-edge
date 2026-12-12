@@ -134,6 +134,61 @@ describe('co-op flight', () => {
     expect(s.guest.c.units[0].alive).toBe(false);
   });
 
+  it('a pause on one side pauses the other, and either side continues both', () => {
+    const s = pair([['truck', 0, -3000]], [0, 40, 0], [500, 60, 200]);
+    s.guest.flight.setPause(true);
+    expect(s.host.flight.matePaused).toBe(true);
+    expect(s.host.flight.pauses).toEqual([true]);
+    // the host continues: the guest's game hears it, and nobody is paused any more
+    s.host.flight.setPause(false);
+    expect(s.host.flight.matePaused).toBe(false);
+    expect(s.guest.flight.pauses).toEqual([false]);
+    expect(s.guest.flight.matePaused).toBe(false);
+  });
+
+  it('while paused the other helicopter stays put between reports', () => {
+    const s = pair([['truck', 0, -3000]], [0, 40, 0], [500, 60, 200]);
+    s.guest.h.vx = 30;
+    run(s, 0.1);
+    const mate = s.host.flight.mate!.h;
+    const x = mate.x;
+    for (let i = 0; i < 30; i++) s.host.flight.step(DT, s.host.h, true);
+    expect(mate.x).toBe(x);
+  });
+
+  it('a pause from a player who then leaves does not hold the other', () => {
+    const s = pair([['truck', 0, -3000]], [0, 40, 0], [500, 60, 200]);
+    s.guest.flight.setPause(true);
+    s.guest.flight.leave('left');
+    expect(s.host.flight.over).toBe(true);
+    expect(s.host.flight.matePaused).toBe(false);
+  });
+
+  it("each side sees the other's missiles, the flak at them and the bursts, but a kill blows up only once", () => {
+    const s = pair([['truck', 0, -3000]], [0, 40, 0], [500, 60, 200]);
+    const g = s.guest.c;
+    g.missiles.push({ kind: 'hellfire', p: [500, 60, 190], v: [0, 0, -300], life: 20, travelled: 0, trail: 0 });
+    g.shells.push({ p: [500, 80, 0], v: [0, 200, 300], fuse: 5 });
+    g.blasts.push({ kind: 'flak', p: [520, 90, 210], age: 0, life: 4 }, { kind: 'kill', p: [0, 2, -3000], age: 0, life: 2.5 });
+    s.guest.flight.heard([{ sound: 'hellfire', p: [500, 62, 200] }, { sound: 'explosion', p: [0, 2, -3000] }]);
+    run(s, 0.15);
+    const gh = s.host.c.coop!.ghosts;
+    expect(gh.missiles.map((m) => m.kind)).toEqual(['hellfire']);
+    expect(gh.missiles[0].p[2]).toBeLessThan(190);
+    expect(gh.shells.length).toBe(1);
+    // the flak burst and the Hellfire's smoke trail go across; the kill does not
+    const kinds = gh.blasts.map((b) => b.kind);
+    expect(kinds).toContain('flak');
+    expect(kinds).toContain('smoke');
+    expect(kinds).not.toContain('kill');
+    expect(s.host.flight.sounds.map((e) => e.sound)).toEqual(['hellfire']);
+    // nothing new: the picture goes stale and the flying things go
+    g.missiles.length = 0;
+    g.shells.length = 0;
+    run(s, 0.5);
+    expect(gh.missiles.length + gh.shells.length).toBe(0);
+  });
+
   it('when the host leaves, the guest fights on alone', () => {
     const s = pair([['zsu', 0, -1200]], [0, 40, 9000], [0, 40, 0]);
     s.host.flight.leave('landed');

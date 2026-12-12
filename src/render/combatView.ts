@@ -615,6 +615,9 @@ export class CombatView {
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
   sync(c: Combat, eye: THREE.Vector3) {
+    // co-op: the other pilot's shots, missiles and bursts, and the enemy fire at them, drawn with ours
+    const gh = c.coop?.ghosts;
+    const both = <T,>(mine: T[], theirs: T[] | undefined): T[] => (theirs?.length ? mine.concat(theirs) : mine);
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
     this.syncScout(c);
     this.syncWing(c);
@@ -662,7 +665,7 @@ export class CombatView {
 
     const look = new THREE.Vector3();
     this.tracers.begin();
-    for (const r of c.rounds) {
+    for (const r of both(c.rounds, gh?.rounds)) {
       const m = this.tracers.next();
       m.position.set(r.p[0], r.p[1], r.p[2]);
       m.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
@@ -671,7 +674,7 @@ export class CombatView {
 
     this.enemyTracers.begin();
     this.enemyGlow.begin();
-    for (const r of c.enemyRounds) {
+    for (const r of both(c.enemyRounds, gh?.enemyRounds)) {
       if (r.dark) continue;
       // the burning tracer: still a point of light far off and coming straight at you
       const streak = this.enemyGlow.next();
@@ -697,7 +700,7 @@ export class CombatView {
       flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.6, eye.distanceTo(flash.position) * TRACER_SIZE)) * (1 + 0.35 * Math.sin(c.time * 70)));
     });
     // 57 mm shells: one bright tracer each, and a big flash at the gun as it leaves
-    for (const sh of c.shells) {
+    for (const sh of both(c.shells, gh?.shells)) {
       const dot = this.enemyGlow.next();
       dot.position.set(sh.p[0], sh.p[1], sh.p[2]);
       dot.scale.setScalar(Math.min(2.4, Math.max(0.3, eye.distanceTo(dot.position) * SHELL_SIZE)));
@@ -715,7 +718,7 @@ export class CombatView {
 
     this.enemyMissiles.begin();
     this.flames.begin();
-    for (const ms of c.enemyMissiles) {
+    for (const ms of both<{ p: number[]; v: number[] }>(c.enemyMissiles, gh?.enemyMissiles)) {
       const m = this.enemyMissiles.next();
       m.position.set(ms.p[0], ms.p[1], ms.p[2]);
       m.lookAt(look.set(ms.p[0] + ms.v[0], ms.p[1] + ms.v[1], ms.p[2] + ms.v[2]));
@@ -729,7 +732,7 @@ export class CombatView {
     this.missiles.begin();
     this.hellfires.begin();
     this.hellGlow.begin();
-    for (const ms of c.missiles) {
+    for (const ms of both(c.missiles, gh?.missiles)) {
       const m = ms.kind === 'hellfire' ? this.hellfires.next() : this.missiles.next();
       m.position.set(ms.p[0], ms.p[1], ms.p[2]);
       m.lookAt(look.set(ms.p[0] + ms.v[0], ms.p[1] + ms.v[1], ms.p[2] + ms.v[2]));
@@ -748,7 +751,7 @@ export class CombatView {
     this.blasts.begin();
     const col = new THREE.Color();
     const end = new THREE.Color();
-    for (const b of c.blasts) {
+    for (const b of both(c.blasts, gh?.blasts)) {
       const s = BLAST_STYLE[b.kind];
       const t = b.age / b.life;
       const m = this.blasts.next();

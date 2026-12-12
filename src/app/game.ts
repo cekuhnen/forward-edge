@@ -124,6 +124,8 @@ export class Game {
   private heli!: Heli;
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
+  /** Co-op: the other pilot paused the flight (their name), or null when you did. */
+  private pausedBy: string | null = null;
   /** The pause card's page: keys for flying, for combat, then the spotters. */
   private pausePage = 0;
   private look: -1 | 0 | 1 = 0;
@@ -482,7 +484,7 @@ export class Game {
       }
       switch (this.mode) {
         case 'paused':
-          if (code === 'KeyP' || code === 'Escape') this.mode = this.pausedFrom;
+          if (code === 'KeyP' || code === 'Escape') this.resume();
           else if (code === 'KeyF') this.settings.realisticFlight = !this.settings.realisticFlight;
           else if (code === 'KeyG') this.settings.realisticLanding = !this.settings.realisticLanding;
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
@@ -507,7 +509,11 @@ export class Game {
           break;
         case 'damage':
           if (code === 'KeyI' || code === 'Escape' || code === 'Enter' || code === 'Space') this.mode = this.pausedFrom;
-          else if (code === 'KeyP') this.mode = 'paused';
+          else if (code === 'KeyP') {
+            this.mode = 'paused';
+            this.pausedBy = null;
+            this.coopFlight?.setPause(true);
+          }
           break;
         case 'landed':
           if (this.landedKey(code)) return;
@@ -637,10 +643,40 @@ export class Game {
     this.onDone(this.report());
   }
 
-  private pause() {
+  /** Pause: in co-op the other pilot's game pauses too, unless it was they who paused (`by`). */
+  private pause(by: string | null = null) {
     this.pausedFrom = this.mode;
     this.mode = 'paused';
     this.pausePage = this.input.padActive ? PAD_PAGE : 0;
+    this.pausedBy = by;
+    if (!by) this.coopFlight?.setPause(true);
+  }
+
+  /** Continue: in co-op, for both pilots, whoever paused. */
+  private resume() {
+    this.mode = this.pausedFrom;
+    this.pausedBy = null;
+    this.coopFlight?.setPause(false);
+  }
+
+  /** Co-op: the other pilot paused or continued the flight. */
+  private matePause(on: boolean) {
+    const name = this.coopFlight?.mateName ?? '';
+    // a pause while you are busy (damage page, landing) takes hold when you get back to flying: see update()
+    if (on && (this.mode === 'flying' || this.mode === 'map')) this.pause(name);
+    if (!on && this.mode === 'paused') {
+      this.mode = this.pausedFrom;
+      this.pausedBy = null;
+      this.radio(`${name} CONTINUED`);
+    }
+  }
+
+  /** The line under the pause card in co-op. */
+  private coopPauseLine(): string | undefined {
+    const f = this.coopFlight;
+    if (!f) return undefined;
+    if (f.over) return this.pausedBy ? `${this.pausedBy} HAS LEFT THE FLIGHT` : undefined;
+    return this.pausedBy ? `PAUSED BY ${this.pausedBy}. P CONTINUES FOR BOTH` : `${f.mateName} IS PAUSED TOO`;
   }
 
   /** The systems damage page in flight, with the sim held still until it is closed. */
@@ -692,6 +728,12 @@ export class Game {
     if (!this.coop?.open) f.end('lost');
     for (const m of this.coop?.takeFlight() ?? []) if (!f.over) f.handle(m, this.heli);
     for (const line of f.radio.splice(0)) this.radio(line);
+    for (const on of f.pauses.splice(0)) this.matePause(on);
+    // the other pilot's guns, rockets and Hellfires, as loud as they are near
+    const h = this.heli;
+    for (const e of f.sounds.splice(0)) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
+    // their pause, waiting for you to close the damage page or leave the landing menu
+    if (f.matePaused && !f.over && (this.mode === 'flying' || this.mode === 'map')) this.pause(f.mateName);
   }
 
   /** Co-op: the other player's Apache on the sector map, drawn as a wingman is. */
@@ -702,7 +744,7 @@ export class Game {
 
   /** Co-op traffic out, after the frame's steps. */
   private coopOut(dt: number) {
-    this.coopFlight?.step(dt, this.heli);
+    this.coopFlight?.step(dt, this.heli, this.mode === 'paused');
   }
 
   /** Co-op: this flight is over; the other player fights on alone. */
@@ -1067,6 +1109,7 @@ export class Game {
     const h = this.heli;
     this.record(storesBefore, aliveBefore);
     for (const e of this.combat.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
+    this.coopFlight?.heard(this.combat.events);
     if (this.combat.hitAt !== hitBefore) this.flash = Math.max(this.flash, 0.45);
     if (this.combat.alertAt !== alertBefore) this.radio(this.combat.alert);
   }
@@ -1290,7 +1333,7 @@ export class Game {
       }
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
-    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak(), keys: this.settings.keys });
+    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage, radio: this.radioLog.map((r) => ({ time: clockTime(r.t), msg: r.msg })), canSpeak: canSpeak(), keys: this.settings.keys, coop: this.coopPauseLine() });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';

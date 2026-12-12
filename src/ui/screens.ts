@@ -138,6 +138,8 @@ export interface PauseInfo {
   canSpeak?: boolean;
   /** Keys moved from their defaults: the pages name the keys in use. */
   keys?: Bindings;
+  /** Co-op: a line under the card on who paused, or that the other pilot left. */
+  coop?: string;
 }
 
 /** The keys of a line as they are now: the printed form until one of them is moved. */
@@ -225,6 +227,12 @@ export function pauseTaps(page: number, canSpeak = true): { x: number; y: number
 
 export function drawPause(g: Gfx, p: PauseInfo) {
   cardBox(g, 20, 8, 280, CARD_H);
+  if (p.coop) {
+    // under the card, on every page
+    const w = textWidth(p.coop) + 12;
+    g.rect(160 - w / 2, 8 + CARD_H + 5, w, 11, 'rgba(0,0,0,0.75)');
+    g.text(p.coop, 160, 8 + CARD_H + 7, PAL.yellow, undefined, 'center');
+  }
   if ((p.page ?? 0) === RADIO_PAGE) {
     drawRadio(g, p);
     return;
