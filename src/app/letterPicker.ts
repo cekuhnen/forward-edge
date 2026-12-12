@@ -5,6 +5,7 @@
 
 import type { Gfx } from '../ui/gfx';
 import type { Hits } from '../ui/widgets';
+import { touchOnly } from './orientation';
 
 /** Cells that are not a letter. */
 export const SPACE = 'SPC', DELETE = 'DEL', DONE = 'OK';
@@ -106,5 +107,5 @@ export interface PickerColours {
 
 /** Should the picker be on screen: a pad is in use, or the device is touch only. */
 export function wantPicker(padActive: boolean): boolean {
-  return padActive || (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
+  return padActive || touchOnly();
 }

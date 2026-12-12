@@ -75,6 +75,10 @@ Every flight key can be moved: open **KEYS** from the summary page (K) or from t
 
 **Sidestep.** In Realistic flight, bank left or right from a hover and the helicopter slides sideways while the nose stays put. Use it to peek out around a hilltop, fire, and slip back into cover. Level the cyclic and bank briefly the other way to stop the slide. In Easy flight, left and right always make a banked turn.
 
+### On an iPad
+
+Open the game in Safari, tap Share, then **Add to Home Screen**. From the home screen it opens full screen, without Safari's bars, and fills the iPad's 4:3 screen in landscape. Held upright, it waits behind a card until you turn it sideways. A Bluetooth controller (Xbox, PlayStation and others) flies it, and the letter grid types names and countersigns without a keyboard.
+
 ## Spotters
 
 Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.

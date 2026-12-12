@@ -19,6 +19,7 @@ import { hush } from './voice';
 import { KeysScreen } from './keysScreen';
 import { applyFront, newFront, type Front } from '../sim/front';
 import { drawPadPointer } from '../ui/widgets';
+import { drawTurnCard, needsTurn, touchOnly } from './orientation';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
 import { createCombat } from '../sim/combat';
@@ -64,6 +65,8 @@ export class App {
   readonly roster: Roster;
   private screen: Screen;
   private last = 0;
+  /** Time the turn-sideways card has been up, for its little animation. */
+  private turnClock = 0;
   /** The mission being prepared or flown. */
   mission: Mission | null = null;
   loadout: Loadout = { ...DEFAULT_LOADOUT };
@@ -173,10 +176,19 @@ export class App {
       this.last = t;
       const input = this.ctx.input;
       input.poll(this.screen.padMode?.() ?? 'menu', dt);
-      this.screen.update(dt);
+      // a tablet held upright: everything waits (and hears nothing) until it is turned
+      const upright = needsTurn(window.innerWidth, window.innerHeight, touchOnly());
+      if (upright) {
+        input.takeKeys();
+        input.takeClicks();
+        this.ctx.sound.update(null);
+        this.ctx.sound.warning(false);
+        this.turnClock += dt;
+      } else this.screen.update(dt);
       input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
-      if (input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
+      if (upright) drawTurnCard(this.ctx.display.gfx, this.turnClock);
+      else if (input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
