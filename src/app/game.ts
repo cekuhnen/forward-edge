@@ -1175,7 +1175,11 @@ export class Game {
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
       } : this.mapMate());
-      if (this.input.touchActive) drawTouch(mg, this.input.touch);
+      if (this.input.touchActive) {
+        // the wingman's buttons follow its menu here too
+        this.input.touch.extras = this.touchExtras();
+        drawTouch(mg, this.input.touch);
+      }
       return;
     }
     const hud = this.settings.hud;
