@@ -5,7 +5,7 @@
 import { PAL } from '../render/palette';
 import { CELL, HALF, SECTOR, gridRef, type World } from '../sim/terrain';
 import { Gfx, H, W } from './gfx';
-import { drawBaseLabels, drawCross, drawHeliSprite, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
+import { drawBaseLabels, drawCross, drawHeliSprite, drawMapShots, type MapShot, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
 
 /** One cell is 18 by 15 logical pixels, which is square on the 4:3 screen. */
 const CELL_W = 18;
@@ -115,6 +115,8 @@ export interface SectorPage {
   team?: MapTeam;
   /** The wingman's Apache. */
   wing?: MapWing;
+  /** Co-op: the other player's missiles in flight. */
+  shots?: MapShot[];
   /** In place of the troop legend (the replay's marks). */
   legend?: LegendItem[];
   /** Drawn over the map before the helicopter (the replay's track and marks). */
@@ -209,6 +211,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     if (p.wing.lost) drawCross(g, wx, wy, 3, '#70b0ff');
     else drawHeliSprite(g, wx, wy, p.wing.heading, '#70b0ff', 9, p.clock);
   }
+  if (p.shots?.length) drawMapShots(g, v, p.shots, '#70b0ff', p.clock);
   // the turning rotor is enough to find the helicopter, so it stays on screen
   if (p.heli) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);

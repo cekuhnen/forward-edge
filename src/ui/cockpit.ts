@@ -16,7 +16,8 @@ import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
-import { drawCross, drawHeliSprite, drawTerrainMap, drawTroops, toScreen, type MapTroop } from './mapdraw';
+import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
+import type { MapWing } from './sectormap';
 
 export { VIEW_CENTRE_Y };
 
@@ -111,6 +112,9 @@ export interface CockpitState {
   pullUp?: boolean;
   /** Troop marks for the map page. */
   troops?: MapTroop[];
+  /** Co-op: the other helicopter and its missiles, for the map page. */
+  mate?: MapWing;
+  mateShots?: MapShot[];
   /** Fourteen systems in lamp order: 0 OK, 1 damaged, 2 destroyed. */
   damage: SystemState[];
   threats: Blip[];
@@ -440,6 +444,13 @@ function drawMfd(g: Gfx, s: CockpitState) {
     g.clip(r.x, r.y, r.w, r.h, () => {
       const [ix, iy] = toScreen(v, s.insX, s.insZ);
       drawCross(g, ix, iy, 3, PAL.red);
+      // co-op: the other helicopter, and its missiles on their way
+      if (s.mate) {
+        const [ox, oy] = toScreen(v, s.mate.x, s.mate.z);
+        if (s.mate.lost) drawCross(g, ox, oy, 2, '#70b0ff');
+        else drawHeliSprite(g, ox, oy, s.mate.heading, '#70b0ff', Math.min(16, Math.max(5, 32 / Math.sqrt(s.mapScale))), s.clock);
+      }
+      if (s.mateShots?.length) drawMapShots(g, v, s.mateShots, '#70b0ff', s.clock);
       // the helicopter grows as the map zooms in: about 22 px long at 4 m per pixel, 6 at 60
       const len = Math.min(22, Math.max(6, 44 / Math.sqrt(s.mapScale)));
       const mx = r.x + r.w / 2, my = r.y + r.h / 2;

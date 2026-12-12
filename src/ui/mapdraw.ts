@@ -199,6 +199,32 @@ export function drawHeliSprite(g: Gfx, x: number, y: number, heading: number, co
   for (const a of [0, 90]) g.line(...p(spin + a, 0.42), ...p(spin + a + 180, 0.42), color, w);
 }
 
+/** A missile in flight on a map: where it is now and how fast it goes (m/s), seen from above. */
+export interface MapShot {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+}
+
+/**
+ * Missiles on a map: a bright head with a short trail behind it, the way it came, so the
+ * direction shows at any zoom. They blink, like everything that moves fast on the maps.
+ */
+export function drawMapShots(g: Gfx, v: MapView, shots: MapShot[], color: string, clock: number) {
+  const on = Math.floor(clock * 6) % 2 === 0;
+  for (const s of shots) {
+    const [x, y] = toScreen(v, s.x, s.z);
+    // the trail: a second and a half of its path, never shorter than three pixels
+    const speed = Math.hypot(s.vx, s.vz) || 1;
+    const back = Math.max(3, (speed * 1.5) / v.scale);
+    const tx = x - (s.vx / speed) * back, ty = y - (s.vz / speed) * (back / PIXEL_ASPECT);
+    g.line(tx + 0.5, ty + 0.5, x + 0.5, y + 0.5, PAL.black, 1);
+    g.line(tx, ty, x, y, color, 0.8);
+    g.rect(x - 1, y - 1, 2, 2, on ? PAL.white : color);
+  }
+}
+
 export function drawCross(g: Gfx, x: number, y: number, r: number, color: string) {
   g.line(x - r, y, x + r, y, color, 1);
   g.line(x, y - r, x, y + r, color, 1);

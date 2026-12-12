@@ -742,6 +742,11 @@ export class Game {
     return m && m.age < MATE_TIMEOUT ? { x: m.h.x, z: m.h.z, heading: m.h.heading, lost: m.h.crashed } : undefined;
   }
 
+  /** Co-op: the other player's missiles in flight, for the maps. */
+  private mateShots() {
+    return (this.combat.coop?.ghosts.missiles ?? []).map((m) => ({ x: m.p[0], z: m.p[2], vx: m.v[0], vz: m.v[2] }));
+  }
+
   /** Co-op traffic out, after the frame's steps. */
   private coopOut(dt: number) {
     this.coopFlight?.step(dt, this.heli, this.mode === 'paused');
@@ -1224,7 +1229,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt });
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots());
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
@@ -1303,6 +1308,8 @@ export class Game {
       masked: masked(this.combat, h),
       pullUp: terrainWarning(this.world, h),
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
+      mate: this.crtMode === 'map' ? this.mapMate() : undefined,
+      mateShots: this.crtMode === 'map' ? this.mateShots() : undefined,
       damage: this.combat.damage.systems,
       threats: threatPicture(this.combat, h),
       warnings: this.warnings(),

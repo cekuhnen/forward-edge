@@ -121,8 +121,8 @@ export class CoopScreen extends Menu {
   private drawChoice(g: Gfx, error: string) {
     let y = 26;
     y += g.rich('Two pilots, two computers, one battle. Fly two {blue:AH-64A Apaches}, or a hunter-killer team: the {blue:OH-58D Kiowa} scouts and lases, the Apache shoots. The enemy shoots at both of you.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
-    y += g.rich('One {blue:hosts}: the game gives a four-letter code to send to the friend by chat or phone. The other {blue:joins} with the code. The host chooses the mission; the friend gets the same orders.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
-    y += g.rich('The code goes through a free public service (PeerJS) that introduces the two browsers; after that they talk directly.', 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 8;
+    y += g.rich('One {blue:hosts}: the game gives a four-letter code to send to the friend by chat or phone. The other {blue:joins} with the code. The host chooses the mission, and the friend gets the same orders.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    y += g.rich('The code goes through PeerJS, a free public service that introduces the two browsers. After that they talk directly.', 14, y, W - 28, P.text, PAPER_COLORS, 'small') + 8;
     if (error) {
       g.text(error, W / 2, y, P.red, 'bold', 'center');
       y += 12;
