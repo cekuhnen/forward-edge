@@ -5,7 +5,8 @@
 // with time to spare, the straight route to it passes no live enemy air defence, nobody has seen
 // you for half a minute, you have fuel and something to shoot a Hind with.
 //
-// - Decided at take-off (flash.ts): a fifth of flights (two fifths without zones), due 5 to 15 minutes of flying in; if the
+// - Decided at take-off (flash.ts): 40% of flights get flash traffic, a third of those the raid
+//   (all of them without zones), due 5 to 15 minutes of flying in; if the
 //   rules don't hold, HQ tries again every 30 s for 10 minutes, then drops it.
 // - Two Hinds appear 3.2 km north of the base and fly in (about 45 s), then make rocket and gun
 //   runs over it: in to 400 m, out for 8 s, round again (enemy.ts flies them, `raidHeading`).

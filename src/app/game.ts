@@ -53,6 +53,7 @@ import { flashKind, type FlashNews } from '../sim/flash';
 import { orbatAfter, type Orbat } from '../sim/orbat';
 import { enemySide } from '../sim/war';
 import { flightStyle, type FlightStyle } from '../sim/learn';
+import { createSearch, searchCircle, searchPass, stepSearch, type Search } from '../sim/search';
 import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp } from '../sim/math';
@@ -193,6 +194,7 @@ export class Game {
   /** Flash traffic (flash.ts): the Hind raid on one of our bases (raid.ts), or the dig-in race (digin.ts). */
   private raid: Raid | null = null;
   private digIn: DigIn | null = null;
+  private search: Search | null = null;
   private inspect = false;
   private serviceNote = '';
   /** What HQ heard the enemy doing while we were on the ground (onpad.ts). */
@@ -362,7 +364,7 @@ export class Game {
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
-      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten',
+      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten',
       dugIn: this.digIn?.state === 'dug' ? [this.digIn.at] : [],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
@@ -431,6 +433,7 @@ export class Game {
     const flash = flashKind(this.mission.seed, !!this.world.war);
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
+    this.search = createSearch(this.mission.seed, flash === 'search');
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -740,7 +743,7 @@ export class Game {
       this.unitsSeen = c.unitsVersion;
     }
     // flash traffic goes on meanwhile; how it ended is HQ's word on the landed page
-    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60)]) {
+    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60), this.search && searchPass(this.search, c, this.world, minutes * 60)]) {
       if (!n) continue;
       this.flashNews(n);
       if (n.radio.length) this.intel = n.radio[n.radio.length - 1];
@@ -1200,6 +1203,7 @@ export class Game {
     const allowed = !this.training && !this.coopFlight;
     if (this.raid) this.flashNews(stepRaid(this.raid, this.combat, this.world, h, fuel, STEP, allowed));
     if (this.digIn) this.flashNews(stepDigIn(this.digIn, this.combat, this.world, h, fuel, STEP, allowed));
+    if (this.search) this.flashNews(stepSearch(this.search, this.combat, this.world, h, fuel, STEP, allowed));
   }
 
   private flashNews(n: FlashNews) {
@@ -1381,6 +1385,8 @@ export class Game {
     const place = d ? `${d.on.split(' ')[0].toLowerCase()} ${d.name}` : '';
     if (d?.state === 'beaten') lines.push(`{blue:You stopped the column before it dug in ${place}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (d?.state === 'dug') lines.push(`{red:The enemy dug in ${place}.}`);
+    if (this.search?.state === 'beaten') lines.push(`{blue:You hunted down the raiders: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (this.search?.state === 'escaped') lines.push('{red:The raiders got back to their lines.}');
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.coopLeave(this.combat.downed || crashed ? 'down' : 'landed');
@@ -1411,7 +1417,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route);
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search));
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();

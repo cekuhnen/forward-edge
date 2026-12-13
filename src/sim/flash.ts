@@ -10,9 +10,8 @@ import type { Heli } from './flight';
 import type { MarkKind } from './flightlog';
 import { rng } from './math';
 
-/** Share of flights that get flash traffic, and of those, the share that get the Hind raid. */
+/** Share of flights that get flash traffic; with zones, a third each the raid, the dig-in race and search and destroy. */
 export const FLASH_CHANCE = 0.4;
-export const RAID_SHARE = 0.5;
 /** Due after this much flying (seconds airborne), plus up to FLASH_DUE_SPREAD more. */
 export const FLASH_DUE = 300;
 export const FLASH_DUE_SPREAD = 600;
@@ -24,7 +23,8 @@ export const FLASH_QUIET = 30;
 /** At least this share of a full fuel load. */
 export const FLASH_FUEL = 1 / 3;
 
-export type FlashKind = 'raid' | 'digin';
+export type FlashKind = 'raid' | 'digin' | 'search';
+const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search'];
 
 /** What one step of flash traffic brings: radio lines, sounds, replay marks, and the INS to set or put back. */
 export interface FlashNews {
@@ -41,7 +41,8 @@ export const noNews = (): FlashNews => ({ radio: [], events: [], marks: [] });
 export function flashKind(seed: number, war: boolean): FlashKind | null {
   const r = rng(seed * 31 + 11);
   if (r() >= FLASH_CHANCE) return null;
-  return !war || r() < RAID_SHARE ? 'raid' : 'digin';
+  const k = WITH_ZONES[Math.min(WITH_ZONES.length - 1, Math.floor(r() * WITH_ZONES.length))];
+  return war ? k : 'raid';
 }
 
 /** When HQ calls it: seconds airborne so far, when it is due, the next try, and seconds unseen. */

@@ -10,7 +10,7 @@ import { drawAirframeUnder } from './art/apache';
 import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
-import { drawRoute, type MapShot, type MapTroop } from './mapdraw';
+import { drawRoute, drawSearch, type MapSearch, type MapShot, type MapTroop } from './mapdraw';
 import { drawSectorPage, sectorView, type MapObjective, type MapTeam, type MapWing } from './sectormap';
 import { keyFor, keyName, type Bindings } from '../app/keybinds';
 import { textWidth, wrapText } from './font';
@@ -27,11 +27,14 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[]) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
-    // a ground mission's column route (troops.ts)
-    overlay: route ? (gg, v) => drawRoute(gg, v, route) : undefined,
+    // a ground mission's column route (troops.ts), and the raiders' circle (search.ts)
+    overlay: route || search ? (gg, v) => {
+      if (route) drawRoute(gg, v, route);
+      if (search) drawSearch(gg, v, search);
+    } : undefined,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },
     note: accelerated ? 'TIME X2' : 'STILL FLYING',

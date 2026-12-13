@@ -154,6 +154,8 @@ export interface Unit {
   killer?: 'wing' | 'mate' | 'troops';
   /** Came with a reinforcement convoy (onpad.ts): not part of any objective. */
   convoy?: boolean;
+  /** Raiders being hunted (search.ts): not on the maps, HQ only gives a circle. */
+  hunted?: boolean;
   /** One of our own troops (troops.ts): a position, the battery, or a mission's column. */
   troop?: Troop;
   /** How it was destroyed, when you did it (learn.ts): the weapon, and how far off you were, metres. */

@@ -259,8 +259,8 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
   const out: MapTroop[] = [];
   const groups = new Map<number, Unit[]>();
   for (const u of units) {
-    // observation posts are hidden: intelligence does not know where they are
-    if (!u.alive || u.air || u.post || u.ambush || !SYMBOL_OF[u.kind]) continue;
+    // observation posts and hunted raiders (search.ts) are hidden: intelligence does not know where they are
+    if (!u.alive || u.air || u.post || u.hunted || u.ambush || !SYMBOL_OF[u.kind]) continue;
     // a base's own gun on its own; our troops (troops.ts) by position, as the enemy's groups
     if (!u.enemy && !u.troop) {
       out.push({ x: u.x, z: u.z, symbols: [SYMBOL_OF[u.kind]!], friendly: true });
@@ -297,6 +297,29 @@ export function drawRoute(g: Gfx, v: MapView, route: XZ[]) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** HQ's latest circle round the raiders (search.ts): where they were, metres across, and seconds old. */
+export interface MapSearch {
+  x: number;
+  z: number;
+  r: number;
+  age: number;
+}
+
+const SEARCH_AMBER = '#ffb020';
+
+/** Search and destroy: the circle, amber and dashed over a dark one, lightly filled, with RAIDERS and its age. */
+export function drawSearch(g: Gfx, v: MapView, s: MapSearch) {
+  const [x, y] = toScreen(v, s.x, s.z);
+  const r = s.r / v.scale;
+  const ctx = g.ctx;
+  ctx.save();
+  g.circle(x, y, r, 'rgba(255,176,32,0.12)', 'rgba(0,0,0,0.6)', 2.2);
+  ctx.setLineDash([3, 2]);
+  g.circle(x, y, r, undefined, SEARCH_AMBER, 1);
+  ctx.restore();
+  g.text(`RAIDERS ${Math.floor(s.age)}S`, x, y - r / PIXEL_ASPECT - 6, SEARCH_AMBER, 'small', 'center');
 }
 
 /** One symbol about 5 pixels across, centred on (x, y). */
