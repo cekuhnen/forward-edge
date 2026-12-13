@@ -301,6 +301,7 @@ export class Game {
       yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen(),
       // co-op: one clock for both, so no X2
       fast: this.coopFlight ? null : this.accelerated,
+      nightVision: this.night ? this.settings.nightVision : null,
       irJam: this.combat.irJam, radarJam: this.combat.radarJam,
     };
   }
@@ -599,7 +600,7 @@ export class Game {
       if (code === 'KeyY') {
         this.settings.nightVision = !this.settings.nightVision;
         this.save();
-        if (this.night) this.radio(this.settings.nightVision ? 'NIGHT VISION ON' : 'NIGHT VISION OFF. {KeyY} TURNS IT ON');
+        if (this.night) this.radio(this.settings.nightVision ? 'NIGHT VISION ON' : this.hint('NIGHT VISION OFF. {KeyY} TURNS IT ON', 'NIGHT VISION OFF. HOLD DOWN TURNS IT ON', 'NIGHT VISION OFF. NVG TURNS IT ON'));
         continue;
       }
       if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {

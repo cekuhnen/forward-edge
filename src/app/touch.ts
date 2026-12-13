@@ -63,6 +63,8 @@ export interface TouchExtras {
   wingMenu?: boolean;
   /** Fast time is on (X2 lit) or off; null or left out for no X2 (co-op: one clock for both). */
   fast?: boolean | null;
+  /** A night flight: NVG is up, lit while night vision is on. Left out by day. */
+  nightVision?: boolean | null;
   /** The jammers that are on (their buttons lit). */
   irJam?: boolean;
   radarJam?: boolean;
@@ -96,6 +98,15 @@ function fastButton(x: TouchExtras): TouchButton[] {
   return [{ id: 'fast', label: 'X2', code: 'Equal', box: { x: 204, y: 2, w: 24, h: 12 }, lit: x.fast }];
 }
 
+/**
+ * NVG, night vision on or off, on the top row left of X2: in flight by night only. It steps aside
+ * for the wingman's orders as X2 does.
+ */
+function nightButton(x: TouchExtras): TouchButton[] {
+  if (x.nightVision == null || x.wingMenu) return [];
+  return [{ id: 'nvg', label: 'NVG', code: 'KeyY', box: { x: 176, y: 2, w: 24, h: 12 }, lit: x.nightVision }];
+}
+
 /** The buttons for a mode, with the game's labels. */
 export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
   if (!mode) return [];
@@ -108,6 +119,7 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     ...top,
     ...wingButtons(x),
     ...fastButton(x),
+    ...nightButton(x),
     { id: 'lookL', label: 'LOOK L', code: 'KeyQ', box: { x: 230, y: 2, w: 30, h: 12 } },
     { id: 'ahead', label: 'FWD', code: 'KeyR', box: { x: 262, y: 2, w: 22, h: 12 } },
     { id: 'lookR', label: 'LOOK R', code: 'KeyE', box: { x: 286, y: 2, w: 32, h: 12 } },

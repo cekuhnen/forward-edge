@@ -176,6 +176,23 @@ describe('Input with a pad', () => {
     }
   });
 
+  it('D-pad DOWN: a tap turns the page when let go, a hold night vision; an order in the wingman menu', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.DOWN])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.1, [pad()]);
+    expect(i.takePressed()).toEqual(['KeyN']);
+    i.poll('flight', 1 / 60, [pad([BTN.DOWN])]);
+    i.poll('flight', 0.3, [pad([BTN.DOWN])]);
+    i.poll('flight', 0.3, [pad([BTN.DOWN])]);
+    expect(i.takePressed()).toEqual(['KeyY']);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]); // no page turn after the hold
+    const w = input();
+    w.poll('wingMenu', 1 / 60, [pad([BTN.DOWN])]);
+    expect(w.takePressed()).toEqual(['Digit4']);
+  });
+
   it('LT: a tap is the next target when let go, a short hold the nearest', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.LT])]);

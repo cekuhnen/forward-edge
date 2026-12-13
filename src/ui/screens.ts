@@ -121,7 +121,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['Y', 'HEIGHT HOLD (GROUND: START-UP)'],
     ['L3   R3', 'SPOTTER LASER   SCOUT'],
     ['HOLD LB R3', 'GUNS: FIRE   BARRAGE'],
-    ['D-PAD', 'LOOK L / AHEAD / R, DOWN: PAGE'],
+    ['D-PAD', 'LOOK, DOWN: PAGE, HOLD: NVG'],
     ['BACK', 'MAP. HOLD: WINGMAN (D-PAD, Y)'],
     ['START', 'PAUSE (RB PAGE). HOLD: TIME X2'],
     ['MENUS', 'STICK POINTS, A PICKS, B BACK'],

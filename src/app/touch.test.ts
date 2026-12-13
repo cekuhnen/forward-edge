@@ -131,6 +131,20 @@ describe('touch controls', () => {
     expect(t.down(1, 214, 8)).toBe('Equal');
   });
 
+  it('NVG turns night vision on and off, by night in flight only, lit while on', () => {
+    const on = touchButtons('flight', { ...EXTRAS, nightVision: true }).find((b) => b.id === 'nvg');
+    expect(on?.code).toBe('KeyY');
+    expect(on?.lit).toBe(true);
+    expect(touchButtons('flight', { ...EXTRAS, nightVision: false }).find((b) => b.id === 'nvg')?.lit).toBe(false);
+    // by day, on the map, and while the wingman's orders are up: no NVG
+    expect(touchButtons('flight', { ...EXTRAS, nightVision: null }).some((b) => b.id === 'nvg')).toBe(false);
+    expect(touchButtons('map', { ...EXTRAS, nightVision: true }).some((b) => b.id === 'nvg')).toBe(false);
+    expect(touchButtons('flight', { ...EXTRAS, nightVision: true, wing: true, wingMenu: true }).some((b) => b.id === 'nvg')).toBe(false);
+    const t = flying();
+    t.extras = { ...EXTRAS, nightVision: false };
+    expect(t.down(1, ...centre(on!.box))).toBe('KeyY');
+  });
+
   it('the jammers switch on and off in flight, lit while on, under the flare and chaff', () => {
     const bs = touchButtons('flight', EXTRAS);
     const ir = bs.find((b) => b.id === 'irJam')!, radar = bs.find((b) => b.id === 'radarJam')!;
@@ -150,7 +164,7 @@ describe('touch controls', () => {
   });
 
   it('keeps buttons apart and clear of the thumb pad corners', () => {
-    const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: false };
+    const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: false, nightVision: true };
     for (const extras of [{ ...all, wingMenu: true }, { ...all, wingMenu: false }]) {
       const bs = touchButtons('flight', extras);
       const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
