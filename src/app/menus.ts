@@ -357,7 +357,8 @@ export class BriefingScreen extends Menu {
       keys: m.team?.kind === 'scout' ? [['M', 'ORDERS'], ['J', 'SCOUT GOES'], ['G', 'SCOUT LASES']]
         : m.team ? [['M', 'ORDERS'], ['G', 'TEAM LASES']] : [['M', 'ORDERS']],
     });
-    button(g, this.hits, { x: 238, y: 182, w: 78, h: 13 }, 'BACK TO ORDERS', () => (this.page = 'orders'), { style: 'grey', font: 'small' });
+    // inside the side panel, at the size of the other buttons
+    button(g, this.hits, { x: 249, y: 171, w: 66, h: 23 }, 'BACK TO', () => (this.page = 'orders'), { style: 'grey', sub: 'ORDERS' });
   }
 }
 
@@ -654,10 +655,12 @@ export class TransitScreen extends Menu {
     const touch = this.app.ctx.input.touchActive;
     const pad = !touch && this.app.ctx.input.padActive;
     /** A key as the player has it bound, or the pad or touch button that does the same in flight. */
-    const k = (code: string, button: string, tap = button) => `{blue:${touch ? tap : pad ? button : withKeys(this.app.ctx.settings.keys, `{${code}}`)}}`;
-    // the choices need the room: a small picture in training only
-    if (!wing) drawIcon(g, { x: W / 2 - 20, y: 22, w: 40, h: 30 }, 'fly');
-    let y = wing ? 24 : 58;
+    // in a sentence a lone "." or "/" reads as punctuation: those keys are spelled out
+    const spoken = (name: string) => ({ '.': 'PERIOD', ',': 'COMMA', '/': 'SLASH', '-': 'MINUS', '=': 'EQUALS' })[name] ?? name;
+    const k = (code: string, button: string, tap = button) => `{blue:${touch ? tap : pad ? button : spoken(withKeys(this.app.ctx.settings.keys, `{${code}}`))}}`;
+    // the choices need the room: a picture of the helibase in training only
+    if (!wing) drawIcon(g, { x: W / 2 - 36, y: 21, w: 72, h: 34 }, 'takeoff');
+    let y = wing ? 24 : 60;
     // the Kiowa has one engine
     const kiowa = this.app.inKiowa;
     const engines = kiowa ? 'the engine' : 'both engines';

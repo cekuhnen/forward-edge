@@ -108,7 +108,8 @@ export class ChoiceScreen extends Menu {
       const tw = w - 24;
       const titleH = g.rich(o.title, 0, -100, tw, P.ink, PAPER_COLORS, 'bold');
       const stakeH = g.rich(o.stake, 0, -100, tw, P.ink, PAPER_COLORS, 'small', 7);
-      const h = 10 + titleH + stakeH + 4;
+      // the stake starts at 15 + titleH; a few pixels under it before the edge
+      const h = 15 + titleH + stakeH + 4;
       const box = { x, y: cy, w, h };
       g.rect(box.x, box.y, box.w, box.h, on ? '#e8ecff' : P.bg);
       g.frame(box.x, box.y, box.w, box.h, on ? P.blue : '#c0c0c0', on ? 1.5 : 1);
@@ -116,9 +117,9 @@ export class ChoiceScreen extends Menu {
       g.text(String(i + 1), x + 8, cy + 5, P.bg, 'small', 'center');
       g.text(KIND_NAME[o.kind], x + 16, cy + 5, on ? P.blue : P.text, 'small');
       g.rich(o.title, x + 16, cy + 13, tw, on ? P.ink : P.text, PAPER_COLORS, 'bold');
-      g.rich(o.stake, x + 16, cy + 13 + titleH + 2, tw, P.text, PAPER_COLORS, 'small', 7);
+      g.rich(o.stake, x + 16, cy + 15 + titleH, tw, P.text, PAPER_COLORS, 'small', 7);
       this.hits.add(box, () => (on ? this.fly() : (this.pick = i)));
-      cy += h + 4;
+      cy += h + 3;
     });
     g.text('1 2 3 CHOOSE   ENTER FLY IT   ESC BACK', W / 2 + 74, H - 9, P.text, 'small', 'center');
   }

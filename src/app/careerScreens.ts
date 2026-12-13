@@ -9,7 +9,7 @@ import { REGIONS, type RegionId } from '../sim/region';
 import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
 import { unitName, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
-import { drawIcon } from '../ui/art/icons';
+import { drawIcon, drawStyleTile } from '../ui/art/icons';
 import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
 import { artImage, CEREMONY_HEIGHT, CEREMONY_IMAGE, CEREMONY_MEDAL, CEREMONY_RIBBON, SHOW_TEMPLATE } from '../ui/art/images';
 import { drawPortrait } from '../ui/art/portraits';
@@ -118,9 +118,11 @@ export class SummaryScreen extends Menu {
 
     const duty = DUTIES.find((d) => d.id === currentDuty(app))!;
     g.text('CURRENT DUTY ASSIGNMENT', x, 51, P.ink, 'bold');
-    drawDutyPatch(g, { x: x + 10, y: 60, w: 24, h: 27 }, duty.id);
-    g.text(duty.title.replace(':', ''), x + 50, 64, P.blue, 'body');
-    g.text(duty.id === 'training' ? 'Practice targets, not scored' : `vs ${LINE_NAMES[app.roster.line].replace('LINE', 'Line').toLowerCase().replace('line', 'Line')} Enemy`, x + 58, 74, P.blue, 'body');
+    drawDutyPatch(g, { x: x + 6, y: 58, w: 30, h: 32 }, duty.id);
+    // unit and place on lines of their own, clear of the WAR button on the right
+    const [unit, place] = duty.title.replace(':', '').split(' in ');
+    const enemy = duty.id === 'training' ? 'Not scored' : `vs ${LINE_NAMES[app.roster.line].replace('LINE', 'Line').toLowerCase().replace('line', 'Line')} Enemy`;
+    [unit, place ? `in ${place}` : '', enemy].filter(Boolean).forEach((t, i) => g.text(t, x + 50, 60 + i * 10, P.blue, 'body'));
     // the war on the zones, or the straight line of old; training has neither
     if (!s.training) button(g, this.hits, { x: 222, y: 60, w: 92, h: 22 }, 'WAR (W)', () => this.toggleWar(), { style: s.war ? 'cyan' : 'grey', sub: s.war ? 'ZONES' : 'STRAIGHT LINE' });
 
@@ -128,7 +130,7 @@ export class SummaryScreen extends Menu {
     const co = app.coop?.open ? app.coop : null;
     button(g, this.hits, { x: 222, y: 98, w: 92, h: 22 }, 'CO-OP (C)', () => app.coopRoom(), { style: 'cyan', sub: co?.state === 'ready' ? co.mateName.slice(0, 11) : co ? 'ROOM OPEN' : 'TWO PILOTS' });
     g.text('CURRENT STYLE OF FLYING', x, 94, P.ink, 'bold');
-    drawPortrait(g, { x: x + 10, y: 103, w: 24, h: 30 }, app.roster.style);
+    drawPortrait(g, { x: x + 9, y: 101, w: 28, h: 32 }, app.roster.style);
     g.text(STYLE_TEXT[app.roster.style].title, x + 50, 114, P.blue, 'body');
 
     g.text('CURRENT REALITY LEVELS', x, 137, P.ink, 'bold');
@@ -148,7 +150,8 @@ export class SummaryScreen extends Menu {
     const risk = currentRisk(app);
     if (s.training) g.text('Training flights are not scored', W / 2, 178, P.blue, 'body', 'center');
     else {
-      g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 177, W - 50, P.ink, PAPER_COLORS);
+      // from the left edge of the bullets, so "Medium" never runs into the score
+      g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, x + 8, 177, 240, P.ink, PAPER_COLORS);
       g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 179, P.text, 'small', 'right');
     }
     g.text(`D DUTY  S STYLE  R REALITY  K KEYS  C CO-OP${s.training ? '' : '  W WAR'}  ENTER ORDERS  ESC PILOTS`, W / 2, 192, P.text, 'small', 'center');
@@ -199,7 +202,8 @@ export class DutyScreen extends Menu {
     g.text('CHOOSE YOUR DUTY ASSIGNMENT:', 10, 21, P.ink, 'bold');
     DUTIES.forEach((d, i) => {
       const text = d.built ? d.text : `${d.text} (Not yet open.)`;
-      choiceRow(g, this.hits, { x: 2, y: 31 + i * 33, w: W - 4, h: 32 }, (b) => drawDutyPatch(g, b, d.id), d.title, text,
+      // a title and two lines with room under them inside the frame
+      choiceRow(g, this.hits, { x: 2, y: 30 + i * 34, w: W - 4, h: 33 }, (b) => drawDutyPatch(g, b, d.id), d.title, text,
         () => (this.sel === i ? this.accept() : (this.sel = i)), { selected: i === this.sel, disabled: !d.built, picW: 26 });
     });
   }
@@ -234,10 +238,11 @@ export class StyleScreen extends Menu {
     g.text('WHAT STYLE OF MISSIONS WILL YOU FLY?', 10, 21, P.ink, 'bold');
     STYLES.forEach((st, i) => {
       const t = STYLE_TEXT[st];
-      choiceRow(g, this.hits, { x: 2, y: 33 + i * 44, w: W - 4, h: 42 }, (b) => drawPortrait(g, b, st), t.title, t.text,
-        () => (this.sel === i ? this.app.summary() : this.pick(i)), { selected: i === this.sel, picW: 28 });
+      // tall enough for a title and three lines of text
+      choiceRow(g, this.hits, { x: 2, y: 30 + i * 48, w: W - 4, h: 46 }, (b) => drawStyleTile(g, b, st), t.title, t.text,
+        () => (this.sel === i ? this.app.summary() : this.pick(i)), { selected: i === this.sel, picW: 34 });
     });
-    g.rich(`Your overall level of risk is {blue:${sentence(riskName(currentRisk(this.app)))}}.`, 40, 177, W - 50, P.ink, PAPER_COLORS);
+    g.rich(`Your overall level of risk is {blue:${sentence(riskName(currentRisk(this.app)))}}.`, 40, 181, W - 50, P.ink, PAPER_COLORS);
   }
 }
 
@@ -691,8 +696,8 @@ export class NextScreen extends Menu {
       ['leave', 'Extended R&R', 'Let some other pilot take the risks for a while.'],
     ];
     rows.forEach(([icon, title, text], i) => {
-      choiceRow(g, this.hits, { x: 4, y: 36 + i * 38, w: W - 8, h: 36 }, (b) => drawIcon(g, b, icon), `${i + 1}  ${title}`, text,
-        () => this.choose(i), { selected: i === this.sel, picW: 34 });
+      choiceRow(g, this.hits, { x: 4, y: 34 + i * 41, w: W - 8, h: 39 }, (b) => drawIcon(g, b, icon), `${i + 1}  ${title}`, text,
+        () => this.choose(i), { selected: i === this.sel, picW: 44 });
     });
   }
 }

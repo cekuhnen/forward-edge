@@ -21,19 +21,29 @@ const inside = (b: Box, x: number, y: number) => x >= b.x && x < b.x + b.w && y 
 export class Hits {
   private drawn: Hit[] = [];
   private drawing: Hit[] = [];
+  /** Margins round small buttons: they take a click only when nothing is hit exactly. */
+  private nearDrawn: Hit[] = [];
+  private nearDrawing: Hit[] = [];
   /** Mouse position in logical pixels, or null when outside the screen. */
   mouse: [number, number] | null = null;
 
   begin() {
     this.drawing = [];
+    this.nearDrawing = [];
   }
 
   end() {
     this.drawn = this.drawing;
+    this.nearDrawn = this.nearDrawing;
   }
 
   add(b: Box, act: () => void) {
     this.drawing.push({ ...b, act });
+  }
+
+  /** A click area round `b`, `pad` wider on each side, used when no exact area is hit. */
+  addNear(b: Box, pad: number, act: () => void) {
+    this.nearDrawing.push({ x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2, act });
   }
 
   over(b: Box): boolean {
@@ -42,11 +52,13 @@ export class Hits {
 
   /** Run the topmost widget under (x, y). True if one was hit. */
   click(x: number, y: number): boolean {
-    for (let i = this.drawn.length - 1; i >= 0; i--) {
-      const h = this.drawn[i];
-      if (inside(h, x, y)) {
-        h.act();
-        return true;
+    for (const list of [this.drawn, this.nearDrawn]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const h = list[i];
+        if (inside(h, x, y)) {
+          h.act();
+          return true;
+        }
       }
     }
     return false;
@@ -54,7 +66,8 @@ export class Hits {
 
   /** True when the pointer is over something clickable, for the cursor. */
   get pointing(): boolean {
-    return !!this.mouse && this.drawing.some((h) => inside(h, this.mouse![0], this.mouse![1]));
+    const m = this.mouse;
+    return !!m && [...this.drawing, ...this.nearDrawing].some((h) => inside(h, m[0], m[1]));
   }
 }
 
@@ -96,7 +109,11 @@ export function button(g: Gfx, hits: Hits, b: Box, label: string, act: () => voi
   const top = Math.round(b.y + (b.h - (lines.length * lh - 2)) / 2);
   lines.forEach((l, i) => g.text(l, b.x + b.w / 2, top + i * lh, o.disabled ? '#888890' : st.text, font, 'center'));
   if (o.focus) g.frame(b.x - 2, b.y - 2, b.w + 4, b.h + 4, '#f8e030');
-  if (!o.disabled) hits.add(b, act);
+  if (!o.disabled) {
+    hits.add(b, act);
+    // and a little past the drawn edge, easier to hit with a finger
+    hits.addNear(b, 3, act);
+  }
 }
 
 /** Width a button needs for its label. */
@@ -130,11 +147,13 @@ export function choiceRow(g: Gfx, hits: Hits, b: Box, pic: (b: Box) => void, tit
   const tc = o.disabled ? FADED : o.selected ? PAPER.blue : TEAL;
   const bc = o.disabled ? FADED : o.selected ? PAPER.ink : PAPER.text;
   g.text(title, tx, b.y + 3, tc, 'body');
-  g.rich(text, tx, b.y + 13, b.w - pw - 22, bc, o.disabled ? {} : PAPER_COLORS_LOCAL);
+  g.rich(text, tx, b.y + 13, b.w - pw - 22, bc, o.disabled ? FADED_COLORS : PAPER_COLORS_LOCAL);
   if (!o.disabled) hits.add(b, act);
 }
 
 const PAPER_COLORS_LOCAL: Record<string, string> = { blue: PAPER.blue, red: PAPER.red, green: PAPER.green, ink: PAPER.ink };
+/** A choice you cannot take is all grey, its warnings too (an unknown name would be read as a CSS colour). */
+const FADED_COLORS: Record<string, string> = { blue: FADED, red: FADED, green: FADED, ink: FADED, grey: FADED };
 
 /** Stacked radio buttons: a red lamp for the chosen line, dark grey for the rest. */
 export function radioStack(g: Gfx, hits: Hits, x: number, y: number, w: number, options: string[], sel: number, pick: (i: number) => void, rowH = 9): number {

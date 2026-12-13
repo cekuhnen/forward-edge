@@ -348,16 +348,17 @@ export function drawLanded(g: Gfx, l: LandedInfo, hits: Hits, act: (code: string
     ['inspect', '1  Inspect the aircraft', 'Look round your machine for damage.', true],
     ['takeoff', '2  Take off again', 'Back into the air, as you are.', true],
     ['rearm', '3  Hot rearm: 3 minutes', 'Half the missiles and rockets.', l.serviceable],
-    ['rearm', '4  Rearm and refuel: 6 minutes', 'Full load. {red:The enemy moves meanwhile.}', l.serviceable],
+    ['refuel', '4  Rearm and refuel: 6 minutes', 'Full load. {red:The enemy moves meanwhile.}', l.serviceable],
     ['repair', '5  Rearm and repair: 20 minutes', '{red:The enemy has time to reinforce.}', l.serviceable && l.damaged],
     ['walk', '6  Leave the aircraft', l.serviceable ? 'End the mission here.' : 'End the mission. {red:You risk capture.}', true],
   ];
   rows.forEach(([icon, title, text, on], i) => {
-    choiceRow(g, hits, { x: 4, y: 28 + i * 26, w: W - 8, h: 25 }, (b) => drawIcon(g, b, icon), title, text, () => act(`Digit${i + 1}`), { disabled: !on, picW: 28 });
+    choiceRow(g, hits, { x: 4, y: 28 + i * 25, w: W - 8, h: 24 }, (b) => drawIcon(g, b, icon, !on), title, text, () => act(`Digit${i + 1}`), { disabled: !on, picW: 30 });
   });
   const msg = l.note || (l.refused ? 'THE GROUND CREW WILL NOT SERVE YOU' : !l.serviceable ? 'NO GROUND CREW OUT HERE' : '');
-  if (msg) g.text(msg, W / 2, 184, l.refused ? PAPER.red : PAPER.blue, 'bold', 'center');
-  if (l.intel) g.text(l.intel, W / 2, 192, PAPER.red, 'bold', 'center');
+  // one or two lines under the rows, apart from them and from each other
+  const notes = [...(msg ? [[msg, l.refused ? PAPER.red : PAPER.blue]] : []), ...(l.intel ? [[l.intel, PAPER.red]] : [])];
+  notes.forEach(([t, col], i) => g.text(t, W / 2, H - 9 - (notes.length - 1 - i) * 10, col, 'bold', 'center'));
 }
 
 /** Where each system sits on the underside drawing, in its square units (port is on our right). */
