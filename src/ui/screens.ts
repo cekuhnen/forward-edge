@@ -101,7 +101,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['L STICK', 'COLLECTIVE, TAIL ROTOR'],
     ['RT   LT', 'LOCK / FIRE    NEXT TARGET'],
     ['RB   LB', 'NEXT WEAPON   STORE TARGET'],
-    ['A    B', 'CHAFF          FLARE'],
+    ['A    B', 'CHAFF / FLARE, HOLD: JAMMER'],
     ['X', 'HOVER HOLD'],
     ['Y', 'HEIGHT HOLD (GROUND: START-UP)'],
     ['L3   R3', 'SPOTTER LASER   SCOUT'],

@@ -147,6 +147,24 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual([]); // no pause after the hold
   });
 
+  it('A and B: a tap is chaff or a flare when let go, a hold the radar or IR jammer', () => {
+    for (const mode of ['flight', 'wingMenu'] as const) {
+      for (const [btn, tap, hold] of [[BTN.A, 'KeyC', 'Digit8'], [BTN.B, 'KeyF', 'Digit0']] as const) {
+        const i = input();
+        i.poll(mode, 1 / 60, [pad([btn])]);
+        expect(i.takePressed()).toEqual([]);
+        i.poll(mode, 0.1, [pad()]);
+        expect(i.takePressed()).toEqual([tap]);
+        i.poll(mode, 1 / 60, [pad([btn])]);
+        i.poll(mode, 0.3, [pad([btn])]);
+        i.poll(mode, 0.3, [pad([btn])]);
+        expect(i.takePressed()).toEqual([hold]);
+        i.poll(mode, 1 / 60, [pad()]);
+        expect(i.takePressed()).toEqual([]); // no chaff or flare after the hold
+      }
+    }
+  });
+
   it('in the wingman menu the D-pad and Y give the orders and the sticks still fly', () => {
     const i = input();
     i.poll('wingMenu', 1 / 60, [pad([BTN.UP], [0, -1, 0, 0])]);

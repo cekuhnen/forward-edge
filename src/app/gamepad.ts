@@ -47,8 +47,8 @@ export const BTN = {
  * next support on the transit screen and PadWing turns the wingman on or off.
  */
 const FLIGHT_KEYS: Partial<Record<number, string>> = {
-    [BTN.A]: 'KeyC', // chaff
-    [BTN.B]: 'KeyF', // flare
+    [BTN.A]: 'KeyC', // chaff (hold: radar jammer, PAD_LONG)
+    [BTN.B]: 'KeyF', // flare (hold: IR jammer)
     [BTN.X]: 'KeyZ', // hover hold
     [BTN.Y]: 'PadY',
     [BTN.LB]: 'KeyT', // store target
@@ -120,9 +120,10 @@ export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
  * down LONG_PRESS seconds, the button's usual code only when it is let go sooner.
  */
 export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
-  // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses)
-  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal' },
-  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal' },
+  // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses);
+  // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F)
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0' },
+  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0' },
 };
 
 /** Seconds a button is held for its long code. */
