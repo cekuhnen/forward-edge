@@ -131,7 +131,7 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, shell: 0.01, earth: 0.008, pall: 0.012, rocket: 0.012, hellfire: 0.012, flash: 0.012 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -207,11 +207,11 @@ const TRAIL_DARK = new THREE.Color('#262422');
 const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
   shell: [1.3, 45, 0.6],
   kill: [1, 35, 0.8],
-  rocket: [0.7, 22, 0.35],
+  rocket: [0.9, 30, 0.4],
   hellfire: [0.9, 28, 0.5],
   flash: [0.8, 25, 0.2],
   // each 30 mm round bursting: a small pool, a walked burst flickers along the ground
-  hedp: [0.45, 12, 0.1],
+  hedp: [0.6, 18, 0.15],
 };
 /** Units whose turret turns to follow you, or to search where they were told to look. */
 const TURRETS = new Set<UnitKind>(['zsu', 's60', 'sa9']);
@@ -223,9 +223,9 @@ const SEARCH_LOOK_UP = 60;
 
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
   spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
-  dust: { color: '#a89068', end: '#c8b090', from: 0.6, to: 3, rise: 1, opacity: 0.8 },
-  rocket: { color: '#ffd060', end: '#404040', from: 2, to: 9, rise: 3, opacity: 0.95 },
-  hellfire: { color: '#ffe080', end: '#383838', from: 3, to: 12, rise: 4, opacity: 0.95 },
+  dust: { color: '#a89068', end: '#c8b090', from: 1.5, to: 6, rise: 1.5, opacity: 0.8 },
+  rocket: { color: '#ffd060', end: '#404040', from: 4, to: 15, rise: 4, opacity: 0.95 },
+  hellfire: { color: '#ffe080', end: '#383838', from: 5, to: 18, rise: 5, opacity: 0.95 },
   kill: { color: '#ffb030', end: '#202020', from: 4, to: 16, rise: 10, opacity: 0.95 },
   // motor smoke, laid every few hundredths of a second so the puffs join into a thin line that
   // slowly spreads and thins out

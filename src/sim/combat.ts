@@ -404,7 +404,7 @@ const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
 const GUN_SPLASH = 4;
 const GUN_SPLASH_HARM = 0.4;
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 8, hedp: 0.12 };
+const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.8, rocket: 1.1, hellfire: 1.5, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 8, hedp: 0.12 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 

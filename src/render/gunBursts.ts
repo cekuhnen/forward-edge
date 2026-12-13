@@ -16,23 +16,23 @@ import type { Look } from './world';
 /** At most this many bursts drawn at once (the oldest go first). */
 const MAX_BURSTS = 90;
 /** Fragments thrown out by each burst, by look. */
-const FRAGS = { day: 4, night: 8, flir: 8 } as const;
+const FRAGS = { day: 6, night: 10, flir: 10 } as const;
 /** Seconds the flash lasts, the fragments fly, and the hot cloud hangs on the infrared camera. */
-const FLASH_LIFE = 0.16;
-const FRAG_LIFE = 0.38;
-const CLOUD_LIFE = 2.2;
+const FLASH_LIFE = 0.24;
+const FRAG_LIFE = 0.5;
+const CLOUD_LIFE = 2.6;
 const G = 9.8;
 /** Flash radius, metres, by look: small by day, bigger by night, biggest white-hot in infrared. */
-const FLASH_SIZE = { day: 1, night: 2.4, flir: 3.2 } as const;
+const FLASH_SIZE = { day: 2.4, night: 4.5, flir: 5.5 } as const;
 /**
  * The least radius per metre of distance, so a burst a kilometre off still winks: by day barely,
  * by night and in infrared a clear point of light.
  */
-const FLASH_MIN = { day: 0.0012, night: 0.006, flir: 0.007 } as const;
-const FRAG_MIN = { day: 0.0008, night: 0.0025, flir: 0.003 } as const;
+const FLASH_MIN = { day: 0.013, night: 0.022, flir: 0.024 } as const;
+const FRAG_MIN = { day: 0.004, night: 0.008, flir: 0.008 } as const;
 /** A fragment's least width, metres, and its streak: seconds of its flight the eye holds, by look. */
-const FRAG_WIDTH = { day: 0.18, night: 0.3, flir: 0.3 } as const;
-const FRAG_STREAK = { day: 0.04, night: 0.08, flir: 0.07 } as const;
+const FRAG_WIDTH = { day: 0.35, night: 0.5, flir: 0.5 } as const;
+const FRAG_STREAK = { day: 0.06, night: 0.1, flir: 0.09 } as const;
 const COLOURS = {
   day: { flash: new THREE.Color('#fff4c8'), frag: new THREE.Color('#ffd070') },
   night: { flash: new THREE.Color('#fff0b8'), frag: new THREE.Color('#ffb048') },
@@ -95,7 +95,7 @@ export class GunBursts {
       if (look === 'flir') {
         const t = age / CLOUD_LIFE;
         const m = next(false);
-        const r = Math.max(2 + 4 * Math.sqrt(t), dist * FLASH_MIN.flir * (1 + t));
+        const r = Math.max(3 + 7 * Math.sqrt(t), dist * FLASH_MIN.flir * (1 + t));
         m.scale.set(r, r * 0.7, r);
         m.position.set(b.x, b.y + 0.6 + r * 0.5 + t * 2, b.z);
         m.rotation.set(b.seed * 5, b.seed * 9, 0);
@@ -122,7 +122,7 @@ export class GunBursts {
         const w = Math.max(FRAG_WIDTH[look], dist * FRAG_MIN[look]);
         for (let i = 0; i < k; i++) {
           const a = b.seed * 6.28 + (i / k) * Math.PI * 2 + Math.sin(i * 12.9 + b.seed * 40) * 0.4;
-          const speed = 18 + 14 * ((Math.sin(i * 7.3 + b.seed * 91) + 1) / 2);
+          const speed = 24 + 18 * ((Math.sin(i * 7.3 + b.seed * 91) + 1) / 2);
           const lift = 0.35 + 0.5 * ((Math.sin(i * 3.1 + b.seed * 17) + 1) / 2);
           const vh = speed * Math.sqrt(1 - lift * lift), vy = speed * lift;
           const vx = Math.cos(a) * vh, vz = Math.sin(a) * vh;
