@@ -568,6 +568,70 @@ describe('slow banked turn (realistic)', () => {
   });
 });
 
+describe('pulling back in a turn', () => {
+  const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'tap' };
+  /** Turn of the flight path, degrees a second, over `seconds`; also the most g felt and the end speed. */
+  const turnOf = (h: Heli, seconds: number, ctl: (h: Heli) => Partial<Controls>, s: FlightSettings) => {
+    let turned = 0, peakG = 0;
+    for (let t = 0; t < seconds; t += DT) {
+      const [vx, vy, vz] = [h.vx, h.vy, h.vz];
+      stepHeli(h, { ...noControls(), ...ctl(h) }, env(), s, DT);
+      turned += Math.atan2(vx * h.vz - vz * h.vx, vx * h.vx + vz * h.vz);
+      peakG = Math.max(peakG, Math.hypot(h.vx - vx, h.vy - vy + 9.81 * DT, h.vz - vz) / DT / 9.81);
+    }
+    return { rate: Math.abs(turned / seconds) / DEG, peakG, kt: Math.hypot(h.vx, h.vz) / KT };
+  };
+  const banked = (kt: number) => {
+    const h = createFlyingHeli(0, 0, 0, 2000, kt);
+    h.lever = h.coll = 1;
+    run(h, 2, hold(-kt / 12.5, 60));
+    return h;
+  };
+  const bank60 = (h: Heli) => ({ stickX: Math.max(-1, Math.min(1, (60 * DEG - h.roll) * 8)) });
+
+  it('realistic: aft cyclic in a 60 degree bank at 120 kt pulls about 2.5 g and turns far tighter, losing speed', () => {
+    const steady = turnOf(banked(120), 3, (h) => ({ ...hold(-120 / 12.5, 60)(h) }), REAL);
+    const h = banked(120);
+    const pulled = turnOf(h, 3, (x) => ({ ...bank60(x), stickY: -1 }), REAL);
+    expect(pulled.rate).toBeGreaterThan(1.5 * steady.rate);
+    expect(pulled.peakG).toBeGreaterThan(2.2);
+    expect(pulled.peakG).toBeLessThan(3.1);
+    expect(pulled.kt).toBeLessThan(steady.kt - 5);
+    // at the end of the pull the path is coming round at a real hard-turn rate
+    expect(turnOf(h, 0.5, (x) => ({ ...bank60(x), stickY: -1 }), REAL).rate).toBeGreaterThan(18);
+  });
+
+  it('realistic: a hard pull never loads the rotor past MAX_LOAD', () => {
+    const h = createFlyingHeli(0, 0, 0, 2000, 150);
+    h.lever = h.coll = 1;
+    expect(turnOf(h, 4, () => ({ stickY: -1 }), REAL).peakG).toBeLessThan(3.1);
+  });
+
+  it('easy: pulling back while banked turns faster, and the nose coming up costs speed', () => {
+    const fly = (stickY: number) => {
+      const h = createFlyingHeli(0, 0, 0, 500 * FT, 100);
+      h.lever = h.coll = 0.8;
+      run(h, 1, () => ({ stickX: 1 }), env(), EASY);
+      return turnOf(h, 2, () => ({ stickX: 1, stickY }), EASY);
+    };
+    const plain = fly(0), pulled = fly(-1);
+    expect(pulled.rate).toBeGreaterThan(1.3 * plain.rate);
+    expect(pulled.kt).toBeLessThan(plain.kt - 4);
+  });
+
+  it('easy: in the hover, pulling back does not speed up the turn', () => {
+    const spin = (stickY: number) => {
+      const h = createFlyingHeli(0, 0, 0, 500 * FT, 0);
+      h.lever = h.coll = 0.8;
+      run(h, 1, () => ({ stickX: 1 }), env(), EASY);
+      const before = h.heading;
+      run(h, 1, () => ({ stickX: 1, stickY }), env(), EASY);
+      return (h.heading - before) / DEG;
+    };
+    expect(spin(-1)).toBeLessThan(spin(0) * 1.1);
+  });
+});
+
 describe('engine out or damaged', () => {
   const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'tap' };
   /** Fully loaded, flying, with engine 2 off or held to `cap` of its power. */

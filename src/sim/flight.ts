@@ -117,6 +117,8 @@ export const EASY_LIFT = (1.15 * 0.85) / 0.93; // same feel as before realistic 
 export const EASY_BANK = 30 * DEG;
 /** Easy mode: turn rate at the full EASY_BANK, the same at every speed. */
 export const EASY_TURN_RATE = 24 * DEG;
+/** Easy mode: extra turn rate with the stick fully back while banked in forward flight (0.5 = half as fast again). */
+export const EASY_PULL_TURN = 0.5;
 /** Realistic mode: sideways drag of the fuselage, so a sidestep from the hover settles at a modest speed (about 20 kt at 10 degrees of bank). */
 export const SIDE_DRAG = 140;
 /** Easy mode nose up / down limit. */
@@ -277,14 +279,28 @@ export function trimPitch(kt: number): number {
 }
 
 /**
- * Lift change from tilting the rotor against the oncoming air at speed. Nose below trim: the
- * rotor meets the air at a flatter angle and lift drops at once, so the craft starts down.
- * Nose above trim (a flare): air is driven up through the rotor and the craft balloons until
- * the speed bleeds off.
+ * Lift change from tilting the rotor against the oncoming air at speed. `disc` is the rotor's
+ * angle to the oncoming air, nose-up positive: the nose attitude in level, wings-level flight,
+ * but measured against the air rather than the horizon, so aft stick in a bank counts in full.
+ * Below trim: the rotor meets the air at a flatter angle and lift drops at once, so the craft
+ * starts down. Above trim (aft cyclic): air is driven up through the rotor and it pulls hard,
+ * the harder the faster it flies: a flare balloons, and a pull in a bank tightens the turn
+ * (about 2.5 g at 120 kt), paid for in airspeed as the rotor tilts back against the air.
  */
-export function attitudeLift(pitch: number, kt: number): number {
-  return clamp(0.9 * (pitch - trimPitch(kt)), -0.35, 0.2) * smoothstep(15, 60, kt);
+export function attitudeLift(disc: number, kt: number): number {
+  const excess = disc - trimPitch(kt);
+  if (excess < 0) return Math.max(0.9 * excess, -0.35) * smoothstep(15, 60, kt);
+  const gain = PULL_GAIN_LOW + PULL_GAIN_FAST * (Math.min(kt, 140) / 120) ** 2;
+  return Math.min(gain * excess, PULL_LIFT_MAX) * smoothstep(15, 60, kt);
 }
+
+/** Realistic: lift per radian of aft cyclic beyond trim, slow and growing with the square of airspeed. */
+export const PULL_GAIN_LOW = 0.9;
+export const PULL_GAIN_FAST = 4.5;
+/** Realistic: most extra lift from aft cyclic, as a share of the rotor's thrust. */
+export const PULL_LIFT_MAX = 1.6;
+/** Realistic: the most the rotor pulls, in multiples of the weight (the AH-64 is cleared to about 3.5). */
+export const MAX_LOAD = 3;
 
 /** Ground cushion bonus: strongest below about 12 ft, gone above 25 ft or a few knots. */
 export function groundEffect(aglM: number, kt: number): number {
@@ -379,7 +395,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   if (!h.rotorEngaged) pitchEff += clamp(inflow * 0.04, 0, 0.9); // windmilling rotor in autorotation
   let thrust = THRUST * pitchEff * h.rotor * h.rotor * stall;
   if (s.realisticFlight) {
-    thrust *= rho * (1 + translationalLift(kt * frame.stallScale) + groundEffect(h.agl, kt) + attitudeLift(h.pitch, kt) * Math.max(0, uy));
+    // the rotor's angle to the oncoming air, from the horizontal airflow (climb and sink act
+    // through HEAVE_DAMPING): nose-up positive, the same as the pitch when level and wings level
+    const disc = vh > 0.5 ? Math.asin(clamp(-(ax * ux + az * uz) / vh, -1, 1)) : h.pitch;
+    thrust *= rho * (1 + translationalLift(kt * frame.stallScale) + groundEffect(h.agl, kt) + attitudeLift(disc, kt));
+    thrust = Math.min(thrust, MAX_LOAD * weight);
   } else if (h.rotorEngaged) {
     // Easy mode: the lever alone sets the climb rate around the hover point, reached within about
     // a second. Pitch and bank never change the height; they only move the craft around.
@@ -483,8 +503,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // sideways; the turn stands in for the sideways pull of the tilted rotor, which is taken out
     // so it is not counted twice. The rate is set by the bank alone, the same at every speed, so
     // the arrows give a brisk turn whether hovering or at full speed, and never a sideways slide.
+    // Pulling back while banked in forward flight tightens the turn, up to EASY_PULL_TURN more;
+    // the nose comes up with it, which costs the speed.
     const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
-    const turnRate = (frame.easyTurn * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.tan(frame.easyBank);
+    const pull = 1 + EASY_PULL_TURN * Math.max(0, -c.stickY) * smoothstep(10, 40, fwdKt);
+    const turnRate = (frame.easyTurn * bankTurn * pull * Math.max(0, Math.cos(h.pitch))) / Math.tan(frame.easyBank);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
       const side = Math.max(0, Math.cos(h.pitch)) * thrust * easyPush * (ux * rhx + uz * rhz);
