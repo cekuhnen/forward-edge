@@ -73,10 +73,15 @@ const MIN_HOP = 300;
 
 // ---------------------------------------------------------------- set up
 
+/** Parked this far west of the pad point you start on: you face north, the wingman and a co-op guest sit east. */
+export const SCOUT_PAD_SIDE = 45;
+
+/** On the pad at (x, z), where you start: parked beside you, not on you. */
 export function createScout(world: World, x: number, z: number, over: [number, number]): Scout {
+  const px = x - SCOUT_PAD_SIDE;
   return {
-    x, y: terrainHeight(world, x, z), z, heading: Math.atan2(over[0] - x, -(over[1] - z)),
-    mode: 'pad', dest: [x, z], over, hunter: null, calm: 0, player: [x, z], vy: 0,
+    x: px, y: terrainHeight(world, px, z), z, heading: Math.atan2(over[0] - px, -(over[1] - z)),
+    mode: 'pad', dest: [px, z], over, hunter: null, calm: 0, player: [x, z], vy: 0,
   };
 }
 

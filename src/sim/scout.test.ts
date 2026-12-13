@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates } from './enemy';
-import { createFlyingHeli, type Heli } from './flight';
+import { createFlyingHeli, createHeli, type Heli } from './flight';
 import { createTeam, teamSpot, TEAM_WINDOW } from './team';
 import { eta, HIND_SEES_SCOUT } from './scout';
+import { createWingman } from './wingman';
 import { rng } from './math';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
@@ -58,6 +59,20 @@ function toStation(c: Combat, h: Heli, world: World) {
 }
 
 describe('scout helicopter', () => {
+  it('starts parked beside you on the pad, clear of you and of the wingman', () => {
+    const world = flatWorld();
+    // as the game starts a mission: you on the home pad facing north, the scout's plan on the same spot
+    const h = createHeli(-1200, 8400, 0, 0);
+    const team = createTeam(world, { kind: 'scout', callsign: 'KIOWA 2', x: -1200, z: 8400, grid: '', over: [-1200, 4000] });
+    const s = team.scout!;
+    expect(s.mode).toBe('pad');
+    expect(Math.hypot(s.x - h.x, s.z - h.z)).toBeGreaterThanOrEqual(30);
+    const w = createWingman(world, h);
+    expect(Math.hypot(s.x - w.x, s.z - w.z)).toBeGreaterThanOrEqual(30);
+    // a co-op guest starts 25 m east of the pad
+    expect(Math.hypot(s.x - (h.x + 25), s.z - h.z)).toBeGreaterThanOrEqual(30);
+  });
+
   it('waits on the pad until J; G before that says so', () => {
     const { c, h, world } = setup();
     run(c, h, world, 5);
