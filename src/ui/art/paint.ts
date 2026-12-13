@@ -175,3 +175,28 @@ export function relief(c: Ctx, s: Shape, t: Tones, d = 1) {
   drop(c, s, -d * 0.6, -d * 0.6, t.hi);
   shape(c, s, t.mid);
 }
+
+/** Letters set round a circle centred at (cx, cy), upright to it, centred on the angle `mid`. */
+export function arcText(c: Ctx, text: string, cx: number, cy: number, r: number, mid: number, font: string, color: string, below = false) {
+  c.save();
+  c.font = font;
+  c.fillStyle = color;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  const widths = [...text].map((ch) => c.measureText(ch).width);
+  const total = widths.reduce((a, w) => a + w, 0);
+  // along the top of a circle the letters run clockwise; along the bottom, anticlockwise
+  const dir = below ? -1 : 1;
+  let a = mid - (dir * total) / 2 / r;
+  [...text].forEach((ch, i) => {
+    const step = widths[i] / r;
+    const m = a + (dir * step) / 2;
+    c.save();
+    c.translate(cx + Math.cos(m) * r, cy + Math.sin(m) * r);
+    c.rotate(m + (below ? -Math.PI / 2 : Math.PI / 2));
+    c.fillText(ch, 0, 0);
+    c.restore();
+    a += dir * step;
+  });
+  c.restore();
+}

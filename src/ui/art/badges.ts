@@ -6,7 +6,7 @@
 
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
-import { at, box, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
+import { arcText, at, box, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
 
 export type Duty = 'training' | 'seasia' | 'camerica' | 'mideast' | 'europe';
 
@@ -46,31 +46,6 @@ function cloth(c: Ctx, outline: Path2D, fill: string, edge: string, art?: () => 
   c.save();
   c.setLineDash([1.6, 1.2]);
   shape(c, outline, undefined, 'rgba(255,255,255,0.3)', 1.4);
-  c.restore();
-}
-
-/** Letters set round a circle centred at (cx, cy), upright to it, centred on the angle `mid`. */
-function arcText(c: Ctx, text: string, cx: number, cy: number, r: number, mid: number, font: string, color: string, below = false) {
-  c.save();
-  c.font = font;
-  c.fillStyle = color;
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  const widths = [...text].map((ch) => c.measureText(ch).width);
-  const total = widths.reduce((a, w) => a + w, 0);
-  // along the top of a circle the letters run clockwise; along the bottom, anticlockwise
-  const dir = below ? -1 : 1;
-  let a = mid - (dir * total) / 2 / r;
-  [...text].forEach((ch, i) => {
-    const step = widths[i] / r;
-    const m = a + (dir * step) / 2;
-    c.save();
-    c.translate(cx + Math.cos(m) * r, cy + Math.sin(m) * r);
-    c.rotate(m + (below ? -Math.PI / 2 : Math.PI / 2));
-    c.fillText(ch, 0, 0);
-    c.restore();
-    a += dir * step;
-  });
   c.restore();
 }
 
