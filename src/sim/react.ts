@@ -14,6 +14,13 @@
 //
 // Their guess of where you are is your true position with an error of about GUESS_ERROR.
 //
+// Spotted by an observation post (enemy.ts): the post radios a grid, where you are give or take
+// REPORT_ERROR, and every group with a unit within SHARE_RANGE of it searches there for
+// SPOT_SEARCH seconds: inside AREA_RADIUS of the grid they see you farther and track you faster,
+// as in the cone. While the post keeps you in sight it sends a fresh grid every POST_UPDATE
+// seconds; once it has lost you, they search where you were. Its battery fires on the grid too
+// (artillery.ts).
+//
 // Pure simulation: no three.js, no DOM.
 
 import { lineOfSight, type Combat } from './combat';
@@ -27,6 +34,12 @@ export interface GroupReaction {
   until: number;
   /** Where they think the shot came from. */
   from: Vec3;
+}
+
+/** An observation post's grid: the groups near it search there. */
+export interface AreaSearch {
+  until: number;
+  at: Vec3;
 }
 
 export interface UnitMove {
@@ -68,6 +81,16 @@ export const SEARCH_CONE = 30 * (Math.PI / 180);
 /** In the cone, their eyes reach this much farther and they track this much faster. */
 export const SEARCH_RANGE = 1.5;
 export const SEARCH_TRACK = 1.5;
+/** A post's grid is off by about this much, metres. */
+export const REPORT_ERROR = 120;
+/** Groups with a unit this near the grid search there too, metres. */
+export const SHARE_RANGE = 3000;
+/** Within this distance of the grid they search as hard as in the cone, metres. */
+export const AREA_RADIUS = 700;
+/** How long they search a grid, seconds. */
+export const SPOT_SEARCH = 90;
+/** A post that still sees you sends a fresh grid this often, seconds. */
+export const POST_UPDATE = 10;
 
 /** Per-flight state for reactions, made with the combat. */
 export function createReactions() {
@@ -75,6 +98,10 @@ export function createReactions() {
     on: true,
     /** Groups on the alert, by group id. */
     groups: new Map<number, GroupReaction>(),
+    /** Groups searching a post's grid, by group id. */
+    searches: new Map<number, AreaSearch>(),
+    /** When each observation post last sent a grid, by unit id. */
+    reportedAt: new Map<number, number>(),
     /** Units driving to cover, waiting there or driving back, by unit id. */
     moves: new Map<number, UnitMove>(),
     /** Smoke salvos fired, by unit id. */
@@ -184,6 +211,7 @@ export function stepReactions(c: Combat, world: World, dt: number) {
   if (world.smoke?.length) world.smoke = stepSmoke(world.smoke, r.wind[0], r.wind[1], dt);
   r.smoke = world.smoke ?? [];
   for (const [g, gr] of r.groups) if (gr.until <= c.time) r.groups.delete(g);
+  for (const [g, sr] of r.searches) if (sr.until <= c.time) r.searches.delete(g);
   for (const [id, mv] of r.moves) {
     const u = c.units[id];
     if (!u?.alive) {
@@ -228,6 +256,36 @@ export function inSearchCone(c: Combat, u: Unit, hx: number, hz: number): boolea
   let d = Math.abs(a - b) % (Math.PI * 2);
   if (d > Math.PI) d = Math.PI * 2 - d;
   return d < SEARCH_CONE;
+}
+
+/**
+ * An observation post sends a grid: the post's own group, and every group with a ground unit
+ * within SHARE_RANGE of the grid, search there.
+ */
+export function searchAround(c: Combat, group: number, at: Vec3) {
+  const r = c.react;
+  if (!r.on) return;
+  const near = new Set<number>([group]);
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air || u.post) continue;
+    if (Math.hypot(u.x - at[0], u.z - at[2]) < SHARE_RANGE) near.add(u.group);
+  }
+  for (const g of near) r.searches.set(g, { until: c.time + SPOT_SEARCH, at });
+}
+
+/** Is the helicopter where the unit's group is searching: in the cone after a hit, or near a post's grid? */
+export function inSearch(c: Combat, u: Unit, hx: number, hz: number): boolean {
+  if (inSearchCone(c, u, hx, hz)) return true;
+  const sr = c.react.searches.get(u.group);
+  return !!sr && sr.until > c.time && Math.hypot(hx - sr.at[0], hz - sr.at[2]) < AREA_RADIUS;
+}
+
+/** Where the unit's group is looking for you right now, if anywhere (for the drawing: guns turn that way). */
+export function searchPoint(c: Combat, u: Unit): Vec3 | null {
+  const gr = c.react.groups.get(u.group);
+  if (gr && gr.until > c.time) return gr.from;
+  const sr = c.react.searches.get(u.group);
+  return sr && sr.until > c.time ? sr.at : null;
 }
 
 /** Is this unit moving or in cover right now (for the drawing)? */

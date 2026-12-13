@@ -21,10 +21,13 @@
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
-// and an alerted group tracks you twice as fast for a while. You are MASKED when no enemy
-// within 6 km has a line of sight to you (or ground clutter hides you from it).
+// and an alerted group tracks you twice as fast for a while. Its grid sets the groups near it
+// searching there (react.ts) and calls the battery onto it (artillery.ts), again every few
+// seconds while it keeps you in sight. You are MASKED when no enemy within 6 km has a line of
+// sight to you (or ground clutter hides you from it).
 
-import { inSearchCone, SEARCH_RANGE, SEARCH_TRACK } from './react';
+import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, searchAround } from './react';
+import { callFire, callShell, shellBurst } from './artillery';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
@@ -34,7 +37,7 @@ import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
 import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
-import { clamp, G, KT } from './math';
+import { clamp, G, gauss, KT } from './math';
 import { inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
@@ -304,6 +307,10 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
         c.alertAt = c.time;
       }
       break;
+    case 'arty':
+      shellBurst(c, h, e.p, false);
+      if (e.call) callShell(c, h, e.p);
+      break;
   }
 }
 
@@ -324,7 +331,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       continue;
     }
     if (u.post) {
-      stepPost(c, marks, u, st, dt);
+      stepPost(c, marks, world, u, st, dt);
       continue;
     }
     const t = threatOf(u.kind, c.line);
@@ -340,8 +347,9 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
     const look = (m: Mark) => {
       const dist = len(sub(m.hc, uc));
-      // a group that was just hit searches hard toward where it thinks the shot came from
-      const cone = inSearchCone(c, u, m.h.x, m.h.z);
+      // a group that was just hit searches hard toward where it thinks the shot came from,
+      // and one a post sent a grid to searches round it
+      const cone = inSearch(c, u, m.h.x, m.h.z);
       const seen = m.alive && canSee(m, u, dist, (t.reach && !m.radarBlocked ? m.range * t.reach : m.range) * (cone ? SEARCH_RANGE : 1));
       return { dist, cone, seen };
     };
@@ -466,10 +474,6 @@ function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, har
   c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5, harm, dark, mg });
 }
 
-function gauss(rand: () => number): number {
-  return (rand() + rand() + rand() + rand() - 2) * 1.73;
-}
-
 /** One 57 mm round: fuzed for where the gun's sight expects you when it gets there. */
 function fireShell(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, error: number) {
   let t = len(sub(hc, from)) / SHELL_SPEED;
@@ -546,7 +550,7 @@ function launchMissile(c: Combat, h: Body, from: Vec3, hc: Vec3, seeker: Seeker)
   c.alertAt = c.time;
 }
 
-function hurt(c: Combat, kind: 'gun' | 'mg' | 'missile') {
+export function hurt(c: Combat, kind: 'gun' | 'mg' | 'missile') {
   c.hitAt = c.time;
   c.events.push({ sound: 'hit', p: [0, 0, 0] });
   // the rest of a machine gun burst only rattles off the airframe
@@ -637,8 +641,11 @@ export function decoyMissiles(c: Combat) {
   for (const m of c.enemyMissiles) if (!m.decoyed && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
 }
 
-/** An observation post: watches, and after a few seconds of you puts its group on the alert. */
-function stepPost(c: Combat, marks: Mark[], u: Unit, st: ThreatState, dt: number) {
+/**
+ * An observation post: watches, and after a few seconds of you puts its group on the alert and
+ * sends a grid, again every POST_UPDATE seconds while it still sees you.
+ */
+function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
   if (!u.alive) {
     st.seen = false;
     return;
@@ -654,6 +661,12 @@ function stepPost(c: Combat, marks: Mark[], u: Unit, st: ThreatState, dt: number
     else if (c.time - c.alertAt > 2) enemyFire(c, marks[0].h, { k: 'post', x: u.x, z: u.z });
   }
   c.alerted[u.group] = c.time + ALERT_TIME;
+  if (!by || !c.react.on || c.time - (c.react.reportedAt.get(u.id) ?? -99) < POST_UPDATE) return;
+  c.react.reportedAt.set(u.id, c.time);
+  const x = by.h.x + gauss(c.rand) * REPORT_ERROR, z = by.h.z + gauss(c.rand) * REPORT_ERROR;
+  const grid: Vec3 = [x, terrainHeight(world, x, z), z];
+  searchAround(c, u.group, grid);
+  callFire(c, world, u.id, grid);
 }
 
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {

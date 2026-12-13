@@ -30,7 +30,7 @@ const FX_STALE = 0.35;
  * Bursts and puffs that go across. Not 'kill': a kill blows up on both computers already, as the
  * kill itself goes across. The order is the wire code.
  */
-const FX_BLASTS: BlastKind[] = ['spark', 'dust', 'rocket', 'hellfire', 'smoke', 'trail', 'dud', 'flare', 'chaff', 'flash', 'flak'];
+const FX_BLASTS: BlastKind[] = ['spark', 'dust', 'rocket', 'hellfire', 'smoke', 'trail', 'dud', 'flare', 'chaff', 'flash', 'flak', 'earth'];
 /** Weapon sounds that go across, heard by distance. Not 'explosion', which comes with the kill. */
 const FX_SOUNDS: CombatSound[] = ['cannon', 'rocket', 'hellfire', 'impact'];
 const MISSILE_KINDS: Missile['kind'][] = ['rocket', 'hellfire', 'sidewinder'];

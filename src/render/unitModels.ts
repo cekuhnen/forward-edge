@@ -529,7 +529,7 @@ function btr(p: Parts, O: string, D: string) {
 }
 
 /** SA-9: a BRDM-2 scout car carrying four missile boxes on a launcher at the back. */
-function sa9(p: Parts, O: string, D: string) {
+function sa9(p: Parts, g: THREE.Group, O: string, D: string) {
   for (const z of [-1.5, 1.6]) wheel(p, 1.0, 0.53, z, 0.53, 0.34, D);
   const full = mir([[0.55, 0.45], [1.17, 1.0], [1.05, 1.76]]);
   p.add(O, loft([
@@ -546,15 +546,21 @@ function sa9(p: Parts, O: string, D: string) {
   p.sym(LAMP, cyl(0.06, 0.06, 0.02, 8, 'z', 0.85, 1.15, -2.7));
   p.add(D, box(0.45, 0.05, 0.6, 0.4, 1.78, -1.1), box(0.45, 0.05, 0.6, -0.4, 1.78, -1.1));
   for (let i = 0; i < 4; i++) p.add(HOLE, box(1.3, 0.03, 0.1, 0, 1.775, 1.6 + i * 0.22));
-  // the launcher: a turntable, the arms and four boxes raised to fire
+  // the launcher: a turntable, and on it the arms and four boxes raised to fire, which turn
   p.add(D, cyl(0.62, 0.66, 0.3, 12, 'y', 0, 1.91, 0.4));
-  p.add(O, block(0.5, 0.65, 0.6, 0, 2.05, 0.45));
-  p.add(STEEL, cyl(0.05, 0.05, 2.2, 6, 'x', 0, 2.55, 0.55));
+  const t = new Parts();
+  t.add(O, block(0.5, 0.65, 0.6, 0, 2.05, 0.05));
+  t.add(STEEL, cyl(0.05, 0.05, 2.2, 6, 'x', 0, 2.55, 0.15));
   for (const x of [-0.95, -0.6, 0.6, 0.95]) {
-    p.add('#4e5a34', place(box(0.32, 0.34, 2.0), x, 2.72, 0.05, 0.6));
-    p.add(MISSILE, place(box(0.28, 0.3, 0.02), x, 3.25, -0.79, 0.6));
+    t.add('#4e5a34', place(box(0.32, 0.34, 2.0), x, 2.72, -0.35, 0.6));
+    t.add(MISSILE, place(box(0.28, 0.3, 0.02), x, 3.25, -1.19, 0.6));
   }
-  p.add(LENS, box(0.15, 0.12, 0.05, 0, 2.62, 0.12));
+  t.add(LENS, box(0.15, 0.12, 0.05, 0, 2.62, -0.28));
+  const turret = new THREE.Group();
+  turret.name = 'turret';
+  turret.position.z = 0.4;
+  t.build(hot, turret);
+  g.add(turret);
 }
 
 /** Ural-type six-wheel truck: long bonnet, steel cab, cargo body under a canvas cover. */
@@ -1070,7 +1076,7 @@ function build(kind: UnitKind): THREE.Group {
     case 'tank': t72(p, O, D); break;
     case 'bmp': bmp(p, O, D, false); break;
     case 'btr': btr(p, O, D); break;
-    case 'sa9': sa9(p, O, D); break;
+    case 'sa9': sa9(p, g, O, D); break;
     case 'truck': truck(p, O, D); break;
     case 'infantry': infantry(p); break;
     case 'bunker': bunker(p); break;

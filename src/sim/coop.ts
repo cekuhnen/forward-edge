@@ -63,7 +63,9 @@ export type EnemyFire =
   | { k: 'aaa'; from: Vec3; what: string }
   | { k: 'sound'; sound: CombatSound; p: Vec3 }
   | { k: 'alert'; text: string }
-  | { k: 'post'; x: number; z: number };
+  | { k: 'post'; x: number; z: number }
+  /** A shell of the battery bursting on the ground (artillery.ts); `call`: the ranging shell, said on the radio. */
+  | { k: 'arty'; p: Vec3; call?: boolean };
 
 /** A hit by the guest's weapons on a unit: unit id, weapon, share of a full hit. */
 export type MateHit = [number, 'round' | 'rocket' | 'hellfire' | 'sidewinder', number];

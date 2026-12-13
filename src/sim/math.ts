@@ -41,6 +41,11 @@ export function wrapPi(a: number): number {
   return t;
 }
 
+/** Roughly normal random number, mean 0, deviation about 1. */
+export function gauss(rand: () => number): number {
+  return (rand() + rand() + rand() + rand() - 2) * 1.73;
+}
+
 /** Deterministic PRNG (mulberry32). Returns floats in [0, 1). */
 export function rng(seed: number): () => number {
   let s = seed >>> 0;

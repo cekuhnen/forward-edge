@@ -5,7 +5,9 @@ import { MATE_TIMEOUT } from '../sim/coop';
 import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
 import type { BlastKind, Combat } from '../sim/combat';
-import { UNIT_TYPES, type Unit } from '../sim/units';
+import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
+import { approach, clamp, wrapPi } from '../sim/math';
+import { searchPoint } from '../sim/react';
 import { paint } from './shapes';
 import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
 import type { Look } from './world';
@@ -77,7 +79,14 @@ const SMOKE_PUFFS: [number, number, number, number][] = [
   [0.25, 0.7, 0.2, 0.38], [-0.3, 0.65, -0.2, 0.36], [0.05, 0.95, 0, 0.3],
 ];
 
-const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak']);
+const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak', 'earth']);
+/** Units whose turret turns to follow you, or to search where they were told to look. */
+const TURRETS = new Set<UnitKind>(['zsu', 's60', 'sa9']);
+/** How fast a turret slews, radians a second: onto you when tracking, and searching. */
+const SLEW_TRACK = 2;
+const SLEW_SEARCH = 0.8;
+/** Searching, the guns look this high over the ground where they think you are, metres. */
+const SEARCH_LOOK_UP = 60;
 
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
   spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
@@ -94,6 +103,8 @@ const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number;
   // a 57 mm shell bursting: a hard flash, then black smoke that hangs where it went off
   flash: { color: '#ffffe0', end: '#ff9020', from: 3, to: 7, rise: 0, opacity: 1 },
   flak: { color: '#242220', end: '#4a4642', from: 3, to: 8, rise: 0.5, opacity: 0.9 },
+  // an artillery shell bursting on the ground: a fountain of dark earth that settles to dust
+  earth: { color: '#3a2e22', end: '#7c6e5a', from: 2, to: 9, rise: 6, opacity: 0.95 },
   flare: { color: '#ffffff', end: '#ffd060', from: 0.8, to: 0.5, rise: -14, opacity: 1 },
   chaff: { color: '#c8ccd0', end: '#9aa0a6', from: 2, to: 9, rise: -4, opacity: 0.35 },
 };
@@ -134,6 +145,10 @@ export class CombatView {
   }
   private unitMeshes: THREE.Group[] = [];
   private wrecked: boolean[] = [];
+  /** Where each turret points now (relative to the hull) and its guns' elevation, as they slew. */
+  private aims: { az: number; el: number }[] = [];
+  /** Combat time of the last sync, for the slewing. */
+  private syncedAt = 0;
   /** Our wingman's Apache, when one flies with you. */
   private wingMesh: THREE.Group | null = null;
   /** The other player's Apache in co-op. */
@@ -304,6 +319,7 @@ export class CombatView {
       return g;
     });
     this.wrecked = units.map(() => false);
+    this.aims = [];
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -317,6 +333,8 @@ export class CombatView {
     const bursting = (i: number) => (c.threats[i]?.burst ?? 0) > 0 || ((remote?.guns.get(i) ?? 0) & 2) !== 0;
     const shotAt = (i: number) => Math.max(c.threats[i]?.shotAt ?? -99, remote?.gunShotAt.get(i) ?? -99);
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
+    const dt = clamp(c.time - this.syncedAt, 0, 0.1);
+    this.syncedAt = c.time;
     this.syncScout(c);
     this.syncWing(c);
     this.syncMate(c);
@@ -335,13 +353,23 @@ export class CombatView {
         if (rotor) rotor.visible = u.alive || u.air.falling;
         spinRotors(m, c.time + i * 0.13);
       }
-      // a gun swings round and raises its barrels as it follows you
-      if ((u.kind === 's60' || u.kind === 'zsu') && u.alive && c.threats[i].track > 0.5) {
-        const dx = eye.x - u.x, dz = eye.z - u.z;
+      // a gun swings round and raises its barrels as it follows you; told where to look (a
+      // post's grid, where a shot came from) it turns that way and searches the sky over it
+      if (TURRETS.has(u.kind) && u.alive) {
+        const tracking = (c.threats[i]?.track ?? 0) > 0.5;
+        const look = tracking ? null : searchPoint(c, u);
         const turret = m.getObjectByName('turret');
         const cradle = m.getObjectByName('cradle');
-        if (turret) turret.rotation.y = u.heading - Math.atan2(dx, -dz);
-        if (cradle) cradle.rotation.x = Math.max(0.05, Math.atan2(eye.y - u.y - cradle.position.y, Math.hypot(dx, dz)));
+        if (turret && (tracking || look)) {
+          const [tx, ty, tz] = look ? [look[0], look[1] + SEARCH_LOOK_UP, look[2]] : [eye.x, eye.y, eye.z];
+          const dx = tx - u.x, dz = tz - u.z;
+          const aim = (this.aims[i] ??= { az: turret.rotation.y, el: cradle?.rotation.x ?? 0 });
+          const slew = tracking ? SLEW_TRACK : SLEW_SEARCH;
+          aim.az += clamp(wrapPi(u.heading - Math.atan2(dx, -dz) - aim.az), -slew * dt, slew * dt);
+          aim.el = approach(aim.el, Math.max(0.05, Math.atan2(ty - u.y - (cradle?.position.y ?? 0), Math.hypot(dx, dz))), slew * 0.5, dt);
+          turret.rotation.y = aim.az;
+          if (cradle) cradle.rotation.x = aim.el;
+        }
       }
       // muzzle flashes: the four-barrel 23 mm flickers on every frame of a burst, round after
       // round from one barrel or another; the 57 mm flares once as each shell leaves

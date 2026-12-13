@@ -54,6 +54,7 @@ import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import { createArtillery, stepArtillery, type Artillery } from './artillery';
 import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
@@ -124,7 +125,7 @@ export interface Missile {
   by?: 'wing';
 }
 
-export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak';
+export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth';
 
 export interface Blast {
   kind: BlastKind;
@@ -133,7 +134,7 @@ export interface Blast {
   life: number;
 }
 
-export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby';
+export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby' | 'incoming';
 
 export interface CombatEvent {
   sound: CombatSound;
@@ -253,6 +254,8 @@ export interface Combat {
   downed: string | null;
   /** How the enemy reacts to being hit: smoke, scatter, search (react.ts). */
   react: Reactions;
+  /** The battery the observation posts call onto you (artillery.ts). */
+  arty: Artillery;
   /** The AI wingman, when you took one (wingman.ts). */
   wing: Wingman | null;
   /** Help asked for this flight: it costs points (scoring.ts). */
@@ -351,7 +354,7 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
 };
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4 };
+const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 
@@ -494,6 +497,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     alerted: groups.map(() => -99),
     downed: null,
     react: createReactions(),
+    arty: createArtillery(),
     wing: null,
     help: { lase: 0, scoutLaunch: 0, scoutMove: 0 },
     coop: null,
@@ -766,7 +770,10 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   stepTeam(c, h, world, dt);
   if (c.wing) stepWingman(c, c.wing, h, world, dt);
   if (guest) stepEnemyShots(c, h, world, dt);
-  else stepEnemies(c, h, world, dt, input.realistic);
+  else {
+    stepEnemies(c, h, world, dt, input.realistic);
+    stepArtillery(c, h, world);
+  }
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
   if (reason && !c.downed) c.downed = reason;

@@ -18,6 +18,7 @@
 // Browsers block audio until the user interacts, so this starts on the first key press.
 
 import type { CombatSound } from '../sim/combat';
+import { WHISTLE } from '../sim/artillery';
 import type { Heli } from '../sim/flight';
 import { clamp, rng, smoothstep } from '../sim/math';
 
@@ -129,6 +130,14 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
   });
   const decoyLp = onePole(sr);
   const decoy = render(ctx, 0.25, 27, (t, n) => decoyLp(n, 4000) * 2 * Math.exp(-t / 0.05));
+  // an artillery shell coming in: a whistle falling in pitch and swelling, cut off as it lands
+  const W = WHISTLE;
+  const whistleLp = onePole(sr);
+  const incoming = render(ctx, W, 32, (t, n) => {
+    const phase = 2 * Math.PI * (1300 * t - (700 * t * t) / (2 * W)) + 0.4 * Math.sin(2 * Math.PI * 6 * t);
+    const env = Math.pow(t / W, 1.6) * Math.min(1, (W - t) / 0.03);
+    return (Math.sin(phase) * 0.9 + whistleLp(n, 3000) * 0.5) * env;
+  });
   return {
     cannon,
     rocket,
@@ -141,6 +150,7 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
     hit,
     decoy,
     flyby,
+    incoming,
   };
 }
 
@@ -357,6 +367,16 @@ export class Sound {
     const src = ctx.createBufferSource();
     src.buffer = this.sfxBuffers[kind];
     const g = ctx.createGain();
+    if (kind === 'incoming') {
+      // only a shell coming down near you is heard, and it is heard as it comes, not after
+      if (distance > 1500) return;
+      g.gain.value = 0.5 / (1 + distance / 200);
+      src.playbackRate.value = 0.95 + Math.random() * 0.1;
+      src.connect(g);
+      g.connect(this.master);
+      src.start();
+      return;
+    }
     if (kind === 'flyby') {
       // distance is the miss distance: a round a few metres off is loud
       g.gain.value = Math.min(0.7, 0.7 / (1 + distance / 6));
