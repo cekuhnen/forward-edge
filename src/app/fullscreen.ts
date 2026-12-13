@@ -8,6 +8,8 @@
 // An iPhone's Safari has no full screen for a page: there the button shows how to put the game
 // on the home screen, which opens it full screen (the manifest asks for that). Started from the
 // home screen, or in a browser that cannot do either, there is no button.
+//
+// On a tablet the intro's first tap (the one that starts it) also turns full screen on.
 
 import { textWidth } from '../ui/font';
 import type { Gfx } from '../ui/gfx';
@@ -78,13 +80,26 @@ function toggle() {
   }
 }
 
+/**
+ * A tap anywhere on a screen that asks for it (the intro) turns full screen on: only the first
+ * one, only with a finger (a tablet or phone; a mouse keeps the page as the player set it), only
+ * where the browser can, and not when the game is full screen already.
+ */
+export function tapGoesFull(kind: FullscreenKind, pointerType: string, alreadyTapped: boolean, full: boolean): boolean {
+  return kind === 'api' && pointerType === 'touch' && !alreadyTapped && !full;
+}
+
 export class FullscreenButton {
   readonly kind: FullscreenKind;
   /** The screen shows the button this frame (set before drawing). */
   shown = false;
+  /** The screen turns full screen on at its first tap this frame (set before drawing). */
+  firstTap = false;
+  /** The first tap has been used, whatever came of it: once per visit to the page. */
+  private tapped = false;
   private hintUntil = 0;
-  /** A finger came down on the button: it acts as it lifts. */
-  private armed: number | null = null;
+  /** A finger came down on the button, or as the first tap: it acts as it lifts. */
+  private armed: { id: number; what: 'button' | 'tap' } | null = null;
 
   constructor(root: HTMLElement, private toLogical: (x: number, y: number) => [number, number]) {
     this.kind = fullscreenKind(readEnv());
@@ -92,22 +107,37 @@ export class FullscreenButton {
     const hit = (e: { clientX: number; clientY: number }) => this.shown && onButton(...this.toLogical(e.clientX, e.clientY));
     // capture on the box, ahead of the game's own listeners on the canvas inside it
     root.addEventListener('pointerdown', (e) => {
-      if (!hit(e)) return;
-      e.preventDefault(); // no mousedown after it, so the screen under the button hears nothing
-      e.stopPropagation();
-      if (e.pointerType === 'mouse') this.act();
-      else this.armed = e.pointerId;
+      if (hit(e)) {
+        e.preventDefault(); // no mousedown after it, so the screen under the button hears nothing
+        e.stopPropagation();
+        if (e.pointerType === 'mouse') this.act();
+        else this.armed = { id: e.pointerId, what: 'button' };
+      } else if (this.firstTap && tapGoesFull(this.kind, e.pointerType, this.tapped, isFullscreen())) {
+        // the tap goes on to the screen as well: it starts the intro as ever
+        this.armed = { id: e.pointerId, what: 'tap' };
+      }
     }, true);
     root.addEventListener('mousedown', (e) => {
       if (hit(e)) e.stopPropagation();
     }, true);
+    // a finger acts as it lifts, on touchend, which every browser counts as the player's own
+    // press (Safari on an iPad may not count pointerup); a pen on its pointerup
+    root.addEventListener('touchend', () => this.lift(), true);
     root.addEventListener('pointerup', (e) => {
-      if (this.armed !== e.pointerId) return;
-      this.armed = null;
-      e.stopPropagation();
-      this.act();
+      if (e.pointerType !== 'touch' && this.armed?.id === e.pointerId) this.lift();
     }, true);
     root.addEventListener('pointercancel', () => (this.armed = null), true);
+  }
+
+  private lift() {
+    const a = this.armed;
+    if (!a) return;
+    this.armed = null;
+    if (a.what === 'button') this.act();
+    else {
+      this.tapped = true;
+      if (!isFullscreen()) toggle();
+    }
   }
 
   private act() {

@@ -60,6 +60,8 @@ export interface Screen {
   touchMode?(): TouchMode;
   /** The full-screen button is up in the corner (fullscreen.ts); not when left out. */
   fullscreenButton?(): boolean;
+  /** A tablet's first tap here turns full screen on (fullscreen.ts); not when left out. */
+  fullscreenOnTap?(): boolean;
 }
 
 /** Shared services handed to every screen. */
@@ -290,6 +292,7 @@ export class App {
       } else this.screen.update(dt);
       this.stepCoop();
       this.fullscreen.shown = !upright && !!this.screen.fullscreenButton?.();
+      this.fullscreen.firstTap = !upright && !!this.screen.fullscreenOnTap?.();
       input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
       if (this.fade) {

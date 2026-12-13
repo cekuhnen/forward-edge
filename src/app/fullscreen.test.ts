@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fullscreenKind, ICON, onButton } from './fullscreen';
+import { fullscreenKind, ICON, onButton, tapGoesFull } from './fullscreen';
 
 describe('full-screen button', () => {
   it('goes full screen where the browser can, and hints at the home screen on a phone that cannot', () => {
@@ -21,5 +21,15 @@ describe('full-screen button', () => {
     expect(onButton(20, 5)).toBe(false);
     expect(onButton(5, 16)).toBe(false);
     expect(onButton(160, 100)).toBe(false);
+  });
+
+  it('goes full screen on the first finger tap only, where the browser can and it is not already', () => {
+    expect(tapGoesFull('api', 'touch', false, false)).toBe(true);
+    expect(tapGoesFull('api', 'touch', true, false)).toBe(false);
+    expect(tapGoesFull('api', 'touch', false, true)).toBe(false);
+    expect(tapGoesFull('api', 'mouse', false, false)).toBe(false);
+    expect(tapGoesFull('api', 'pen', false, false)).toBe(false);
+    expect(tapGoesFull('hint', 'touch', false, false)).toBe(false);
+    expect(tapGoesFull('none', 'touch', false, false)).toBe(false);
   });
 });

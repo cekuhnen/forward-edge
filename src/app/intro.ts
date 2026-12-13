@@ -193,6 +193,11 @@ export class IntroScreen extends Menu {
     return true;
   }
 
+  /** On a tablet, the tap that starts the intro also turns full screen on. */
+  fullscreenOnTap() {
+    return true;
+  }
+
   constructor(app: App) {
     super(app);
     const sound = app.ctx.sound;
