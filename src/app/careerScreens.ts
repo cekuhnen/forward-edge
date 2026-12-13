@@ -369,7 +369,7 @@ export class DebriefScreen extends Menu {
       const m = app.mission;
       const s0 = wearDown(front, { destroyed: r.destroyed, losses: r.losses });
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front),
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
       if (zones.won) {

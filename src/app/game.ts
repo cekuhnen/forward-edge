@@ -7,7 +7,7 @@ import type { CoopSession } from '../net/session';
 import { FULL_SCREEN } from './display';
 import type { AppContext } from './app';
 import { WorldView } from '../render/world';
-import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
+import { baseAt, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
 import {
   createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
@@ -47,7 +47,9 @@ import {
   type Clearance,
 } from '../sim/bases';
 import { enemyTurn, HOT_REARM_MINUTES, sightingsOf } from '../sim/onpad';
-import { baseOut, createRaid, raidPass, stepRaid, type Raid, type RaidNews } from '../sim/raid';
+import { baseOut, createRaid, raidPass, stepRaid, type Raid } from '../sim/raid';
+import { createDigIn, digInPass, stepDigIn, type DigIn } from '../sim/digin';
+import { flashKind, type FlashNews } from '../sim/flash';
 import type { OurLoss } from '../sim/front';
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
@@ -113,8 +115,10 @@ export interface FlightReport {
   help: HelpUsed;
   /** A standoff strike's primary achieved without the umbrella ever seeing you: a bonus. */
   unseen: boolean;
-  /** A Hind raid on one of our bases beaten (raid.ts): a bonus. */
+  /** Flash traffic beaten: a Hind raid on one of our bases (raid.ts) or a column stopped (digin.ts): a bonus. */
   quick: boolean;
+  /** Where a column dug in (digin.ts): the war makes that zone stronger for the enemy. */
+  dugIn: XZ[];
   /** For the war (front.ts): every enemy unit destroyed this flight, by anyone, and our losses. */
   destroyed: UnitKind[];
   losses: OurLoss[];
@@ -176,8 +180,9 @@ export class Game {
   private reply = '';
   /** The after-landing menu: which base we are on (-1 outside any), the damage list, the last service. */
   private landedBase = -1;
-  /** Flash traffic: the Hind raid on one of our bases (raid.ts). */
+  /** Flash traffic (flash.ts): the Hind raid on one of our bases (raid.ts), or the dig-in race (digin.ts). */
   private raid: Raid | null = null;
+  private digIn: DigIn | null = null;
   private inspect = false;
   private serviceNote = '';
   /** What HQ heard the enemy doing while we were on the ground (onpad.ts). */
@@ -337,7 +342,8 @@ export class Game {
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
-      quick: this.raid?.state === 'beaten',
+      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten',
+      dugIn: this.digIn?.state === 'dug' ? [this.digIn.at] : [],
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
       losses: this.losses().map((l) => l.loss),
       killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
@@ -397,7 +403,9 @@ export class Game {
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
     this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella);
-    this.raid = createRaid(this.mission.seed);
+    const flash = flashKind(this.mission.seed, !!this.world.war);
+    this.raid = createRaid(this.mission.seed, flash === 'raid');
+    this.digIn = createDigIn(this.mission.seed, flash === 'digin');
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -690,8 +698,6 @@ export class Game {
     const h = this.heli;
     const c = this.combat;
     const minutes = kind === 'hot' ? HOT_REARM_MINUTES : kind === 'rearm' ? REARM_MINUTES : REPAIR_MINUTES;
-    // the raid goes on meanwhile
-    if (this.raid) this.raidNews(raidPass(this.raid, c, this.world, minutes * 60));
     rearm(c, h, this.loadout, kind === 'hot');
     if (kind === 'repair') repair(c);
     let back = 0;
@@ -707,6 +713,12 @@ export class Game {
     if (back > 0 || c.unitsVersion !== this.unitsSeen) {
       this.view.combat.setUnits(c.units);
       this.unitsSeen = c.unitsVersion;
+    }
+    // flash traffic goes on meanwhile; how it ended is HQ's word on the landed page
+    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60)]) {
+      if (!n) continue;
+      this.flashNews(n);
+      if (n.radio.length) this.intel = n.radio[n.radio.length - 1];
     }
     h.time += minutes * 60;
     this.serviceNote = kind === 'hot' ? `HOT REARM IN ${minutes} MINUTES. HALF LOAD`
@@ -1059,7 +1071,7 @@ export class Game {
     const c = this.controls(edges);
     const ev = stepHeli(h, c, this.env, this.settings, STEP);
     this.stepCombat(edges);
-    this.stepRaid();
+    this.stepFlash();
     if (this.training) this.trainingAid(h, ev);
     if (this.combat.downed) {
       this.flash = 1;
@@ -1156,15 +1168,16 @@ export class Game {
     }
   }
 
-  /** Flash traffic: the Hind raid steps on with the battle (not in training or co-op). */
-  private stepRaid() {
-    if (!this.raid) return;
+  /** Flash traffic steps on with the battle (not in training or co-op). */
+  private stepFlash() {
     const h = this.heli;
     const fuel = (h.fuel[0] + h.fuel[1]) / this.fuelFull;
-    this.raidNews(stepRaid(this.raid, this.combat, this.world, h, fuel, STEP, !this.training && !this.coopFlight));
+    const allowed = !this.training && !this.coopFlight;
+    if (this.raid) this.flashNews(stepRaid(this.raid, this.combat, this.world, h, fuel, STEP, allowed));
+    if (this.digIn) this.flashNews(stepDigIn(this.digIn, this.combat, this.world, h, fuel, STEP, allowed));
   }
 
-  private raidNews(n: RaidNews) {
+  private flashNews(n: FlashNews) {
     const h = this.heli;
     for (const e of n.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
     if (this.combat.unitsVersion !== this.unitsSeen) {
@@ -1176,12 +1189,7 @@ export class Game {
       const o = !this.primaryDone ? this.mission.primary : !this.secondaryDone ? this.mission.secondary : null;
       if (o) [this.insX, this.insZ] = [o.x, o.z];
     } else if (n.ins) [this.insX, this.insZ] = n.ins;
-    const r = this.raid!;
-    if (n.ins && n.ins !== 'restore') mark(this.log, { t: h.time, x: n.ins[0], z: n.ins[1], kind: 'spotted', label: `HINDS RAID ${r.name}` });
-    if (r.state === 'lost' && n.ins === 'restore') {
-      const b = this.world.bases[r.base];
-      mark(this.log, { t: h.time, x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
-    }
+    for (const m of n.marks) mark(this.log, { t: h.time, ...m });
     for (const line of n.radio) this.radio(line);
   }
 
@@ -1340,6 +1348,11 @@ export class Game {
     if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
     if (this.raid?.state === 'beaten') lines.push(`{blue:You beat the Hind raid on ${this.raid.name}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (this.raid?.state === 'lost') lines.push(`{red:The Hind raid put ${this.raid.name} out of action.}`);
+    const d = this.digIn;
+    // "on HILL 412", "at KRANZBACH"
+    const place = d ? `${d.on.split(' ')[0].toLowerCase()} ${d.name}` : '';
+    if (d?.state === 'beaten') lines.push(`{blue:You stopped the column before it dug in ${place}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (d?.state === 'dug') lines.push(`{red:The enemy dug in ${place}.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.coopLeave(this.combat.downed || crashed ? 'down' : 'landed');

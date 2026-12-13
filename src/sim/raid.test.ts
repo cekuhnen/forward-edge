@@ -3,10 +3,8 @@ import { createCombat, stepCombat, type Combat, type CombatInput } from './comba
 import { createFlyingHeli, type Heli } from './flight';
 import { scoreMission } from './scoring';
 import { lossValue } from './front';
-import {
-  createRaid, raidBase, raidClock, raidPass, RAID_CHANCE, RAID_DUE, RAID_DUE_SPREAD, RAID_GIVE_UP, RAID_MAX, RAID_MIN, RAID_QUIET, RAID_REACH,
-  routeClear, stepRaid, type Raid,
-} from './raid';
+import { FLASH_CHANCE, FLASH_DUE, FLASH_DUE_SPREAD, FLASH_GIVE_UP, FLASH_QUIET, flashKind, flashTimer } from './flash';
+import { createRaid, raidBase, raidClock, raidPass, RAID_MAX, RAID_MIN, RAID_REACH, routeClear, stepRaid, type Raid } from './raid';
 import { setRegion } from './region';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES } from './units';
@@ -35,8 +33,8 @@ function setup(i: number): { c: Combat; h: Heli } {
 
 /** A raid that is due now. */
 function due(): Raid {
-  const r = createRaid(1);
-  return { ...r, state: 'pending', dueAir: 0, retryAir: 0, quiet: RAID_QUIET };
+  const r = createRaid(1, true);
+  return { ...r, state: 'pending', dueAir: 0, retryAir: 0, quiet: FLASH_QUIET };
 }
 
 /** Run the raid with the helicopter where it is until it starts. */
@@ -47,17 +45,26 @@ function start(r: Raid, c: Combat, h: Heli) {
 }
 
 describe('flash traffic: the Hind raid', () => {
-  it('comes on about 40% of flights, due 5 to 15 minutes of flying in', () => {
-    let on = 0;
-    for (let s = 1; s <= 400; s++) {
-      const r = createRaid(s);
-      if (r.state === 'pending') on++;
-      expect(r.dueAir).toBeGreaterThanOrEqual(RAID_DUE);
-      expect(r.dueAir).toBeLessThanOrEqual(RAID_DUE + RAID_DUE_SPREAD);
+  it('flash traffic comes on about 40% of flights, half raids, due 5 to 15 minutes of flying in', () => {
+    let on = 0, raids = 0, noWarRaids = 0;
+    for (let s = 1; s <= 800; s++) {
+      const k = flashKind(s, true);
+      if (k) on++;
+      if (k === 'raid') raids++;
+      // without zones there is no dig-in race: the raid instead
+      if (flashKind(s, false) === 'raid') noWarRaids++;
+      expect(flashKind(s, false) !== null).toBe(k !== null);
+      const t = flashTimer(s);
+      expect(t.dueAir).toBeGreaterThanOrEqual(FLASH_DUE);
+      expect(t.dueAir).toBeLessThanOrEqual(FLASH_DUE + FLASH_DUE_SPREAD);
     }
-    expect(on / 400).toBeGreaterThan(RAID_CHANCE - 0.08);
-    expect(on / 400).toBeLessThan(RAID_CHANCE + 0.08);
-    expect(createRaid(5)).toEqual(createRaid(5));
+    expect(on / 800).toBeGreaterThan(FLASH_CHANCE - 0.06);
+    expect(on / 800).toBeLessThan(FLASH_CHANCE + 0.06);
+    expect(raids / on).toBeGreaterThan(0.4);
+    expect(raids / on).toBeLessThan(0.6);
+    expect(noWarRaids).toBe(on);
+    expect(createRaid(5, true)).toEqual(createRaid(5, true));
+    expect(createRaid(5, false).state).toBe('none');
   });
 
   it('sets the clock from the trip, within its limits', () => {
@@ -120,7 +127,7 @@ describe('flash traffic: the Hind raid', () => {
     stepRaid(t, c, world, h, 1, STEP, false);
     expect(t.state).toBe('pending');
     // and dropped once long past due
-    r.air = r.dueAir + RAID_GIVE_UP + 1;
+    r.air = r.dueAir + FLASH_GIVE_UP + 1;
     stepRaid(r, c, world, h, 1, STEP);
     expect(r.state).toBe('dropped');
   });

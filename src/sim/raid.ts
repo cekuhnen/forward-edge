@@ -5,8 +5,8 @@
 // with time to spare, the straight route to it passes no live enemy air defence, nobody has seen
 // you for half a minute, you have fuel and something to shoot a Hind with.
 //
-// - Decided at take-off: 40% of flights, due 5 to 15 minutes of flying in; if the rules don't
-//   hold, HQ tries again every 30 s for 10 minutes, then drops it.
+// - Decided at take-off (flash.ts): a fifth of flights (two fifths without zones), due 5 to 15 minutes of flying in; if the
+//   rules don't hold, HQ tries again every 30 s for 10 minutes, then drops it.
 // - Two Hinds appear 3.2 km north of the base and fly in (about 45 s), then make rocket and gun
 //   runs over it: in to 400 m, out for 8 s, round again (enemy.ts flies them, `raidHeading`).
 // - The base holds out for the clock: its strength (100) drains only while raiders make runs
@@ -19,23 +19,11 @@
 
 import type { Combat, CombatEvent, Vec3 } from './combat';
 import { createThreatStates } from './enemy';
+import { clockFrom, flashStep, flashTimer, noNews, type FlashNews, type FlashTimer } from './flash';
 import type { Heli } from './flight';
-import { rng } from './math';
 import { terrainHeight, type World } from './terrain';
 import { threatOf, UNIT_TYPES, type Unit } from './units';
 
-/** Share of flights that get a raid. */
-export const RAID_CHANCE = 0.4;
-/** Due after this much flying (seconds airborne), plus up to RAID_DUE_SPREAD more. */
-export const RAID_DUE = 300;
-export const RAID_DUE_SPREAD = 600;
-/** HQ tries again this often, and gives up this long after it was due (seconds airborne). */
-export const RAID_RETRY = 30;
-export const RAID_GIVE_UP = 600;
-/** Nobody has seen you for this long, seconds. */
-export const RAID_QUIET = 30;
-/** At least this share of a full fuel load. */
-export const RAID_FUEL = 1 / 3;
 /** Rounds the gun needs, without Sidewinders, to take on two Hinds. */
 export const RAID_ROUNDS = 100;
 /** A base this near or far may be called, metres. */
@@ -62,14 +50,8 @@ const AIR_DEFENCE = new Set(['sa9', 'zsu', 's60']);
 
 export type RaidState = 'none' | 'pending' | 'on' | 'beaten' | 'lost' | 'dropped';
 
-export interface Raid {
+export interface Raid extends FlashTimer {
   state: RaidState;
-  /** Seconds airborne so far, and when it is due, and the next try. */
-  air: number;
-  dueAir: number;
-  retryAir: number;
-  /** Seconds since any enemy last saw you. */
-  quiet: number;
   /** Index in world.bases of the base under attack, its name, and the raiders' unit ids. */
   base: number;
   name: string;
@@ -83,20 +65,11 @@ export interface Raid {
   calls: number;
 }
 
-/** What one step of the raid brings: radio lines, sounds, and the INS to set or put back. */
-export interface RaidNews {
-  radio: string[];
-  events: CombatEvent[];
-  /** Steer the INS here, or 'restore' to the open objective. */
-  ins?: [number, number] | 'restore';
-}
+export type RaidNews = FlashNews;
 
-/** Decided at take-off from the mission seed: a raid or not, and when. */
-export function createRaid(seed: number): Raid {
-  const r = rng(seed * 31 + 11);
-  const on = r() < RAID_CHANCE;
-  const dueAir = RAID_DUE + r() * RAID_DUE_SPREAD;
-  return { state: on ? 'pending' : 'none', air: 0, dueAir, retryAir: dueAir, quiet: 0, base: -1, name: '', ids: [], strength: 100, drain: 0, clock: 0, calls: 0 };
+/** Decided at take-off: `on` when the flight's flash traffic is the raid (flash.ts), and when. */
+export function createRaid(seed: number, on: boolean): Raid {
+  return { ...flashTimer(seed), state: on ? 'pending' : 'none', base: -1, name: '', ids: [], strength: 100, drain: 0, clock: 0, calls: 0 };
 }
 
 /** The clock for a trip of `dist` metres, seconds. */
@@ -142,13 +115,6 @@ export function armedForHinds(c: Combat): boolean {
   return c.stores.sidewinder > 0 || c.stores.cannon >= RAID_ROUNDS;
 }
 
-/** "2 O'CLOCK": where a point lies around the helicopter, nose at twelve. */
-function clock(h: Heli, x: number, z: number): number {
-  const b = Math.atan2(x - h.x, -(z - h.z)) - h.heading;
-  const hour = ((Math.round((b / (2 * Math.PI)) * 12) % 12) + 12) % 12;
-  return hour === 0 ? 12 : hour;
-}
-
 /** Two Hinds set off for base `i`. */
 function launch(r: Raid, c: Combat, world: World, h: Heli, i: number): RaidNews {
   const b = world.bases[i];
@@ -178,7 +144,12 @@ function launch(r: Raid, c: Combat, world: World, h: Heli, i: number): RaidNews 
   r.clock = raidClock(dist);
   r.drain = 100 / Math.max(60, r.clock - RAID_ARRIVE) / r.ids.length;
   r.strength = 100;
-  return { radio: [`HQ: FLASH. 2 HINDS INBOUND TO ${r.name}. ${clock(h, b.x, b.z)} O'CLOCK ${Math.round(dist / 1000)} KM. INS SET`], events: [], ins: [b.x, b.z] };
+  return {
+    ...noNews(),
+    radio: [`HQ: FLASH. 2 HINDS INBOUND TO ${r.name}. ${clockFrom(h, b.x, b.z)} O'CLOCK ${Math.round(dist / 1000)} KM. INS SET`],
+    marks: [{ x: b.x, z: b.z, kind: 'spotted', label: `HINDS RAID ${r.name}` }],
+    ins: [b.x, b.z],
+  };
 }
 
 /** The raid is over: raiders still flying go home and wait as ordinary Hinds. */
@@ -219,20 +190,12 @@ function baseLost(r: Raid, c: Combat, world: World): CombatEvent[] {
  * and co-op, where HQ never calls one.
  */
 export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number, dt: number, allowed = true): RaidNews {
-  const news: RaidNews = { radio: [], events: [] };
+  const news = noNews();
   if (r.state === 'pending') {
     if (!allowed) return news;
-    const airborne = !h.onGround && !h.crashed && h.agl > 10;
-    if (airborne) r.air += dt;
-    const seen = c.units.some((u) => u.alive && u.enemy && c.threats[u.id]?.seen && !c.threats[u.id].mark);
-    r.quiet = seen ? 0 : r.quiet + dt;
-    if (r.air < r.retryAir) return news;
-    if (r.air > r.dueAir + RAID_GIVE_UP) {
-      r.state = 'dropped';
-      return news;
-    }
-    r.retryAir = r.air + RAID_RETRY;
-    if (!airborne || r.quiet < RAID_QUIET || fuel < RAID_FUEL || !armedForHinds(c)) return news;
+    const step = flashStep(r, c, h, fuel, dt);
+    if (step === 'drop') r.state = 'dropped';
+    if (step !== 'try' || !armedForHinds(c)) return news;
     const i = raidBase(c, world, h.x, h.z);
     return i < 0 ? news : launch(r, c, world, h, i);
   }
@@ -277,6 +240,7 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
     standDown(r, c);
     news.events.push(...baseLost(r, c, world));
     news.radio.push(`${r.name}: PAD IS HIT. NO FUEL OR AMMO HERE`);
+    news.marks.push({ x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
     news.ins = 'restore';
   }
   return news;
@@ -311,7 +275,7 @@ export function baseOut(r: Raid | null, i: number): boolean {
  * them, for `seconds`. Returns the news if that settles it.
  */
 export function raidPass(r: Raid, c: Combat, world: World, seconds: number): RaidNews {
-  const news: RaidNews = { radio: [], events: [] };
+  const news = noNews();
   if (r.state !== 'on') return news;
   const n = r.ids.filter((id) => c.units[id].alive).length;
   r.strength -= r.drain * n * seconds;
@@ -321,6 +285,8 @@ export function raidPass(r: Raid, c: Combat, world: World, seconds: number): Rai
   standDown(r, c);
   baseLost(r, c, world);
   news.radio.push(`${r.name}: PAD IS HIT. NO FUEL OR AMMO HERE`);
+  const b = world.bases[r.base];
+  news.marks.push({ x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
   news.ins = 'restore';
   return news;
 }

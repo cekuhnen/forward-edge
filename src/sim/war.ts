@@ -94,6 +94,8 @@ export const SECONDARY_HIT = 1;
 /** A side this many times stronger takes a zone held by the other; this many contests it. */
 export const TAKE = 1.5;
 export const CONTEST = 1.2;
+/** A column that dug in (digin.ts) adds this much enemy strength to its zone. */
+export const DUG_IN = 2;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
 const CONTESTED_BAND = 5000;
 
@@ -427,6 +429,8 @@ export interface Battle {
   objectives: { x: number; z: number; done: boolean; primary: boolean }[];
   /** The enemy's overall strength after the mission (front.ts): its zones hold a tenth of it. */
   strength: number;
+  /** Where a column dug in this flight (digin.ts): DUG_IN more enemy strength in that zone. */
+  dugIn?: XZ[];
 }
 
 export interface Settlement {
@@ -467,6 +471,12 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     s.enemy = tenth(Math.max(0, s.enemy - hitEnemy[i]));
     if (i !== layout.home) s.us = tenth(Math.max(0, s.us - hitUs[i]));
   });
+  // a column that dug in holds its zone harder; in one of ours it makes a fight of it
+  for (const [x, z] of b.dugIn ?? []) {
+    const s = zs[at(x, z)];
+    s.enemy = Math.min(ZONE_MAX, s.enemy + DUG_IN);
+    if (s.owner === 'us') s.owner = 'contested';
+  }
 
   const before = zs.map((s) => ({ ...s }));
   const out: Settlement = { taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false };
