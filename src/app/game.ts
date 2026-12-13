@@ -80,7 +80,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 /** Seconds the wingman's order menu waits for a number. */
@@ -1258,6 +1258,7 @@ export class Game {
       fireHeld: flying && this.held('Space'),
       nextTarget: flying && edges.includes('Tab') && !this.input.shift,
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
+      nearestTarget: flying && edges.includes('KeyB'),
       storeTarget: flying && edges.includes('KeyT'),
       clearStored: flying && edges.includes('Shift+KeyT'),
       // the team and the scout answer the radio while the map is up too

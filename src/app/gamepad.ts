@@ -53,7 +53,7 @@ const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.Y]: 'PadY',
     [BTN.LB]: 'KeyT', // store target
     [BTN.RB]: 'PadWeapon',
-    [BTN.LT]: 'Tab', // next target
+    [BTN.LT]: 'Tab', // next target (hold: the nearest, PAD_LONG)
     [BTN.RT]: 'Space', // lock / fire
     [BTN.BACK]: 'KeyM', // sector map
     [BTN.START]: 'Escape', // pause
@@ -121,13 +121,16 @@ export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
  */
 export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
   // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses);
-  // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F)
-  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0' },
-  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0' },
+  // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F);
+  // hold LT: the nearest target (as B)
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB' },
+  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB' },
 };
 
 /** Seconds a button is held for its long code. */
 export const LONG_PRESS = 0.5;
+/** Shorter for the buttons used in a fight: the nearest target can't wait half a second. */
+export const LONG_PRESS_FAST: Partial<Record<number, number>> = { [BTN.LT]: 0.3 };
 
 /** Buttons whose key stays held while the button is down (the rest are presses only). */
 export const PAD_HELD = new Set(['Space']);

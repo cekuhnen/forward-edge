@@ -29,8 +29,21 @@ describe('touch controls', () => {
     t.up(1);
     expect(t.held.has('Space')).toBe(false);
     const target = t.buttons().find((b) => b.id === 'target')!;
-    expect(t.down(2, ...centre(target.box))).toBe('Tab');
+    expect(t.down(2, ...centre(target.box))).toBe(''); // taken, but tap or hold is not known yet
     expect(t.held.size).toBe(0);
+  });
+
+  it('TARGET: a tap is the next target when the finger lifts, a short hold the nearest', () => {
+    const t = flying();
+    const target = t.buttons().find((b) => b.id === 'target')!;
+    t.down(1, ...centre(target.box));
+    expect(t.tick(0.1)).toEqual([]);
+    expect(t.up(1)).toBe('Tab');
+    t.down(2, ...centre(target.box));
+    expect(t.tick(0.2)).toEqual([]);
+    expect(t.tick(0.15)).toEqual(['KeyB']);
+    expect(t.tick(0.5)).toEqual([]); // once
+    expect(t.up(2)).toBeNull(); // no Tab after the hold
   });
 
   it('the right pad is the cyclic, centred where the thumb lands, and springs back', () => {

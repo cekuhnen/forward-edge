@@ -165,6 +165,21 @@ describe('Input with a pad', () => {
     }
   });
 
+  it('LT: a tap is the next target when let go, a short hold the nearest', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.1, [pad()]);
+    expect(i.takePressed()).toEqual(['Tab']);
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 0.2, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.15, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual(['KeyB']); // well before the half second of the other holds
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]); // no Tab after the hold
+  });
+
   it('in the wingman menu the D-pad and Y give the orders and the sticks still fly', () => {
     const i = input();
     i.poll('wingMenu', 1 / 60, [pad([BTN.UP], [0, -1, 0, 0])]);

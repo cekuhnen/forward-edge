@@ -104,41 +104,77 @@ describe('TADS', () => {
     expect(c.candidate).toBeNull();
   });
 
-  it('Tab locks the most dangerous target first, then steps down the list; Shift+Tab steps back', () => {
+  it('Tab locks what can hit you first, most dangerous first, then the rest nearest first; Shift+Tab steps back', () => {
     const world = flatWorld();
     // 0 a truck dead ahead, 1 a tank off to the left, 2 an APC, 3 a SAM far off to the right
     const { c, h } = setup(world, [['truck', 0, -1500], ['tank', -300, -900], ['bmp', 100, -1200], ['sa9', 900, -2500]]);
     h.pitch = -1.5 * (Math.PI / 180);
     const tab = (prev = false) => stepCombat(c, h, world, { ...idle(), nextTarget: !prev, prevTarget: prev }, DT);
     tab();
-    expect(c.lock).toBe(3); // the SAM, though it is the farthest
+    expect(c.lock).toBe(3); // the SAM, though it is the farthest: you are in its reach
     tab();
-    expect(c.lock).toBe(1);
+    expect(c.lock).toBe(2); // the APC's missile reaches you too
     tab();
-    expect(c.lock).toBe(2);
+    expect(c.lock).toBe(1); // the tank has nothing to fire at you: nearest first from here
     tab();
-    expect(c.lock).toBe(0); // the truck comes last
+    expect(c.lock).toBe(0);
     tab();
     expect(c.lock).toBe(3); // and round again
     tab(true);
     expect(c.lock).toBe(0);
   });
 
-  it('with Hellfire selected, Tab and the prompt skip trucks and infantry', () => {
+  it('Tab puts a SAM out of its own range behind a gun that can reach you', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['sa9', 0, -5000], ['zsu', 200, -1500], ['infantry', -100, -1000]]);
+    h.pitch = -0.5 * (Math.PI / 180);
+    const tab = () => stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    tab();
+    expect(c.lock).toBe(1); // the ZSU
+    tab();
+    expect(c.lock).toBe(2); // the infantry's missiles reach you
+    tab();
+    expect(c.lock).toBe(0); // the far SAM last
+  });
+
+  it('B locks the nearest, steps outward when pressed again soon, and starts over later', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -2000], ['truck', 100, -800], ['sa9', -200, -1200]]);
+    h.pitch = -1 * (Math.PI / 180);
+    const near = () => stepCombat(c, h, world, { ...idle(), nearestTarget: true }, DT);
+    near();
+    expect(c.lock).toBe(1);
+    near();
+    expect(c.lock).toBe(2);
+    near();
+    expect(c.lock).toBe(0);
+    near();
+    expect(c.lock).toBe(1); // round to the nearest
+    // a Tab lock, and a while later B: the nearest again
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(0); // after the truck in Tab order: the tank
+    c.nearAt = c.time - 5;
+    near();
+    expect(c.lock).toBe(1);
+  });
+
+  it('with Hellfire selected, infantry and trucks can still be locked and fired on, with a note', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['infantry', 0, -800], ['truck', 50, -1000], ['tank', -400, -1600]]);
     h.pitch = -1 * (Math.PI / 180);
     select(c, h, world, 'hellfire');
-    expect(c.candidate).toBeNull(); // the infantry under the cross is no Hellfire target
+    expect(c.candidate).toBe(0); // the infantry under the cross
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(0); // in missile reach of you
+    expect(c.note).toBe('SOFT TARGET: GUN/ROCKETS');
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(1);
     stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
     expect(c.lock).toBe(2);
-    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
-    expect(c.lock).toBe(2); // the only one
-    c.lock = null;
-    c.units[2].alive = false;
-    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
-    expect(c.lock).toBeNull();
-    expect(c.note).toBe('NO HELLFIRE TARGETS');
+    c.lock = 0;
+    const before = c.stores.hellfire;
+    press(c, h, world);
+    expect(c.stores.hellfire).toBe(before - 1);
   });
 
   it('prompts within 12 degrees of the crosshair', () => {

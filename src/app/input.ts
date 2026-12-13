@@ -2,7 +2,7 @@
 // layout works on US, German and other keyboards. A gamepad (gamepad.ts) sends the same key
 // codes from its buttons, gives analog sticks for the flight, and moves a pointer in menus.
 
-import { flightAxes, LONG_PRESS, NO_AXES, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
+import { flightAxes, LONG_PRESS, LONG_PRESS_FAST, NO_AXES, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
 import { W, H } from '../ui/gfx';
 import { keyFor, type Bindings } from './keybinds';
 import { TouchControls } from './touch';
@@ -116,7 +116,10 @@ export class Input {
       if (e.pointerType === 'touch') this.touch.move(e.pointerId, ...toLogical(e.clientX, e.clientY));
     });
     const lift = (e: PointerEvent) => {
-      if (e.pointerType === 'touch') this.touch.up(e.pointerId);
+      if (e.pointerType !== 'touch') return;
+      // a tap on a button that also has a hold (TARGET) goes out as the finger lifts
+      const code = this.touch.up(e.pointerId);
+      if (code) this.pressed.push({ code, char: null, shift: false, direct: true });
     };
     clickTarget.addEventListener('pointerup', lift);
     clickTarget.addEventListener('pointercancel', lift);
@@ -178,6 +181,7 @@ export class Input {
     const tp = this.touch.axes().pedal;
     for (const code of pedalTaps(this.touchPedalPrev, tp)) this.pressed.push({ code, char: null, shift: false, direct: true });
     this.touchPedalPrev = tp;
+    for (const code of this.touch.tick(dt)) this.pressed.push({ code, char: null, shift: false, direct: true });
     let pad = this.padIndex !== null ? pads[this.padIndex] : null;
     if (!pad?.connected) {
       pad = null;
@@ -218,7 +222,7 @@ export class Input {
       const t = this.padHoldTime.get(b);
       if (r.buttons[b]) {
         if (t === undefined) this.padHoldTime.set(b, 0);
-        else if (t >= 0 && t + dt >= LONG_PRESS) {
+        else if (t >= 0 && t + dt >= (LONG_PRESS_FAST[b] ?? LONG_PRESS)) {
           this.padHoldTime.set(b, -1);
           if (longCode) send(longCode);
         } else if (t >= 0) this.padHoldTime.set(b, t + dt);

@@ -151,6 +151,8 @@ export interface CombatInput {
   nextTarget: boolean;
   /** Shift+Tab: the previous target. */
   prevTarget?: boolean;
+  /** B: the nearest target in view; pressed again soon after, the next one farther out. */
+  nearestTarget?: boolean;
   select: Weapon | null;
   look: -1 | 0 | 1;
   chaff?: boolean;
@@ -205,6 +207,8 @@ export interface Combat {
   lock: number | null;
   /** Unit under the crosshair that Space would lock, or null. */
   candidate: number | null;
+  /** When B last picked a target (pressed again within NEAR_AGAIN it steps outward). */
+  nearAt?: number;
   /** Stored targets, 1 to 4 in order. */
   stored: StoredTarget[];
   /** Last Hellfire launch (for the ripple held Space fires). */
@@ -338,7 +342,16 @@ export const MAX_STORED = 4;
 const HELLFIRE_CLEARANCE = 60;
 /** It cannot be fired at ground that rises steeper than this within 300 m ahead. */
 const HELLFIRE_MIN_CLIMB = 12 * DEG;
-/** Tab order: most dangerous first. */
+/** Pressed again within this many seconds, B steps to the next target out instead of the nearest. */
+const NEAR_AGAIN = 3;
+/** A Hind can reach you with its guns and rockets from this far. */
+const HIND_REACH = 4000;
+/**
+ * Our own, as the enemy kind they look like, so that their reach is judged as the enemy's
+ * (realistic flight: Tab does not tell them apart).
+ */
+const LOOKS_LIKE: Partial<Record<UnitKind, UnitKind>> = { gi: 'infantry', m2: 'bmp', m113: 'btr', m1: 'tank', m551: 'tank', hmmwv: 'truck', m35: 'truck' };
+/** Tab order among the targets that can reach you: most dangerous first. */
 export const TAB_PRIORITY: Record<UnitKind, number> = {
   sa9: 0, hind: 1, hip: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
   // our own, as what they look like (realistic flight: Tab does not tell them apart)
@@ -665,10 +678,33 @@ export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1, friends = f
   return list.sort((a, b) => a.a - b.a).map((e) => e.id);
 }
 
-/** Target ids in Tab order: most dangerous first, nearer first within a kind. */
+/** How far a unit's weapon reaches a helicopter (0: it has nothing to fire at one). */
+export function reachOf(c: Combat, u: Unit): number {
+  const kind = LOOKS_LIKE[u.kind] ?? u.kind;
+  if (kind === 'hind') return HIND_REACH;
+  return threatOf(kind, c.line)?.range ?? 0;
+}
+
+/**
+ * Target ids in Tab order: first the ones that can hit you where you are, most dangerous
+ * first (nearer first within a kind), then the rest, nearest first. A SAM out of its own
+ * range waits behind a gun that is shooting at you.
+ */
 export function tabOrder(c: Combat, h: Heli, ids: number[]): number[] {
-  const key = (id: number) => TAB_PRIORITY[c.units[id].kind];
-  return [...ids].sort((a, b) => key(a) - key(b) || rangeTo(h, c.units[a]) - rangeTo(h, c.units[b]));
+  const range = new Map(ids.map((id) => [id, rangeTo(h, c.units[id])]));
+  const inReach = (id: number) => range.get(id)! <= reachOf(c, c.units[id]);
+  const key = (id: number) => (inReach(id) ? TAB_PRIORITY[c.units[id].kind] : 100);
+  return [...ids].sort((a, b) => key(a) - key(b) || range.get(a)! - range.get(b)!);
+}
+
+/** Target ids nearest first, for B. */
+export function nearOrder(c: Combat, h: Heli, ids: number[]): number[] {
+  return [...ids].sort((a, b) => rangeTo(h, c.units[a]) - rangeTo(h, c.units[b]));
+}
+
+/** The note when a Hellfire is locked onto something soft: the lock stands, the choice is yours. */
+function softNote(c: Combat) {
+  if (c.lock !== null && c.selected === 'hellfire' && !suitsWeapon('hellfire', c.units[c.lock])) note(c, 'SOFT TARGET: GUN/ROCKETS');
 }
 
 /** Worth locking with this weapon: a Hellfire is wasted on trucks and infantry. */
@@ -743,7 +779,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     let best = PROMPT_ANGLE;
     for (const u of c.units) {
       // our own troops too: the TADS shows what they are (and in easy flight, that they are ours)
-      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id] || !suitsWeapon(c.selected, u)) continue;
+      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id]) continue;
       const d = sub(unitCentre(u), eye);
       if (len(d) > TADS_RANGE) continue;
       const a = viewAngles(ax, d);
@@ -756,20 +792,29 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     }
   }
 
-  const cycle = input.nextTarget || input.prevTarget;
+  // whatever weapon is up, any target can be locked: a Hellfire on infantry is your call
+  const cycle = input.nextTarget || input.prevTarget || input.nearestTarget;
   if (cycle && optics === 2) note(c, 'TADS FAILED');
   else if (cycle) {
     const all = visibleTargets(c, h, input.look, !!input.realistic);
-    const order = tabOrder(c, h, all.filter((id) => suitsWeapon(c.selected, c.units[id])));
     if (all.length === 0) note(c, 'NO TARGETS IN VIEW');
-    else if (order.length === 0) note(c, 'NO HELLFIRE TARGETS');
-    else if (c.lock === null || !order.includes(c.lock)) {
-      // first press: the most dangerous (Shift+Tab: the least)
-      c.lock = input.prevTarget ? order[order.length - 1] : order[0];
+    else if (input.nearestTarget) {
+      // the nearest; pressed again soon after, the next one out (and round to the nearest)
+      const order = nearOrder(c, h, all);
+      const again = c.lock !== null && order.includes(c.lock) && c.nearAt !== undefined && c.time - c.nearAt < NEAR_AGAIN;
+      c.lock = again ? order[(order.indexOf(c.lock!) + 1) % order.length] : order[0];
+      c.nearAt = c.time;
     } else {
-      const i = order.indexOf(c.lock);
-      c.lock = order[(i + (input.prevTarget ? -1 : 1) + order.length) % order.length];
+      const order = tabOrder(c, h, all);
+      if (c.lock === null || !order.includes(c.lock)) {
+        // first press: the most dangerous (Shift+Tab: the least)
+        c.lock = input.prevTarget ? order[order.length - 1] : order[0];
+      } else {
+        const i = order.indexOf(c.lock);
+        c.lock = order[(i + (input.prevTarget ? -1 : 1) + order.length) % order.length];
+      }
     }
+    softNote(c);
   }
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
@@ -792,6 +837,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       c.lock = c.candidate;
       c.candidate = null;
       c.fireBlocked = true;
+      softNote(c);
     } else fire(c, h, world, input.look, input.realistic);
   } else if (input.fireHeld && !c.fireBlocked && c.selected === 'hellfire' && c.time - c.hellfireAt >= (input.realistic ? RIPPLE_REALISTIC : RIPPLE_EASY)) {
     // held: ripple the next Hellfire onto the next target that has none on its way; with none

@@ -94,6 +94,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN', ['Digit4', 'Digit5', 'Digit6', 'Digit7']],
     ['SPACE', 'LOCK TARGET / FIRE', ['Space']],
     ['TAB', 'NEXT TARGET, SHIFT+TAB BACK', ['Tab']],
+    ['B', 'NEAREST, AGAIN: NEXT OUT', ['KeyB']],
     ['T', 'STORE TARGET, SHIFT+T CLEAR', ['KeyT']],
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
     ['G', 'SPOTTER: LASE / LASER OFF', ['KeyG']],
@@ -104,7 +105,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
   { title: 'CONTROLLER', keys: [
     ['R STICK', 'CYCLIC: PITCH AND ROLL'],
     ['L STICK', 'COLLECTIVE, TAIL ROTOR'],
-    ['RT   LT', 'LOCK / FIRE    NEXT TARGET'],
+    ['RT   LT', 'LOCK/FIRE  NEXT, HOLD: NEAREST'],
     ['RB   LB', 'NEXT WEAPON   STORE TARGET'],
     ['A    B', 'CHAFF / FLARE, HOLD: JAMMER'],
     ['X', 'HOVER HOLD'],

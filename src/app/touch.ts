@@ -32,6 +32,8 @@ export interface TouchButton {
   box: Box;
   /** Stays held while the finger is down (FIRE). */
   hold?: boolean;
+  /** Held LONG_TOUCH seconds it sends this code instead (TARGET: the nearest); a tap sends its code when the finger lifts. */
+  long?: string;
   /** A switch that is on: drawn lit (X2 while time runs fast, a jammer while it jams). */
   lit?: boolean;
 }
@@ -117,7 +119,7 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'irJam', label: 'IR JAM', code: 'Digit0', box: left(4), lit: !!x.irJam },
     { id: 'radarJam', label: 'RDR JAM', code: 'Digit8', box: left(5), lit: !!x.radarJam },
     { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
-    { id: 'target', label: 'TARGET', code: 'Tab', box: right(1) },
+    { id: 'target', label: 'TARGET', code: 'Tab', box: right(1), long: 'KeyB' },
     { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
     { id: 'fire', label: 'FIRE', code: 'Space', box: right(3, 2 * BH + GAP + 6), hold: true },
     ...helperButtons(x),
@@ -135,7 +137,11 @@ function helperButtons(x: TouchExtras): TouchButton[] {
 
 const inside = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 
-type Grab = { kind: 'pad'; side: PadSide; ox: number; oy: number; x: number; y: number } | { kind: 'button'; button: TouchButton };
+/** Seconds a finger stays on a button for its long code (as the pad's LT). */
+export const LONG_TOUCH = 0.3;
+
+/** A button grab's `t`: seconds the finger has been down, or -1 once the long code went out. */
+type Grab = { kind: 'pad'; side: PadSide; ox: number; oy: number; x: number; y: number } | { kind: 'button'; button: TouchButton; t: number };
 
 export class TouchControls {
   private modeNow: TouchMode = null;
@@ -173,9 +179,10 @@ export class TouchControls {
     if (!this.modeNow) return null;
     const b = this.buttons().find((b) => inside(b.box, x, y));
     if (b) {
-      this.grabs.set(id, { kind: 'button', button: b });
+      this.grabs.set(id, { kind: 'button', button: b, t: 0 });
       if (b.hold) this.held.add(b.code);
-      return b.code;
+      // a button with a long code waits to see whether this is a tap or a hold
+      return b.long ? '' : b.code;
     }
     const side = this.pads().find((s) => inside(PAD_ZONES[s], x, y) && ![...this.grabs.values()].some((g) => g.kind === 'pad' && g.side === s));
     if (side) {
@@ -193,10 +200,26 @@ export class TouchControls {
     }
   }
 
-  up(id: number) {
+  /** A finger lifted: returns the code a tap on a button with a long code sends now, else null. */
+  up(id: number): string | null {
     const g = this.grabs.get(id);
     this.grabs.delete(id);
     if (g?.kind === 'button' && g.button.hold && ![...this.grabs.values()].some((o) => o.kind === 'button' && o.button.code === g.button.code)) this.held.delete(g.button.code);
+    return g?.kind === 'button' && g.button.long && g.t >= 0 ? g.button.code : null;
+  }
+
+  /** Once a frame: the long codes of buttons held long enough. */
+  tick(dt: number): string[] {
+    const out: string[] = [];
+    for (const g of this.grabs.values()) {
+      if (g.kind !== 'button' || !g.button.long || g.t < 0) continue;
+      g.t += dt;
+      if (g.t >= LONG_TOUCH) {
+        g.t = -1;
+        out.push(g.button.long);
+      }
+    }
+    return out;
   }
 
   /** Is a finger on this button (for drawing it pressed)? */
