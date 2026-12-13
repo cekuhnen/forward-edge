@@ -657,6 +657,50 @@ describe('chain gun dispersion', () => {
   });
 });
 
+describe('chain gun high explosive', () => {
+  /** A round dropping onto the ground `dx` metres east of the first unit. */
+  function dropRound(c: Combat, world: World, dx: number) {
+    const u = c.units[0];
+    const x = u.x + dx, z = u.z;
+    c.rounds.push({ p: [x, terrainHeight(world, x, z) + 0.5, z], v: [0, -300, 0], life: 1 });
+  }
+
+  it('bursts on the ground every time, with a flash and dust', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -600]]);
+    for (let i = 0; i < 5; i++) dropRound(c, world, 40 + i * 3);
+    run(c, h, world, DT * 2);
+    expect(c.blasts.filter((b) => b.kind === 'hedp').length).toBe(5);
+    expect(c.blasts.filter((b) => b.kind === 'dust').length).toBe(5);
+  });
+
+  it('harms troops close to the burst, less the farther off, and none past its reach', () => {
+    const world = flatWorld();
+    const r = UNIT_TYPES.infantry.radius;
+    const hpAfter = (dx: number) => {
+      const { c, h } = setup(world, [['infantry', 0, -600]]);
+      c.units[0].y = terrainHeight(world, 0, -600);
+      dropRound(c, world, dx);
+      run(c, h, world, DT * 2);
+      return c.units[0].hp;
+    };
+    const full = UNIT_TYPES.infantry.hp;
+    const near = hpAfter(r + 1), farther = hpAfter(r + 3), beyond = hpAfter(r + 6);
+    expect(near).toBeLessThan(farther);
+    expect(farther).toBeLessThan(full);
+    expect(beyond).toBe(full);
+  });
+
+  it('barely scratches a tank', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -600]]);
+    c.units[0].y = terrainHeight(world, 0, -600);
+    dropRound(c, world, UNIT_TYPES.tank.radius + 1);
+    run(c, h, world, DT * 2);
+    expect(UNIT_TYPES.tank.hp - c.units[0].hp).toBeLessThan(0.1);
+  });
+});
+
 describe('rugged terrain and the enemy', () => {
   it('parks every unit on the ground in open country, and mountains block the view between some of them', () => {
     const world = generateWorld(1986, 'rugged');

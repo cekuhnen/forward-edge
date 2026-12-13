@@ -16,6 +16,7 @@ import { Headlights } from './headlights';
 import { GroundFlashes } from './groundFlash';
 import { RotorWash, type WashSource } from './rotorWash';
 import { Splashes } from './splash';
+import { GunBursts } from './gunBursts';
 import { Searchlights } from './searchlights';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
@@ -174,6 +175,8 @@ const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
   rocket: [0.7, 22, 0.35],
   hellfire: [0.9, 28, 0.5],
   flash: [0.8, 25, 0.2],
+  // each 30 mm round bursting: a small pool, a walked burst flickers along the ground
+  hedp: [0.45, 12, 0.1],
 };
 /** Units whose turret turns to follow you, or to search where they were told to look. */
 const TURRETS = new Set<UnitKind>(['zsu', 's60', 'sa9']);
@@ -205,6 +208,8 @@ const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number;
   pall: { color: '#4a423a', end: '#8a8478', from: 8, to: 30, rise: 26, opacity: 0.7 },
   flare: { color: '#ffffff', end: '#ffd060', from: 0.8, to: 0.5, rise: -14, opacity: 1 },
   chaff: { color: '#c8ccd0', end: '#9aa0a6', from: 2, to: 9, rise: -4, opacity: 0.35 },
+  // a 30 mm round bursting: drawn by gunBursts.ts (seen on the infrared camera too), not here
+  hedp: { color: '#fff4c8', end: '#ffd070', from: 1, to: 1, rise: 0, opacity: 0 },
 };
 
 class Pool<T extends THREE.Object3D> {
@@ -273,6 +278,8 @@ export class CombatView {
   private searchlights: Searchlights;
   /** Water thrown up where strikes land in a river. */
   private splashes: Splashes;
+  /** Our 30 mm rounds bursting where they strike: flash and fragments, white-hot on infrared. */
+  private gunBursts = new GunBursts();
   /** Bursts that fell in water: their dust and earth are not drawn. */
   private wet = new WeakSet<object>();
   private world?: World;
@@ -337,6 +344,7 @@ export class CombatView {
     this.group.add(this.headlights.group);
     this.wash = new RotorWash(this.effects, world);
     this.splashes = new Splashes(this.effects);
+    this.group.add(this.gunBursts.group);
     this.searchlights = new Searchlights(world);
     this.group.add(this.searchlights.group);
     this.world = world;
@@ -541,6 +549,7 @@ export class CombatView {
     this.wash.clear();
     this.searchlights.reset(units);
     this.splashes.clear();
+    this.gunBursts.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -794,6 +803,10 @@ export class CombatView {
         if (h) this.splashes.add(b.p[0], terrainHeight(this.world, b.p[0], b.p[2]), b.p[2], h, c.time - b.age);
       }
       if (DRY_ONLY.has(b.kind) && this.wet.has(b)) m.visible = false;
+      if (b.kind === 'hedp') {
+        m.visible = false;
+        if (isNew) this.gunBursts.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
+      }
       if (light && isNew && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
       // the shell hole smoulders after the burst is gone
       if (isNew && b.kind === 'shell' && !this.wet.has(b)) {
@@ -815,6 +828,7 @@ export class CombatView {
     }
     this.blasts.end();
     this.splashes.update(this.look, c.time, eye);
+    this.gunBursts.update(this.look, c.time, eye);
 
     // wrecks keep smoking: a tall column from each, leaning and spreading with the wind, a
     // landmark from kilometres off; it climbs from the moment the vehicle is hit

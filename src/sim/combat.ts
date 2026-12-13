@@ -131,7 +131,7 @@ export interface Missile {
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
-export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth' | 'shell' | 'pall';
+export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth' | 'shell' | 'pall' | 'hedp';
 
 export interface Blast {
   kind: BlastKind;
@@ -396,8 +396,14 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14 },
 };
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
+/**
+ * The chain gun fires high explosive (HEDP): a round bursting on the ground harms what is within
+ * this many metres of it, up to this share of a direct hit at the point of the burst.
+ */
+const GUN_SPLASH = 4;
+const GUN_SPLASH_HARM = 0.4;
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 8 };
+const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 8, hedp: 0.12 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 
@@ -1201,6 +1207,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     const hit = hitUnit(c, r.p, p1);
     if (hit) {
       blast(c, 'spark', hit.p);
+      blast(c, 'hedp', hit.p);
       damage(c, hit.u, 'round', 1);
       if (hit.u.enemy) alarmGroup(c, world, hit.u.group, hit.p);
       continue;
@@ -1208,13 +1215,27 @@ function stepRounds(c: Combat, world: World, dt: number) {
     // the canopy stops a round or a missile as the ground does
     const ground = solidHeight(world, p1[0], p1[2]);
     if (p1[1] <= ground) {
-      if (c.rand() < 0.4) blast(c, 'dust', [p1[0], ground, p1[2]]);
+      const at: Vec3 = [p1[0], ground, p1[2]];
+      blast(c, 'dust', at);
+      blast(c, 'hedp', at);
+      gunSplash(c, world, at);
       continue;
     }
     r.p = p1;
     if (r.life > 0) keep.push(r);
   }
   c.rounds = keep;
+}
+
+/** A 30 mm round bursting on the ground: its fragments harm what is close by, and alarm it. */
+function gunSplash(c: Combat, world: World, at: Vec3) {
+  for (const u of c.units) {
+    if (!u.alive || u.air || Math.abs(u.x - at[0]) > 15 || Math.abs(u.z - at[2]) > 15) continue;
+    const d = Math.max(0, len(sub(unitCentre(u), at)) - UNIT_TYPES[u.kind].radius);
+    if (d > GUN_SPLASH) continue;
+    damage(c, u, 'round', GUN_SPLASH_HARM * (1 - d / GUN_SPLASH));
+    if (u.enemy) alarmGroup(c, world, u.group, at);
+  }
 }
 
 function stepMissiles(c: Combat, world: World, dt: number) {
