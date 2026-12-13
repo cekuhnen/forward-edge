@@ -3,13 +3,14 @@
 // lettered lamps under the glare shield, round dials in square mounts, hard one-pixel bevels
 // and no gradients, so it stays crisp in the retro pixel look. The live layer (cockpit.ts)
 // draws into the same slots as the modern panel; cockpitLayout.ts moves the boxes for it.
+// The side views are in cockpitClassicSideArt.ts.
 
 import { AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLOCK_BOX, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, STORES, THREAT, THREAT_BOX, VSI, type Dial, type Rect } from './cockpitLayout';
 import { ellipse, fillPath, label, ticks } from './cockpitArt';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 
 /** An EGA-like set: greys, black, white and a few lamp colours. */
-const CL = {
+export const CL = {
   black: '#000000',
   frameLo: '#141414',
   frame: '#2c2c2c',
@@ -38,13 +39,13 @@ const SHOULDER_X = 42;
 
 // ---------------------------------------------------------------- helpers
 
-function rivet(g: Gfx, x: number, y: number) {
+export function rivet(g: Gfx, x: number, y: number) {
   g.rect(x - 1, y - 1, 2, 2, CL.panelLo);
   g.rect(x - 1, y - 1, 1, 1, CL.panelHi);
 }
 
 /** A recessed box: dark edge top and left, lit edge bottom and right, black inside. */
-function well(g: Gfx, r: Rect, rivets = true) {
+export function well(g: Gfx, r: Rect, rivets = true) {
   g.rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, CL.panelHi);
   g.rect(r.x - 1, r.y - 1, r.w + 1, r.h + 1, CL.panelLo);
   g.rect(r.x, r.y, r.w, r.h, CL.well);
@@ -55,12 +56,12 @@ function well(g: Gfx, r: Rect, rivets = true) {
 }
 
 /** A raised plate: lit edge top and left, dark bottom and right. */
-function raised(g: Gfx, x: number, y: number, w: number, h: number, fill = CL.mount) {
+export function raised(g: Gfx, x: number, y: number, w: number, h: number, fill = CL.mount) {
   g.bevel(x, y, w, h, fill, CL.panelHi, CL.panelLo);
 }
 
 /** A round dial in a square mount: flat bevelled ring, black face, a rivet in each corner. */
-function dial(g: Gfx, d: Dial) {
+export function dial(g: Gfx, d: Dial) {
   const hw = d.r + 4;
   const hh = Math.round(hw / PIXEL_ASPECT);
   raised(g, Math.round(d.x - hw), Math.round(d.y - hh), Math.round(hw * 2), hh * 2);

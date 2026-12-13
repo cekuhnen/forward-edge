@@ -9,6 +9,7 @@ import { FT, wrapPi } from '../sim/math';
 import { gridRef, type World } from '../sim/terrain';
 import { CockpitArt, paintCockpitArt } from './cockpitArt';
 import { paintClassicArt } from './cockpitClassicArt';
+import { paintClassicSideArt } from './cockpitClassicSideArt';
 import { paintKiowaArt } from './cockpitKiowaArt';
 import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
@@ -156,11 +157,11 @@ const kiowaArt = new CockpitArt({
   left: (g) => paintKiowaSideArt(g, 'left'),
   right: (g) => paintKiowaSideArt(g, 'right'),
 });
-/** The Classic panel looks ahead only; out of the side canopy it is the Apache's own. */
+/** The Classic panel and its side views (the Kiowa keeps its own cabin). */
 const classicArt = new CockpitArt({
   front: paintClassicArt,
-  left: (g) => paintSideArt(g, 'left'),
-  right: (g) => paintSideArt(g, 'right'),
+  left: (g) => paintClassicSideArt(g, 'left'),
+  right: (g) => paintClassicSideArt(g, 'right'),
 });
 const artFor = (h: Heli) => (h.frame === 'kiowa' ? kiowaArt : cockpitStyle() === 'classic' ? classicArt : art);
 
