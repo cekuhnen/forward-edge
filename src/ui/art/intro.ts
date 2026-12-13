@@ -394,17 +394,26 @@ function fuselage(c: Ctx) {
 
 function wings(c: Ctx) {
   for (const s of [-1, 1]) {
-    poly(c, [[s * 0.9, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.9, 1.96]], bodyGrad(c, 1.74, 1.96), LINE);
-    stroke(c, [[s * 0.95, 1.955], [s * 2.56, 1.9]], C.rim, 0.02);
+    // from inside the body, behind the bay's shoulder, out to the tip
+    poly(c, [[s * 0.5, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.5, 1.96]], bodyGrad(c, 1.74, 1.96), LINE);
+    stroke(c, [[s * 0.55, 1.955], [s * 2.56, 1.9]], C.rim, 0.02);
     // the tip cap and its position light: green on the aircraft's right (our left), red on its left
     rrect(c, s * 2.55, 1.76, s * 2.66, 1.92, 0.04, C.bodyLo, LINE);
     disc(c, s * 2.62, 1.84, 0.032, s < 0 ? '#5cd68a' : '#ff5a4a');
   }
 }
 
-/** A store pylon under the wing at `x`, tapering down to `bottom`. */
+/**
+ * A store pylon under the wing at `x`, down to `bottom`: it flares into the underside of the
+ * wing and is outlined down its sides only, so it reads as one piece with the wing above and
+ * the store hung under it (drawn after, over its foot).
+ */
 function pylon(c: Ctx, x: number, bottom: number) {
-  poly(c, [[x - 0.08, 1.76], [x + 0.08, 1.76], [x + 0.05, bottom], [x - 0.05, bottom]], bodyGrad(c, bottom, 1.76), LINE);
+  const left: [number, number][] = [[x - 0.12, 1.8], [x - 0.07, 1.68], [x - 0.055, bottom]];
+  const right: [number, number][] = [[x + 0.12, 1.8], [x + 0.07, 1.68], [x + 0.055, bottom]];
+  poly(c, [...left, ...right.reverse()], bodyGrad(c, bottom, 1.8));
+  right.reverse();
+  for (const side of [left, right]) stroke(c, side, C.edge, LINE);
 }
 
 /** A missile seen nose-on, `r` its body radius, at the origin of a round, y-down space. */
@@ -445,8 +454,9 @@ function stores(c: Ctx, p: HeliPose) {
     // Hellfire launcher: a spine down from the pylon, two rails across it, and the missiles
     // hanging under the rails, two by two
     const x0 = s * 1.45;
-    pylon(c, x0, 1.36);
-    rrect(c, x0 - 0.045, 0.94, x0 + 0.045, 1.38, 0.02, C.metalLo, LINE);
+    pylon(c, x0, 1.34);
+    rrect(c, x0 - 0.05, 0.94, x0 + 0.05, 1.34, 0.02, vgrad(c, 0.94, 1.34, [[0, C.metal], [1, C.metalLo]]), LINE);
+    rrect(c, x0 - 0.13, 1.3, x0 + 0.13, 1.39, 0.025, bodyGrad(c, 1.3, 1.39), LINE);
     for (const y of [ROWS[0], ROWS[1]]) rrect(c, x0 - 0.28, y + 0.09, x0 + 0.28, y + 0.15, 0.015, C.metal, LINE);
     for (const dx of [-0.19, 0.19]) {
       for (const y of ROWS) {
@@ -597,17 +607,35 @@ function gun(c: Ctx, p: HeliPose) {
 
 function gear(c: Ctx) {
   for (const s of [-1, 1]) {
-    stroke(c, [[s * 0.7, 1.0], [s * 1.0, 0.33]], C.metalLo, 0.07);
-    stroke(c, [[s * 0.95, 1.0], [s * 1.02, 0.45]], C.metal, 0.045);
+    const x = s * 1.02;
+    // the trailing arm and its shock strut, down to the axle on the inboard side of the wheel
+    stroke(c, [[s * 0.66, 1.0], [s * 0.87, 0.31]], C.metalLo, 0.075);
+    stroke(c, [[s * 0.8, 1.0], [s * 0.89, 0.5]], C.metal, 0.045);
+    stroke(c, [[s * 0.805, 0.96], [s * 0.885, 0.54]], '#55595c', 0.012);
+    rrect(c, s * 0.85, 0.25, s * 0.94, 0.37, 0.02, C.metal, LINE);
+    // the tyre head-on: flat across the tread top and bottom with rounded shoulders, the
+    // sidewalls bulging a little at the axle
     c.beginPath();
-    c.ellipse(s * 1.02, 0.3, 0.11, 0.3, 0, 0, TAU);
-    c.fillStyle = vgrad(c, 0, 0.6, [[0, C.tireHi], [0.4, C.tire], [1, '#050505']]);
+    c.moveTo(x - 0.065, 0.6);
+    c.lineTo(x + 0.065, 0.6);
+    c.quadraticCurveTo(x + 0.1, 0.6, x + 0.105, 0.5);
+    c.quadraticCurveTo(x + 0.122, 0.3, x + 0.105, 0.1);
+    c.quadraticCurveTo(x + 0.1, 0, x + 0.065, 0);
+    c.lineTo(x - 0.065, 0);
+    c.quadraticCurveTo(x - 0.1, 0, x - 0.105, 0.1);
+    c.quadraticCurveTo(x - 0.122, 0.3, x - 0.105, 0.5);
+    c.quadraticCurveTo(x - 0.1, 0.6, x - 0.065, 0.6);
+    c.closePath();
+    c.fillStyle = vgrad(c, 0, 0.6, [[0, C.tireHi], [0.45, C.tire], [1, '#050505']]);
     c.fill();
     outline(c, LINE);
-    c.beginPath();
-    c.ellipse(s * 1.02, 0.3, 0.05, 0.1, 0, 0, TAU);
-    c.fillStyle = C.metal;
-    c.fill();
+    // grooves across the tread, closer together where it curves away at the top and bottom
+    for (let k = -4; k <= 4; k++) {
+      const y = 0.3 + 0.28 * Math.sin((k * Math.PI) / 10);
+      stroke(c, [[x - 0.075, y], [x + 0.075, y]], 'rgba(0,0,0,0.6)', 0.014);
+    }
+    // the sunset along the top of the tread
+    stroke(c, [[x - 0.055, 0.592], [x + 0.055, 0.592]], C.rim, 0.014);
   }
 }
 
@@ -620,8 +648,8 @@ export function paintApache(g: Gfx, p: HeliPose) {
   rotor(c, p.rotor);
   stabilator(c);
   engines(c);
-  fuselage(c);
   wings(c);
+  fuselage(c);
   stores(c, p);
   canopies(c);
   sensors(c);
