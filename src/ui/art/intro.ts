@@ -1,5 +1,7 @@
 // Our own painting for the opening: a dusk sky over a treeline, the AH-64A seen head-on with its
-// chin gun, the title in heavy letters, Hellfires flying at the viewer and the fireball.
+// chin gun, the title in heavy letters, Hellfires flying at the viewer and the fireball. Drawn
+// flat, like the menu pictures: every gradient here paints as bands of solid colour with hard
+// edges (flat() below), and the Apache's parts have thin dark outlines.
 //
 // The Apache is drawn in metres (y up, centre line at x = 0) under a transform, so it keeps the
 // real aircraft's proportions: 14.6 m rotor, 5.2 m stub wings, 2 m wheel track. In that space
@@ -11,6 +13,18 @@ import { H, PIXEL_ASPECT, W, type Gfx } from '../gfx';
 /** Logical pixels per metre across. */
 export const M = 40;
 const TAU = Math.PI * 2;
+
+/**
+ * Hard colour stops: each colour holds as a flat band from halfway after the stop before it to
+ * halfway to the next, so the gradient paints as solid bands with hard edges.
+ */
+function flat<G extends CanvasGradient>(gr: G, stops: [number, string][]): G {
+  stops.forEach(([o, col], i) => {
+    gr.addColorStop(i ? (stops[i - 1][0] + o) / 2 : 0, col);
+    gr.addColorStop(i < stops.length - 1 ? (o + stops[i + 1][0]) / 2 : 1, col);
+  });
+  return gr;
+}
 
 const C = {
   body: '#3d4233',
@@ -102,29 +116,31 @@ const SUN: [number, number] = [232, 160];
 
 export function paintSky(g: Gfx) {
   const c = g.ctx;
-  const sky = c.createLinearGradient(0, 0, 0, HORIZON);
-  sky.addColorStop(0, '#1a0710');
-  sky.addColorStop(0.3, '#4e1220');
-  sky.addColorStop(0.6, '#b0341c');
-  sky.addColorStop(0.84, '#ec7426');
-  sky.addColorStop(1, '#ffb452');
-  c.fillStyle = sky;
+  // dusk in flat bands, dark overhead to gold on the hills
+  c.fillStyle = flat(c.createLinearGradient(0, 0, 0, HORIZON), [
+    [0, '#1a0710'], [0.14, '#2e0a16'], [0.28, '#4e1220'], [0.42, '#7a1c20'], [0.55, '#a42c1c'],
+    [0.67, '#c84820'], [0.78, '#e66a24'], [0.88, '#f68c38'], [1, '#ffb452'],
+  ]);
   // a margin all round, for when the blast shakes the picture
   c.fillRect(-8, -8, W + 16, H + 16);
   // the low sun, mostly down behind the hills
   const [sx, sy] = SUN;
-  const glow = c.createRadialGradient(sx, sy, 0, sx, sy, 90);
-  glow.addColorStop(0, 'rgba(255,236,170,0.75)');
-  glow.addColorStop(0.25, 'rgba(255,190,100,0.35)');
-  glow.addColorStop(1, 'rgba(255,140,60,0)');
-  c.fillStyle = glow;
+  // its glow as rings of paler sky
+  c.fillStyle = flat(c.createRadialGradient(sx, sy, 0, sx, sy, 90), [
+    [0, 'rgba(255,236,170,0.6)'], [0.3, 'rgba(255,200,110,0.3)'], [0.6, 'rgba(255,170,90,0.14)'], [1, 'rgba(255,140,60,0)'],
+  ]);
   c.fillRect(0, 0, W, H);
-  g.circle(sx, sy, 15, '#ffe6a8');
-  // a few thin clouds lit from below
-  c.fillStyle = 'rgba(255,150,90,0.18)';
+  g.circle(sx, sy, 15, '#ffd890');
+  g.circle(sx - 1.5, sy - 1, 12, '#fff0c4');
+  // a few thin clouds, dark on top and lit from below by the sun
   for (const [x, y, w] of [[40, 52, 90], [190, 38, 120], [120, 84, 70], [250, 96, 60]]) {
+    c.fillStyle = 'rgba(60,10,24,0.45)';
     c.beginPath();
-    c.ellipse(x, y, w / 2, 1.6, 0, 0, TAU);
+    c.ellipse(x, y, w / 2, 1.8, 0, 0, TAU);
+    c.fill();
+    c.fillStyle = 'rgba(255,150,90,0.55)';
+    c.beginPath();
+    c.ellipse(x + w * 0.06, y + 1.1, w * 0.4, 0.7, 0, 0, TAU);
     c.fill();
   }
 }
@@ -167,7 +183,7 @@ function fillRidge(g: Gfx, ys: number[], color: string) {
 /** Hazy hills behind the helicopter. */
 export function paintHills(g: Gfx) {
   const { far, near } = ridgeLines();
-  fillRidge(g, far, 'rgba(120,36,40,0.75)');
+  fillRidge(g, far, '#8a3030');
   fillRidge(g, near, '#4a1418');
 }
 
@@ -209,36 +225,48 @@ export function paintTrees(g: Gfx) {
 type Ctx = CanvasRenderingContext2D;
 
 function vgrad(c: Ctx, bottom: number, top: number, stops: [number, string][]) {
-  const gr = c.createLinearGradient(0, top, 0, bottom);
-  for (const [o, col] of stops) gr.addColorStop(o, col);
-  return gr;
+  return flat(c.createLinearGradient(0, top, 0, bottom), stops);
 }
 
 function bodyGrad(c: Ctx, bottom: number, top: number) {
   return vgrad(c, bottom, top, [[0, C.bodyHi], [0.35, C.body], [1, C.bodyLo]]);
 }
 
-function rrect(c: Ctx, x0: number, y0: number, x1: number, y1: number, r: number, fill: string | CanvasGradient) {
+/** The width of the dark outline round the Apache's parts, metres. */
+const LINE = 0.016;
+
+function outline(c: Ctx, edge?: number) {
+  if (!edge) return;
+  c.strokeStyle = C.edge;
+  c.lineWidth = edge;
+  c.lineJoin = 'round';
+  c.stroke();
+}
+
+function rrect(c: Ctx, x0: number, y0: number, x1: number, y1: number, r: number, fill: string | CanvasGradient, edge?: number) {
   c.beginPath();
   c.roundRect(Math.min(x0, x1), y0, Math.abs(x1 - x0), y1 - y0, r);
   c.fillStyle = fill;
   c.fill();
+  outline(c, edge);
 }
 
-function poly(c: Ctx, pts: [number, number][], fill: string | CanvasGradient) {
+function poly(c: Ctx, pts: [number, number][], fill: string | CanvasGradient, edge?: number) {
   c.beginPath();
   c.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
   c.closePath();
   c.fillStyle = fill;
   c.fill();
+  outline(c, edge);
 }
 
-function disc(c: Ctx, x: number, y: number, r: number, fill: string | CanvasGradient) {
+function disc(c: Ctx, x: number, y: number, r: number, fill: string | CanvasGradient, edge?: number) {
   c.beginPath();
   c.arc(x, y, r, 0, TAU);
   c.fillStyle = fill;
   c.fill();
+  outline(c, edge);
 }
 
 function stroke(c: Ctx, pts: [number, number][], color: string, width: number) {
@@ -280,21 +308,20 @@ function rotor(c: Ctx, angle: number) {
 
 function engines(c: Ctx) {
   // the fairing over the rotor drive, between the engines
-  poly(c, [[-0.44, 2.95], [0.44, 2.95], [0.3, 3.4], [-0.3, 3.4]], bodyGrad(c, 2.95, 3.4));
+  poly(c, [[-0.44, 2.95], [0.44, 2.95], [0.3, 3.4], [-0.3, 3.4]], bodyGrad(c, 2.95, 3.4), LINE);
   for (const s of [-1, 1]) {
-    rrect(c, s * 0.42, 2.36, s * 1.22, 3.22, 0.22, bodyGrad(c, 2.36, 3.22));
+    rrect(c, s * 0.42, 2.36, s * 1.22, 3.22, 0.22, bodyGrad(c, 2.36, 3.22), LINE);
     const x = s * 0.83;
     const y = 2.8;
-    disc(c, x, y, 0.31, C.metalHi);
-    const inside = c.createRadialGradient(x - s * 0.06, y + 0.06, 0.02, x, y, 0.28);
-    inside.addColorStop(0, '#2c2a26');
-    inside.addColorStop(1, '#050505');
-    disc(c, x, y, 0.28, inside);
+    disc(c, x, y, 0.31, C.metalHi, LINE);
+    disc(c, x, y, 0.28, flat(c.createRadialGradient(x - s * 0.06, y + 0.06, 0.02, x, y, 0.28), [[0, '#34312c'], [0.6, '#1a1916'], [1, '#050505']]));
     for (let k = 0; k < 6; k++) {
       const a = (k * TAU) / 6 + 0.3;
       stroke(c, [[x + Math.cos(a) * 0.09, y + Math.sin(a) * 0.09], [x + Math.cos(a) * 0.26, y + Math.sin(a) * 0.26]], '#1c1c1a', 0.025);
     }
-    disc(c, x, y, 0.1, vgrad(c, y - 0.1, y + 0.1, [[0, C.metalHi], [1, C.metalLo]]));
+    // the hub of the fan: dark metal, lit on its upper side
+    disc(c, x, y, 0.1, C.metal, LINE);
+    disc(c, x - s * 0.015, y + 0.025, 0.06, C.metalHi);
     // the sunset catching the top of the cowling
     c.beginPath();
     c.arc(x, y, 0.31, 0.25 * Math.PI, 0.75 * Math.PI);
@@ -307,7 +334,7 @@ function engines(c: Ctx) {
 
 function fuselage(c: Ctx) {
   // the avionics bays along both sides, then the narrow body over them
-  rrect(c, -0.98, 0.98, 0.98, 1.86, 0.2, bodyGrad(c, 0.98, 1.86));
+  rrect(c, -0.98, 0.98, 0.98, 1.86, 0.2, bodyGrad(c, 0.98, 1.86), LINE);
   stroke(c, [[-0.8, 1.85], [0.8, 1.85]], C.rim, 0.022);
   for (const s of [-1, 1]) {
     // access doors on the bays
@@ -316,14 +343,14 @@ function fuselage(c: Ctx) {
     c.strokeRect(s > 0 ? 0.6 : -0.9, 1.12, 0.3, 0.55);
     stroke(c, [[s * 0.75, 1.0], [s * 0.75, 1.1]], 'rgba(10,12,8,0.55)', 0.018);
   }
-  rrect(c, -0.52, 0.84, 0.52, 3.3, 0.18, bodyGrad(c, 0.84, 3.3));
+  rrect(c, -0.52, 0.84, 0.52, 3.3, 0.18, bodyGrad(c, 0.84, 3.3), LINE);
   for (const s of [-1, 1]) stroke(c, [[s * 0.52, 1.0], [s * 0.52, 3.1]], C.edge, 0.02);
   stroke(c, [[-0.5, 1.92], [0.5, 1.92]], 'rgba(10,12,8,0.6)', 0.018);
 }
 
 function wings(c: Ctx) {
   for (const s of [-1, 1]) {
-    poly(c, [[s * 0.9, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.9, 1.96]], bodyGrad(c, 1.74, 1.96));
+    poly(c, [[s * 0.9, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.9, 1.96]], bodyGrad(c, 1.74, 1.96), LINE);
     stroke(c, [[s * 0.95, 1.955], [s * 2.56, 1.9]], C.rim, 0.02);
     rrect(c, s * 2.54, 1.62, s * 2.66, 1.96, 0.02, C.metalLo);
     // pylons
@@ -341,11 +368,8 @@ export function missileFace(c: Ctx, r: number, spin: number) {
     const w = r * 0.13;
     poly(c, [[ux * r * 0.8 - uy * w, uy * r * 0.8 + ux * w], [ux * r * 2.05 - uy * w * 0.6, uy * r * 2.05 + ux * w * 0.6], [ux * r * 2.05 + uy * w * 0.6, uy * r * 2.05 - ux * w * 0.6], [ux * r * 0.8 + uy * w, uy * r * 0.8 - ux * w]], C.missileLo);
   }
-  const body = c.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.1, 0, 0, r);
-  body.addColorStop(0, C.missileHi);
-  body.addColorStop(0.6, C.missile);
-  body.addColorStop(1, C.missileLo);
-  disc(c, 0, 0, r, body);
+  // the body lit from the upper left: a hard-edged lit crescent, the rest in two tones
+  disc(c, 0, 0, r, flat(c.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.1, 0, 0, r), [[0, C.missileHi], [0.6, C.missile], [1, C.missileLo]]), r * 0.06);
   for (let k = 0; k < 4; k++) {
     const a = spin + Math.PI / 4 + (k * Math.PI) / 2;
     const ux = Math.cos(a);
@@ -353,24 +377,20 @@ export function missileFace(c: Ctx, r: number, spin: number) {
     const w = r * 0.1;
     poly(c, [[ux * r * 0.85 - uy * w, uy * r * 0.85 + ux * w], [ux * r * 1.45 - uy * w * 0.5, uy * r * 1.45 + ux * w * 0.5], [ux * r * 1.45 + uy * w * 0.5, uy * r * 1.45 - ux * w * 0.5], [ux * r * 0.85 + uy * w, uy * r * 0.85 - ux * w]], C.missile);
   }
-  const dome = c.createRadialGradient(-r * 0.2, -r * 0.22, r * 0.05, 0, 0, r * 0.62);
-  dome.addColorStop(0, '#6a8494');
-  dome.addColorStop(0.5, '#22323c');
-  dome.addColorStop(1, '#070b0e');
-  disc(c, 0, 0, r * 0.62, dome);
+  disc(c, 0, 0, r * 0.62, flat(c.createRadialGradient(-r * 0.2, -r * 0.22, r * 0.05, 0, 0, r * 0.62), [[0, '#6a8494'], [0.5, '#22323c'], [1, '#070b0e']]));
   c.beginPath();
   c.arc(0, 0, r * 0.62, 0, TAU);
   c.strokeStyle = C.missileLo;
   c.lineWidth = r * 0.08;
   c.stroke();
-  disc(c, -r * 0.2, -r * 0.24, r * 0.12, 'rgba(255,240,220,0.85)');
+  disc(c, -r * 0.2, -r * 0.24, r * 0.12, '#fff0dc');
 }
 
 function stores(c: Ctx, p: HeliPose) {
   for (const s of [-1, 1] as const) {
     // Hellfire launcher: four rails, two by two
     const x0 = s * 1.45;
-    rrect(c, x0 - 0.05, 0.82, x0 + 0.05, 1.52, 0.02, C.metalLo);
+    rrect(c, x0 - 0.05, 0.82, x0 + 0.05, 1.52, 0.02, C.metalLo, LINE);
     rrect(c, x0 - 0.28, 1.19, x0 + 0.28, 1.24, 0.01, C.metal);
     rrect(c, x0 - 0.28, 0.86, x0 + 0.28, 0.91, 0.01, C.metal);
     for (const dx of [-0.19, 0.19]) {
@@ -387,7 +407,7 @@ function stores(c: Ctx, p: HeliPose) {
     // rocket pod: nineteen tubes in a hexagon
     const px = s * 2.3;
     const py = 1.3;
-    disc(c, px, py, 0.22, vgrad(c, py - 0.22, py + 0.22, [[0, C.podHi], [1, C.pod]]));
+    disc(c, px, py, 0.22, vgrad(c, py - 0.22, py + 0.22, [[0, C.podHi], [1, C.pod]]), LINE);
     disc(c, px, py, 0.19, '#2a2f20');
     const rows = [3, 4, 5, 4, 3];
     rows.forEach((n, i) => {
@@ -427,9 +447,9 @@ function canopies(c: Ctx) {
 
 function sensors(c: Ctx) {
   // night vision turret above, target sight below, both on the nose
-  disc(c, 0, 1.86, 0.15, bodyGrad(c, 1.71, 2.01));
+  disc(c, 0, 1.86, 0.15, bodyGrad(c, 1.71, 2.01), LINE);
   rrect(c, -0.075, 1.8, 0.075, 1.92, 0.02, C.glassBot);
-  rrect(c, -0.34, 1.1, 0.34, 1.7, 0.13, bodyGrad(c, 1.1, 1.7));
+  rrect(c, -0.34, 1.1, 0.34, 1.7, 0.13, bodyGrad(c, 1.1, 1.7), LINE);
   rrect(c, -0.28, 1.2, -0.07, 1.58, 0.03, vgrad(c, 1.2, 1.58, [[0, C.glassTop], [1, C.glassBot]]));
   rrect(c, 0.07, 1.2, 0.28, 1.58, 0.03, vgrad(c, 1.2, 1.58, [[0, C.glassTop], [1, C.glassBot]]));
   disc(c, 0.175, 1.39, 0.07, '#05080a');
@@ -438,7 +458,7 @@ function sensors(c: Ctx) {
   c.strokeStyle = C.metalHi;
   c.lineWidth = 0.015;
   c.stroke();
-  disc(c, -0.22, 1.5, 0.025, 'rgba(255,220,180,0.8)');
+  disc(c, -0.22, 1.5, 0.025, '#ffdcb4');
   stroke(c, [[-0.24, 1.69], [0.24, 1.69]], C.rim, 0.02);
   // wire cutter under the chin
   stroke(c, [[0, 1.1], [0, 0.9]], C.metalHi, 0.03);
@@ -514,6 +534,7 @@ function gear(c: Ctx) {
     c.ellipse(s * 1.02, 0.3, 0.11, 0.3, 0, 0, TAU);
     c.fillStyle = vgrad(c, 0, 0.6, [[0, C.tireHi], [0.4, C.tire], [1, '#050505']]);
     c.fill();
+    outline(c, LINE);
     c.beginPath();
     c.ellipse(s * 1.02, 0.3, 0.05, 0.1, 0, 0, TAU);
     c.fillStyle = C.metal;
@@ -603,10 +624,8 @@ export function titleLayout() {
 export function paintTitle(g: Gfx, shown: (i: number) => number, hot: (i: number) => number, glint: number | null) {
   const c = g.ctx;
   const { letters, cell, top, rows } = titleLayout();
-  const face = c.createLinearGradient(0, top, 0, top + rows * cell);
-  face.addColorStop(0, '#fff6b4');
-  face.addColorStop(0.45, '#ffd23c');
-  face.addColorStop(1, '#d4660f');
+  // the face in three bands, pale gold on top to orange at the foot, on whole cells
+  const face = flat(c.createLinearGradient(0, top, 0, top + rows * cell), [[0, '#ffe46a'], [0.5, '#ffc22c'], [1, '#f08a1a']]);
   const visible: { L: TitleLetter; cells: [number, number][] }[] = [];
   letters.forEach((L, i) => {
     const f = shown(i);
@@ -645,12 +664,19 @@ export function paintTitle(g: Gfx, shown: (i: number) => number, hot: (i: number
   c.beginPath();
   each((x, y) => c.rect(x, y, cell, cell));
   c.clip();
-  const band = c.createLinearGradient(glint - 14, 0, glint + 14, 0);
-  band.addColorStop(0, 'rgba(255,255,255,0)');
-  band.addColorStop(0.5, 'rgba(255,255,255,0.85)');
-  band.addColorStop(1, 'rgba(255,255,255,0)');
-  c.fillStyle = band;
-  c.fillRect(glint - 30, top, 60, rows * cell);
+  // the shine: two slanted white stripes, a broad one and a thin one behind it
+  const h = rows * cell;
+  c.fillStyle = 'rgba(255,255,255,0.85)';
+  c.beginPath();
+  c.moveTo(glint - 2, top + h);
+  c.lineTo(glint + 4, top);
+  c.lineTo(glint + 12, top);
+  c.lineTo(glint + 6, top + h);
+  c.moveTo(glint - 9, top + h);
+  c.lineTo(glint - 3, top);
+  c.lineTo(glint, top);
+  c.lineTo(glint - 6, top + h);
+  c.fill();
   c.restore();
 }
 
@@ -660,10 +686,7 @@ export function paintTitle(g: Gfx, shown: (i: number) => number, hot: (i: number
 export function paintMuzzleFlash(g: Gfx, x: number, y: number, size: number, seed: number) {
   const c = g.ctx;
   const r = rng(seed);
-  const glow = c.createRadialGradient(x, y, 0, x, y, size * 2.2);
-  glow.addColorStop(0, 'rgba(255,240,180,0.9)');
-  glow.addColorStop(1, 'rgba(255,160,60,0)');
-  c.fillStyle = glow;
+  c.fillStyle = flat(c.createRadialGradient(x, y, 0, x, y, size * 2.2), [[0, 'rgba(255,240,180,0.7)'], [0.5, 'rgba(255,180,80,0.35)'], [1, 'rgba(255,160,60,0)']]);
   c.fillRect(x - size * 2.5, y - size * 2.5, size * 5, size * 5);
   const pts: [number, number][] = [];
   const n = 7;
@@ -673,7 +696,8 @@ export function paintMuzzleFlash(g: Gfx, x: number, y: number, size: number, see
     const d = k % 2 ? size * (0.3 + r() * 0.2) : size * (0.8 + r() * 0.7);
     pts.push([x + Math.cos(a) * d, y + (Math.sin(a) * d) / PIXEL_ASPECT]);
   }
-  g.poly(pts, '#ffe680');
+  g.poly(pts, '#ffb030');
+  g.poly(pts.map(([px, py]) => [x + (px - x) * 0.62, y + (py - y) * 0.62] as [number, number]), '#ffe680');
   g.circle(x, y, size * 0.35, '#ffffff');
 }
 
@@ -713,11 +737,7 @@ export function paintImpact(g: Gfx, x: number, y: number, age: number, seed: num
   if (age < 0.07) {
     const c = g.ctx;
     const rad = 7 * (1 - age / 0.07) + 2;
-    const glow = c.createRadialGradient(x, y, 0, x, y, rad);
-    glow.addColorStop(0, 'rgba(255,255,230,1)');
-    glow.addColorStop(0.5, 'rgba(255,190,80,0.8)');
-    glow.addColorStop(1, 'rgba(255,120,40,0)');
-    c.fillStyle = glow;
+    c.fillStyle = flat(c.createRadialGradient(x, y, 0, x, y, rad), [[0, '#ffffe6'], [0.5, '#ffbe50'], [1, 'rgba(255,120,40,0)']]);
     c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
   paintSparks(g, x, y, age, seed);
@@ -736,11 +756,7 @@ export function paintLaunch(g: Gfx, x: number, y: number, age: number) {
   }
   if (age < 0.14) {
     const s = 14 * (1 - age / 0.14);
-    const glow = c.createRadialGradient(x, y, 0, x, y, s);
-    glow.addColorStop(0, 'rgba(255,255,230,1)');
-    glow.addColorStop(0.4, 'rgba(255,200,90,0.8)');
-    glow.addColorStop(1, 'rgba(255,120,40,0)');
-    c.fillStyle = glow;
+    c.fillStyle = flat(c.createRadialGradient(x, y, 0, x, y, s), [[0, '#ffffe6'], [0.4, '#ffc85a'], [1, 'rgba(255,120,40,0)']]);
     c.fillRect(x - s, y - s, s * 2, s * 2);
   }
 }
@@ -769,10 +785,7 @@ export function paintIncoming(g: Gfx, from: [number, number], to: [number, numbe
   const [x, y, s] = at(u);
   const r = 3.6 * s;
   // the motor's glow round the edge of the body
-  const glow = c.createRadialGradient(x, y, r * 0.8, x, y, r * 1.9);
-  glow.addColorStop(0, 'rgba(255,230,160,0.9)');
-  glow.addColorStop(1, 'rgba(255,140,50,0)');
-  c.fillStyle = glow;
+  c.fillStyle = flat(c.createRadialGradient(x, y, r * 0.8, x, y, r * 1.9), [[0, 'rgba(255,230,160,0.9)'], [0.5, 'rgba(255,160,70,0.45)'], [1, 'rgba(255,140,50,0)']]);
   c.beginPath();
   c.ellipse(x, y, r * 1.9, (r * 1.9) / PIXEL_ASPECT, 0, 0, TAU);
   c.fill();
@@ -808,15 +821,16 @@ export function paintBlast(g: Gfx, x: number, y: number, age: number, seed: numb
         : p.heat < 0.55 ? ['#ffc04c', '#e86a1a', '#88280c']
           : p.heat < 0.85 ? ['#e8601c', '#a8320e', '#4a140a']
             : ['#7a2c14', '#4a1c10', '#1e0c08'];
-    const gr = c.createRadialGradient(p.x, p.y, p.rad * 0.05, p.x, p.y, p.rad);
-    gr.addColorStop(0, core);
-    gr.addColorStop(0.5, mid);
-    gr.addColorStop(0.88, rim);
-    gr.addColorStop(1, `${rim}00`);
-    c.fillStyle = gr;
-    c.beginPath();
-    c.ellipse(p.x, p.y, p.rad, p.rad / PIXEL_ASPECT, 0, 0, TAU);
-    c.fill();
+    // a lobe in three flat tones: the rim, the body, the hot core up towards the light
+    const lobe = (dx: number, dy: number, k: number, col: string) => {
+      c.fillStyle = col;
+      c.beginPath();
+      c.ellipse(p.x + dx * p.rad, p.y + (dy * p.rad) / PIXEL_ASPECT, p.rad * k, (p.rad * k) / PIXEL_ASPECT, 0, 0, TAU);
+      c.fill();
+    };
+    lobe(0, 0, 1, rim);
+    lobe(-0.08, -0.1, 0.78, mid);
+    lobe(-0.16, -0.2, 0.42, core);
   }
   // burning fragments flung out
   const f = rng(seed + 1);
@@ -833,10 +847,7 @@ export function paintBlast(g: Gfx, x: number, y: number, age: number, seed: numb
   if (age < 0.12) {
     const k = age / 0.12;
     const rad = 30 + k * 110;
-    const gr = c.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, `rgba(255,255,255,${1 - k * 0.5})`);
-    gr.addColorStop(1, 'rgba(255,255,240,0)');
-    c.fillStyle = gr;
+    c.fillStyle = flat(c.createRadialGradient(x, y, 0, x, y, rad), [[0, `rgba(255,255,255,${1 - k * 0.5})`], [0.6, `rgba(255,255,240,${0.5 - k * 0.25})`], [1, 'rgba(255,255,240,0)']]);
     c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
 }
