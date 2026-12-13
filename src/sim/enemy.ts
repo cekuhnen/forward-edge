@@ -752,6 +752,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     }
     return;
   }
+  // a Hip flies its own way (airmobile.ts)
+  if (u.kind === 'hip') return;
   const hc = heliCentre(h);
   const pos: Vec3 = [u.x, u.y + 2, u.z];
   const to = sub(hc, pos);

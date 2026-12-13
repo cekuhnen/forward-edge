@@ -153,7 +153,7 @@ export function parkable(world: World, x: number, z: number): boolean {
 }
 
 /** The nearest parkable spot within `reach` metres of a point (rings 100 m apart), or null. */
-function parkNear(world: World, x: number, z: number, reach: number, ok: (x: number, z: number) => boolean = () => true): XZ | null {
+export function parkNear(world: World, x: number, z: number, reach: number, ok: (x: number, z: number) => boolean = () => true): XZ | null {
   const fits = (px: number, pz: number) => parkable(world, px, pz) && ok(px, pz);
   if (fits(x, z)) return [x, z];
   for (let r = 100; r <= reach; r += 100) {

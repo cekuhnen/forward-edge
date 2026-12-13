@@ -954,6 +954,60 @@ function hind(g: THREE.Group) {
   g.add(rotors({ y: 4.5, z: 0.4, r: 8.6, blades: 5, chord: 0.58 }, { x: -0.25, y: 4.35, z: 12.0, r: 1.95, blades: 3 }));
 }
 
+/** Mi-8: a long boxy cabin with round windows, a glazed blunt nose, clamshell doors at the back, fuel tanks on the sides, five big blades. */
+function hip(g: THREE.Group) {
+  const p = new Parts();
+  const BODY = '#5e6646', DARK = '#3a4028', BELLY = '#808a82';
+  // fuselage stations: [z, width, height, centre height]; the cabin a near box, the boom tapering up to the fin
+  const st: [number, number, number, number][] = [
+    [-9.3, 0.5, 0.6, 1.55], [-8.9, 1.5, 1.5, 1.65], [-8.1, 2.05, 2.1, 1.85], [-6.9, 2.35, 2.55, 2.0], [-5.6, 2.45, 2.7, 2.05],
+    [2.6, 2.45, 2.7, 2.05], [3.9, 2.3, 2.45, 2.15], [5.0, 1.5, 1.5, 2.6], [5.7, 0.85, 0.95, 2.85], [12.4, 0.52, 0.58, 3.1], [13.0, 0.38, 0.44, 3.15],
+  ];
+  p.add(BODY, loft(st.map(([z, w, h, y]): [number, P2[]] => [z, section(w, h, y, 12, 3.4, 0.15)])));
+  p.add(BELLY, loft(st.slice(1, 8).map(([z, w, h, y]): [number, P2[]] => {
+    const sct = section(w * 1.01, h * 1.01, y - 0.005, 12, 3.4, 0.15);
+    return [z, [10, 11, 0, 1, 2].map((i) => sct[i])];
+  }), false));
+  // the glazed nose: the upper front all glass, framed
+  p.add(GLASS, loft(st.slice(1, 4).map(([z, w, h, y]): [number, P2[]] => {
+    const sct = section(w * 1.02, h * 1.02, y + 0.005, 12, 3.4, 0.15);
+    return [z, [3, 4, 5, 6, 7, 8, 9].map((i) => sct[i])];
+  }), false));
+  p.add(DARK, box(0.06, 0.06, 2.0, 0, 3.0, -7.6), box(2.3, 0.06, 0.06, 0, 2.55, -7.4));
+  // round windows down both sides, the sliding door forward on the left, the clamshell seam at the back
+  for (const sd of [-1, 1]) for (let k = 0; k < 5; k++) p.add(GLASS, cyl(0.27, 0.27, 0.04, 10, 'x', sd * 1.23, 2.45, -3.4 + k * 1.25));
+  p.add(DARK, box(0.03, 1.55, 0.05, -1.235, 1.85, -5.0), box(0.03, 1.55, 0.05, -1.235, 1.85, -3.85), box(0.03, 0.05, 1.2, -1.235, 2.62, -4.42));
+  p.add(DARK, rod([0, 0.85, 3.55], [0, 3.1, 4.4], 0.04));
+  // engines side by side on top, intakes forward under their guards, exhausts turned out behind
+  for (const sd of [-1, 1]) {
+    const x = sd * 0.6;
+    p.add(BODY, loft(shift([[-6.0, section(0.6, 0.6, 3.65, 8)], [-5.5, section(0.9, 0.9, 3.7, 8)], [-1.4, section(0.9, 0.9, 3.7, 8)], [-0.9, section(0.7, 0.7, 3.65, 8)]], x, 0)));
+    p.add(HOLE, cyl(0.3, 0.3, 0.04, 8, 'z', x, 3.65, -6.02));
+    p.add(DARK, place(cyl(0.32, 0.27, 1.0, 8, 'z'), x + sd * 0.4, 3.6, -0.7, 0, sd * 0.6));
+  }
+  // the gearbox hump, mast and hub
+  p.add(BODY, loft([[-1.6, section(1.2, 0.6, 3.6, 8)], [-0.6, section(1.5, 1.0, 3.8, 8)], [1.8, section(1.1, 0.8, 3.65, 8)], [3.0, section(0.6, 0.5, 3.4, 8)]]));
+  p.add(DARK, cyl(0.2, 0.24, 0.7, 8, 'y', 0, 4.6, -0.4), cyl(0.55, 0.45, 0.22, 10, 'y', 0, 4.95, -0.4));
+  // long fuel tanks low on each side
+  for (const sd of [-1, 1]) {
+    p.add(BODY, tube(sd * 1.6, 1.05, -4.6, -0.6, 0.48, 0.48, 10), tube(sd * 1.6, 1.05, -5.1, -4.6, 0.48, 0.15, 10), tube(sd * 1.6, 1.05, -0.6, -0.2, 0.2, 0.48, 10));
+    p.add(DARK, rod([sd * 1.22, 1.3, -4.0], [sd * 1.5, 1.2, -4.0], 0.05), rod([sd * 1.22, 1.3, -1.2], [sd * 1.5, 1.2, -1.2], 0.05));
+  }
+  // tail fin, stabilisers, the tail skid
+  p.add(BODY, slab([[12.3, 3.0], [13.1, 3.05], [13.9, 5.0], [13.3, 5.1], [12.6, 3.5]], 0.2, 'side'));
+  p.add(BODY, place(slab([[-0.6, 0], [0.55, 0], [0.45, 0.06], [-0.5, 0.06]], 2.8, 'side'), 0, 2.95, 10.8));
+  p.add(DARK, rod([0, 2.5, 12.6], [0, 1.9, 13.0], 0.05));
+  // landing gear: twin nose wheels, the main legs out on struts
+  for (const sd of [-1, 1]) {
+    p.add(RUBBER, cyl(0.28, 0.28, 0.18, 10, 'x', sd * 0.24, 0.28, -7.0));
+    p.add(RUBBER, cyl(0.45, 0.45, 0.3, 10, 'x', sd * 2.0, 0.45, 0.6));
+    p.add(DARK, rod([sd * 1.2, 0.95, 0.2], [sd * 2.0, 0.45, 0.6], 0.08), rod([sd * 1.2, 1.0, 1.3], [sd * 2.0, 0.45, 0.6], 0.07), rod([sd * 1.25, 2.1, 0.6], [sd * 2.0, 0.6, 0.6], 0.09));
+  }
+  p.add(DARK, rod([0, 0.95, -7.0], [0, 0.28, -7.0], 0.07));
+  p.build(hot, g);
+  g.add(rotors({ y: 5.05, z: -0.4, r: 10.6, blades: 5, chord: 0.52 }, { x: 0.3, y: 4.5, z: 13.5, r: 1.9, blades: 3 }));
+}
+
 /** Our wingman's AH-64A: narrow body, stepped flat-panelled canopy, sensor nose, stub wings with Hellfires. */
 function apache(g: THREE.Group) {
   const p = new Parts();
@@ -1295,6 +1349,7 @@ function build(kind: UnitKind): THREE.Group {
     case 'zsu': zsu(g, O, D); break;
     case 's60': s60(g, O, D); break;
     case 'hind': hind(g); break;
+    case 'hip': hip(g); break;
     // ours, in our paint
     case 'm1': m1(p, ...usPaint()); break;
     case 'm2': m2(p, ...usPaint()); break;

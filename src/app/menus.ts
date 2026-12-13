@@ -207,7 +207,7 @@ const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 const ROLE: Record<UnitKind, string> = {
   tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
-  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', vulcan: 'OUR AIR DEFENSE',
+  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', hip: 'TRANSPORT HELICOPTER', vulcan: 'OUR AIR DEFENSE',
   m1: 'OUR TANK', m2: 'OUR INFANTRY CARRIER', m113: 'OUR APC', m35: 'OUR TRUCK', gi: 'OUR INFANTRY', m109: 'OUR ARTILLERY', hmmwv: 'OUR SCOUT CAR', m551: 'OUR LIGHT TANK',
 };
 

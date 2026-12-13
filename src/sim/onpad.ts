@@ -367,7 +367,7 @@ function sendHinds(c: Combat, world: World, turn: PadTurn, f: number): number {
   if (Math.hypot(last.x - turn.at[0], last.z - turn.at[1]) > HIND_CALL) return 0;
   if (c.rand() >= f) return 0;
   const hinds = c.units
-    .filter((u) => u.alive && u.air && !u.air.falling && (u.air.mode === 'wait' || u.air.mode === 'return'))
+    .filter((u) => u.alive && u.kind === 'hind' && !u.air!.falling && (u.air!.mode === 'wait' || u.air!.mode === 'return'))
     .sort((a, b) => Math.hypot(a.x - turn.at[0], a.z - turn.at[1]) - Math.hypot(b.x - turn.at[0], b.z - turn.at[1]))
     .slice(0, 2);
   let n = 0;

@@ -340,7 +340,7 @@ const HELLFIRE_CLEARANCE = 60;
 const HELLFIRE_MIN_CLIMB = 12 * DEG;
 /** Tab order: most dangerous first. */
 export const TAB_PRIORITY: Record<UnitKind, number> = {
-  sa9: 0, hind: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
+  sa9: 0, hind: 1, hip: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
   // our own, as what they look like (realistic flight: Tab does not tell them apart)
   m1: 3, m551: 3, m2: 4, m113: 4, m109: 5, hmmwv: 6, m35: 6, gi: 7,
 };
@@ -1448,7 +1448,8 @@ export function threatPicture(c: Combat, h: Heli): Blip[] {
     if (!u.alive || u.post) return;
     const t = c.threats[i];
     if (u.air) {
-      // the radar warning receiver picks up a Hind once it is up and about, or close
+      // the radar warning receiver picks up a Hind once it is up and about, or close; a Hip is no threat
+      if (u.kind !== 'hind') return;
       const b = rel(u.x, u.z);
       if (u.air.mode !== 'wait' || b.dist < 3000) out.push({ ...b, kind: 'hind' });
       return;

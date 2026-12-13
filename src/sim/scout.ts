@@ -227,7 +227,7 @@ function hindOnIt(c: Combat, world: World, s: Scout): Unit | null {
   let best: Unit | null = null;
   let bestD = HIND_SEES_SCOUT;
   for (const u of c.units) {
-    if (!u.alive || !u.enemy || !u.air || u.air.falling) continue;
+    if (!u.alive || !u.enemy || u.kind !== 'hind' || u.air!.falling) continue;
     const d = Math.hypot(u.x - s.x, u.z - s.z);
     if (d < bestD && lineOfSight(world, [u.x, u.y + 2, u.z], p)) {
       best = u;

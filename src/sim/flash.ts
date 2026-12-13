@@ -1,7 +1,7 @@
 // Flash traffic (PLAN.md section 18): which sudden goal a flight gets, if any, and the timer and
 // rules they share: due 5 to 15 minutes of flying in, tried again every 30 s for 10 minutes, and
 // only called when you are airborne, nobody has seen you for half a minute and you have a third
-// of your fuel. Each event adds its own rules (raid.ts, digin.ts, search.ts, contact.ts).
+// of your fuel. Each event adds its own rules (raid.ts, digin.ts, search.ts, contact.ts, airmobile.ts).
 //
 // Pure simulation: no three.js, no DOM.
 
@@ -9,8 +9,12 @@ import type { Combat, CombatEvent } from './combat';
 import type { Heli } from './flight';
 import type { MarkKind } from './flightlog';
 import { rng } from './math';
+import { REGION } from './region';
 
-/** Share of flights that get flash traffic; with zones, a quarter each the raid, the dig-in race, search and destroy and troops in contact. */
+/**
+ * Share of flights that get flash traffic; with zones, a fifth each the raid, the dig-in race, search and destroy,
+ * troops in contact and the airmobile drop (a quarter each of the other four where the enemy has no helicopters).
+ */
 export const FLASH_CHANCE = 0.4;
 /** Due after this much flying (seconds airborne), plus up to FLASH_DUE_SPREAD more. */
 export const FLASH_DUE = 300;
@@ -23,8 +27,8 @@ export const FLASH_QUIET = 30;
 /** At least this share of a full fuel load. */
 export const FLASH_FUEL = 1 / 3;
 
-export type FlashKind = 'raid' | 'digin' | 'search' | 'contact';
-const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact'];
+export type FlashKind = 'raid' | 'digin' | 'search' | 'contact' | 'airmobile';
+const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact', 'airmobile'];
 
 /** What one step of flash traffic brings: radio lines, sounds, replay marks, and the INS to set or put back. */
 export interface FlashNews {
@@ -41,7 +45,9 @@ export const noNews = (): FlashNews => ({ radio: [], events: [], marks: [] });
 export function flashKind(seed: number, war: boolean): FlashKind | null {
   const r = rng(seed * 31 + 11);
   if (r() >= FLASH_CHANCE) return null;
-  const k = WITH_ZONES[Math.min(WITH_ZONES.length - 1, Math.floor(r() * WITH_ZONES.length))];
+  // no airmobile drop where the enemy has no helicopters (South-East Asia, 1966)
+  const kinds = REGION.hinds > 0 ? WITH_ZONES : WITH_ZONES.filter((k) => k !== 'airmobile');
+  const k = kinds[Math.min(kinds.length - 1, Math.floor(r() * kinds.length))];
   return war ? k : 'raid';
 }
 

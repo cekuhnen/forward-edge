@@ -14,6 +14,8 @@ import type { Troop } from './troops';
 export type Armor = 'soft' | 'light' | 'heavy' | 'bunker';
 
 export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60'
+  // a transport helicopter, only in the airmobile drop (airmobile.ts)
+  | 'hip'
   // our own troops (troops.ts)
   | 'm1' | 'm2' | 'm113' | 'm35' | 'gi' | 'm109' | 'hmmwv' | 'm551';
 
@@ -27,7 +29,7 @@ export interface UnitType {
   /** Hit sphere radius and the height of its centre above the ground, metres. */
   radius: number;
   height: number;
-  /** Flies (Hind). */
+  /** Flies (Hind, Hip). */
   air?: boolean;
 }
 
@@ -41,6 +43,7 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   infantry: { name: 'INFANTRY', armor: 'soft', hp: 3, radius: 5, height: 0.9 },
   bunker: { name: 'BUNKER', armor: 'bunker', hp: 10, radius: 5, height: 1.2 },
   hind: { name: 'MI-24 HIND', armor: 'light', hp: 8, radius: 9, height: 2, air: true },
+  hip: { name: 'MI-8 HIP', armor: 'light', hp: 6, radius: 10, height: 2.4, air: true },
   s60: { name: 'S-60 57MM', armor: 'light', hp: 5, radius: 4, height: 1.4 },
   /** Friendly air defence guarding each of our bases. */
   vulcan: { name: 'M163 VULCAN', armor: 'light', hp: 6, radius: 3.6, height: 1.3 },
@@ -113,8 +116,8 @@ export interface AirState {
   vx: number;
   vy: number;
   vz: number;
-  /** wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts). */
-  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid';
+  /** wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts); lift: a Hip flying its own way (airmobile.ts). */
+  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid' | 'lift';
   /** A raider's target base centre (raid.ts), and seconds left on its run out. Cleared when the raid ends. */
   raidX?: number;
   raidZ?: number;
