@@ -45,13 +45,14 @@ function start(r: Raid, c: Combat, h: Heli) {
 }
 
 describe('flash traffic: the Hind raid', () => {
-  it('flash traffic comes on about 40% of flights, a third each kind, due 5 to 15 minutes of flying in', () => {
-    let on = 0, raids = 0, searches = 0, noWarRaids = 0;
+  it('flash traffic comes on about 40% of flights, a quarter each kind, due 5 to 15 minutes of flying in', () => {
+    let on = 0, raids = 0, searches = 0, contacts = 0, noWarRaids = 0;
     for (let s = 1; s <= 800; s++) {
       const k = flashKind(s, true);
       if (k) on++;
       if (k === 'raid') raids++;
       if (k === 'search') searches++;
+      if (k === 'contact') contacts++;
       // without zones there is no dig-in race: the raid instead
       if (flashKind(s, false) === 'raid') noWarRaids++;
       expect(flashKind(s, false) !== null).toBe(k !== null);
@@ -61,10 +62,10 @@ describe('flash traffic: the Hind raid', () => {
     }
     expect(on / 800).toBeGreaterThan(FLASH_CHANCE - 0.06);
     expect(on / 800).toBeLessThan(FLASH_CHANCE + 0.06);
-    expect(raids / on).toBeGreaterThan(0.25);
-    expect(raids / on).toBeLessThan(0.42);
-    expect(searches / on).toBeGreaterThan(0.25);
-    expect(searches / on).toBeLessThan(0.42);
+    for (const n of [raids, searches, contacts]) {
+      expect(n / on).toBeGreaterThan(0.17);
+      expect(n / on).toBeLessThan(0.33);
+    }
     expect(noWarRaids).toBe(on);
     expect(createRaid(5, true)).toEqual(createRaid(5, true));
     expect(createRaid(5, false).state).toBe('none');

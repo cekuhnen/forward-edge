@@ -54,6 +54,7 @@ import { orbatAfter, type Orbat } from '../sim/orbat';
 import { enemySide } from '../sim/war';
 import { flightStyle, type FlightStyle } from '../sim/learn';
 import { createSearch, searchCircle, searchPass, stepSearch, type Search } from '../sim/search';
+import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp } from '../sim/math';
@@ -195,6 +196,7 @@ export class Game {
   private raid: Raid | null = null;
   private digIn: DigIn | null = null;
   private search: Search | null = null;
+  private contact: Contact | null = null;
   private inspect = false;
   private serviceNote = '';
   /** What HQ heard the enemy doing while we were on the ground (onpad.ts). */
@@ -364,7 +366,7 @@ export class Game {
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
-      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten',
+      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten',
       dugIn: this.digIn?.state === 'dug' ? [this.digIn.at] : [],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
@@ -434,6 +436,7 @@ export class Game {
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
     this.search = createSearch(this.mission.seed, flash === 'search');
+    this.contact = createContact(this.mission.seed, flash === 'contact');
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -743,7 +746,7 @@ export class Game {
       this.unitsSeen = c.unitsVersion;
     }
     // flash traffic goes on meanwhile; how it ended is HQ's word on the landed page
-    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60), this.search && searchPass(this.search, c, this.world, minutes * 60)]) {
+    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60), this.search && searchPass(this.search, c, this.world, minutes * 60), this.contact && contactPass(this.contact, c, this.world, minutes * 60)]) {
       if (!n) continue;
       this.flashNews(n);
       if (n.radio.length) this.intel = n.radio[n.radio.length - 1];
@@ -1204,6 +1207,7 @@ export class Game {
     if (this.raid) this.flashNews(stepRaid(this.raid, this.combat, this.world, h, fuel, STEP, allowed));
     if (this.digIn) this.flashNews(stepDigIn(this.digIn, this.combat, this.world, h, fuel, STEP, allowed));
     if (this.search) this.flashNews(stepSearch(this.search, this.combat, this.world, h, fuel, STEP, allowed));
+    if (this.contact) this.flashNews(stepContact(this.contact, this.combat, this.world, h, fuel, STEP, allowed));
   }
 
   private flashNews(n: FlashNews) {
@@ -1387,6 +1391,11 @@ export class Game {
     if (d?.state === 'dug') lines.push(`{red:The enemy dug in ${place}.}`);
     if (this.search?.state === 'beaten') lines.push(`{blue:You hunted down the raiders: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (this.search?.state === 'escaped') lines.push('{red:The raiders got back to their lines.}');
+    const k = this.contact;
+    const at = k ? `${k.on.split(' ')[0].toLowerCase()} ${k.name}` : '';
+    if (k?.state === 'beaten') lines.push(`{blue:You broke the armor attack on ${k.callsign} ${at}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (k?.state === 'held') lines.push(`{ink:${k.callsign} beat off the armor attack ${at} without you.}`);
+    if (k?.state === 'overrun') lines.push(`{red:Enemy armor overran ${k.callsign} ${at}.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.coopLeave(this.combat.downed || crashed ? 'down' : 'landed');

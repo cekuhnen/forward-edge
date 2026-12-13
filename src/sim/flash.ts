@@ -1,7 +1,7 @@
 // Flash traffic (PLAN.md section 18): which sudden goal a flight gets, if any, and the timer and
 // rules they share: due 5 to 15 minutes of flying in, tried again every 30 s for 10 minutes, and
 // only called when you are airborne, nobody has seen you for half a minute and you have a third
-// of your fuel. Each event adds its own rules (raid.ts, digin.ts).
+// of your fuel. Each event adds its own rules (raid.ts, digin.ts, search.ts, contact.ts).
 //
 // Pure simulation: no three.js, no DOM.
 
@@ -10,7 +10,7 @@ import type { Heli } from './flight';
 import type { MarkKind } from './flightlog';
 import { rng } from './math';
 
-/** Share of flights that get flash traffic; with zones, a third each the raid, the dig-in race and search and destroy. */
+/** Share of flights that get flash traffic; with zones, a quarter each the raid, the dig-in race, search and destroy and troops in contact. */
 export const FLASH_CHANCE = 0.4;
 /** Due after this much flying (seconds airborne), plus up to FLASH_DUE_SPREAD more. */
 export const FLASH_DUE = 300;
@@ -23,8 +23,8 @@ export const FLASH_QUIET = 30;
 /** At least this share of a full fuel load. */
 export const FLASH_FUEL = 1 / 3;
 
-export type FlashKind = 'raid' | 'digin' | 'search';
-const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search'];
+export type FlashKind = 'raid' | 'digin' | 'search' | 'contact';
+const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact'];
 
 /** What one step of flash traffic brings: radio lines, sounds, replay marks, and the INS to set or put back. */
 export interface FlashNews {

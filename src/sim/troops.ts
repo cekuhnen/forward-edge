@@ -146,7 +146,7 @@ function segDist(a: XZ, b: XZ, x: number, z: number): number {
 }
 
 /** Somewhere to park: open lowland, inside the sector, out of the water, clear of the bases. */
-function parkable(world: World, x: number, z: number): boolean {
+export function parkable(world: World, x: number, z: number): boolean {
   if (Math.abs(x) > HALF - 600 || Math.abs(z) > HALF - 600) return false;
   if (!onLowland(world, x, z) || !dry(world, x, z)) return false;
   return !world.bases.some((b) => Math.hypot(b.x - x, b.z - z) < BASE_CLEAR);
@@ -606,7 +606,7 @@ export const HALT_RANGE = 1500;
 export const ASSAULT_SPEED = 5;
 const ASSAULT_GAP = 70;
 export const ASSAULT_OUT = 2500;
-const STOP_SHORT = 120;
+export const STOP_SHORT = 120;
 /** It sets off at this combat time, or when you are this near the position. */
 const ASSAULT_LATE = 90;
 const ASSAULT_NEAR = 6000;
