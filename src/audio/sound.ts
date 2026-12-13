@@ -7,11 +7,20 @@
 //   spools. Under heavy load and in descents the thump gets louder and brighter.
 // - Tail rotor: a fast buzz from a second, quicker loop.
 // - Wind: rushing air growing with airspeed.
+// - In the cockpit: the main gearbox whine, a few tones geared to the rotor (so they sweep up
+//   as the rotor spools and grow with torque), and a deep cabin rumble throbbing at the blade
+//   rate, 19 times a second.
 //
 // - Weapons: cannon and machine gun bursts, rocket and missile launches, impacts and explosions, each a short
 //   buffer rendered once. Distant guns and bangs arrive late (sound travels 340 m/s), quieter
 //   and duller (the air soaks up the highs), so a far gun is a dull thud after its rounds
 //   have already arrived, and a near one a sharp report.
+// - Our chain gun: each round a hard crack, a deep boom and the clack of the mechanism, in a
+//   few variants so a burst does not sound like one sample repeated.
+// - Rockets and missiles: an ignition bang, then a crackling roar that falls in pitch and fades
+//   as the round accelerates away (Doppler). Hydras go in pairs, one from each pod.
+// - Outdoor echo: guns and bangs roll back off the hills and tree lines, a shared convolution
+//   reverb with a few early slaps and a long dull tail. At range the echo outlasts the report.
 // - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
 //   report reaches you.
 //
@@ -25,10 +34,18 @@ import { clamp, rng, smoothstep } from '../sim/math';
 const ROTOR_REV_S = 60 / 289; // AH-64 main rotor, 289 rpm
 const BLADES = 4;
 const TAIL_REV_S = 60 / 1403; // tail rotor, 1403 rpm, 4 blades
+const BLADE_HZ = BLADES / ROTOR_REV_S; // blade passing, about 19 a second
+// main gearbox mesh tones at flight rpm, with their levels: they scale with rotor speed
+const GEAR_TONES: [number, number][] = [[610, 0.5], [1235, 1], [1810, 0.55], [2470, 0.4]];
 const KT = 0.514444;
+const SOUND_SPEED = 340;
 
-/** Render one rotor revolution: `blades` pulses, each a filtered noise burst plus a low thump. */
-function rotorLoop(ctx: BaseAudioContext, revS: number, blades: number, opts: { decay: number; lowpass: number; thumpHz: number; thump: number; noise: number }, seed: number): AudioBuffer {
+/** How much of each sound goes to the outdoor echo. */
+const ECHO: Partial<Record<CombatSound, number>> = { cannon: 0.55, rocket: 0.5, hellfire: 0.5, impact: 0.55, explosion: 0.65, enemyGun: 0.5, mg: 0.5, launch: 0.45 };
+
+/** Render one rotor revolution: `blades` pulses, each a filtered noise burst plus a low thump.
+ *  `balance` scales each blade, so a slightly uneven set gives the once-a-revolution beat of a real rotor. */
+function rotorLoop(ctx: BaseAudioContext, revS: number, blades: number, opts: { decay: number; lowpass: number; thumpHz: number; thump: number; noise: number; balance?: number[] }, seed: number): AudioBuffer {
   const rate = ctx.sampleRate;
   const n = Math.round(revS * rate);
   const buf = ctx.createBuffer(1, n, rate);
@@ -39,12 +56,13 @@ function rotorLoop(ctx: BaseAudioContext, revS: number, blades: number, opts: { 
   for (let b = 0; b < blades; b++) {
     const start = Math.round((b * n) / blades);
     const len = Math.round(opts.decay * 6 * rate);
+    const k = opts.balance?.[b] ?? 1;
     for (let i = 0; i < len; i++) {
       const t = i / rate;
       const env = Math.exp(-t / opts.decay) * Math.min(1, t * 2000); // fast attack, exponential decay
       lp = a * lp + (1 - a) * (rand() * 2 - 1);
       const thump = Math.sin(2 * Math.PI * opts.thumpHz * t) * Math.exp(-t / (opts.decay * 1.6));
-      d[(start + i) % n] += env * opts.noise * lp * 4 + thump * opts.thump;
+      d[(start + i) % n] += k * (env * opts.noise * lp * 4 + thump * opts.thump);
     }
   }
   return buf;
@@ -69,22 +87,146 @@ function onePole(rate: number) {
   };
 }
 
-function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> {
+/** State-variable band-pass (stable at any cutoff), for filtering noise inside render(). Gain at the centre is q. */
+function bandPass(rate: number) {
+  let ic1 = 0;
+  let ic2 = 0;
+  return (x: number, hz: number, q: number) => {
+    const g = Math.tan((Math.PI * Math.min(hz, rate * 0.45)) / rate);
+    const a1 = 1 / (1 + g * (g + 1 / q));
+    const a2 = g * a1;
+    const a3 = g * a2;
+    const v3 = x - ic2;
+    const v1 = a1 * ic1 + a2 * v3;
+    const v2 = ic2 + a2 * ic1 + a3 * v3;
+    ic1 = 2 * v1 - ic1;
+    ic2 = 2 * v2 - ic2;
+    return v1;
+  };
+}
+
+/** Scale a buffer so its first 100 ms has the given RMS level: keeps the mix steady while the sounds change. */
+function fit(buf: AudioBuffer, rms: number): AudioBuffer {
+  const d = buf.getChannelData(0);
+  const n = Math.min(d.length, Math.round(buf.sampleRate * 0.1));
+  let sq = 0;
+  for (let i = 0; i < n; i++) sq += d[i] * d[i];
+  const k = rms / Math.max(1e-9, Math.sqrt(sq / n));
+  for (let i = 0; i < d.length; i++) d[i] *= k;
+  return buf;
+}
+
+/** One round of our M230 chain gun, 30 mm at 625 a minute: the supersonic crack of the muzzle blast,
+ *  a deep boom, the thump through the airframe, then the clack of the chain bringing up the next round. */
+function cannonRound(ctx: BaseAudioContext, seed: number, bodyHz: number, clackAt: number): AudioBuffer {
   const sr = ctx.sampleRate;
-  // our chain gun, one round: a hard muzzle crack, a deep chest thump, and the clack of the
-  // chain bringing up the next round
   const crackLp = onePole(sr);
-  const boomLp = onePole(sr);
-  const boomLp2 = onePole(sr);
-  const cannon = render(ctx, 0.3, 21, (t, n) => {
-    const crack = crackLp(n, 3500) * 2.6 * Math.exp(-t / 0.006);
-    const boom = boomLp2(boomLp(n, 500), 500) * 7 * Math.min(1, t / 0.002) * Math.exp(-t / 0.07);
-    const thump = Math.sin(2 * Math.PI * (55 + 50 * Math.exp(-t / 0.02)) * t) * Math.exp(-t / 0.045) * 0.9;
-    const u = t - 0.055;
-    const clack = u > 0 ? n * 0.35 * Math.exp(-u / 0.003) : 0;
-    // rounds overlap at 10 a second, so leave headroom
-    return (crack + boom + thump + clack) * 0.6;
+  const body = bandPass(sr);
+  const bodyLp = onePole(sr);
+  const clackLp = onePole(sr);
+  let phase = 0;
+  return render(ctx, 0.32, seed, (t, n) => {
+    const nWave = t < 0.0012 ? 1 - (2 * t) / 0.0012 : 0;
+    const crack = crackLp(n, 5500) * 2.4 * Math.exp(-t / 0.005);
+    const boom = (body(n, bodyHz, 1.1) * 5 + bodyLp(n, 400) * 4) * Math.min(1, t / 0.0015) * Math.exp(-t / 0.055);
+    phase += (2 * Math.PI * (46 + 75 * Math.exp(-t / 0.014))) / sr;
+    const thump = Math.sin(phase) * Math.exp(-t / 0.05) * 1.1;
+    const u = t - clackAt;
+    const clack = u > 0 ? (clackLp(n, 7000) * 0.7 + (Math.sin(2 * Math.PI * 1870 * u) + 0.7 * Math.sin(2 * Math.PI * 2930 * u) + 0.45 * Math.sin(2 * Math.PI * 4410 * u)) * 0.22) * Math.exp(-u / 0.006) : 0;
+    return nWave * 1.3 + crack + boom + thump + clack;
   });
+}
+
+interface Motor {
+  seconds: number;
+  /** ignition: sharp crack and low boom */
+  ignite: number;
+  boom: number;
+  /** centre of the roar at the rail, Hz */
+  roarHz: number;
+  /** crackle of the burning motor, and how many crackles a second */
+  crackle: number;
+  crackles: number;
+  /** m/s² off the rail, top speed, burn time: they set the Doppler fall and the fade */
+  accel: number;
+  vmax: number;
+  burn: number;
+  /** distance at which the roar has halved, metres */
+  r0: number;
+}
+
+/** A rocket or missile leaving us: an ignition bang, then a roar and crackle that fall in pitch
+ *  (Doppler) and fade as it accelerates away. `starts` are launch times within the buffer, one per round. */
+function motor(ctx: BaseAudioContext, o: Motor, starts: number[], seed: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const voices = starts.map((at, i) => ({ at, rand: rng(seed * 31 + i), crack: onePole(sr), body: bandPass(sr), hiss: onePole(sr), hiss2: onePole(sr), crk: onePole(sr), phase: 0 }));
+  const tv = o.vmax / o.accel; // time to top speed
+  return render(ctx, o.seconds, seed, (t) => {
+    let sum = 0;
+    for (const v of voices) {
+      const u = t - v.at;
+      if (u < 0) continue;
+      const w = v.rand() * 2 - 1;
+      const speed = Math.min(o.vmax, o.accel * u);
+      const dist = 2 + (u < tv ? 0.5 * o.accel * u * u : 0.5 * o.accel * tv * tv + o.vmax * (u - tv));
+      const dop = SOUND_SPEED / (SOUND_SPEED + speed);
+      const fall = Math.pow(1 + dist / o.r0, -0.85);
+      const air = 1 / (1 + dist / 600);
+      const on = Math.min(1, u / 0.012) * (u < o.burn ? 1 : Math.exp(-(u - o.burn) / 0.06));
+      const hissHz = 300 + 6500 * dop * air;
+      const hiss = v.hiss2(v.hiss(w, hissHz), hissHz * 1.5);
+      const body = v.body(w, o.roarHz * dop, 0.9);
+      const pop = v.rand() < (o.crackles * dop) / sr ? 0.5 + v.rand() : 0;
+      const crk = v.crk(pop, 4500 * dop * air + 400);
+      const roar = (hiss * 1.5 + body * 3.5 + crk * o.crackle) * on * fall;
+      v.phase += (2 * Math.PI * (55 + 90 * Math.exp(-u / 0.012))) / sr;
+      const ignition = v.crack(w, 7000) * o.ignite * Math.exp(-u / 0.004) + Math.sin(v.phase) * o.boom * Math.exp(-u / 0.05);
+      sum += roar + ignition;
+    }
+    return sum;
+  });
+}
+
+/** Stereo impulse response of open country: a few early slaps off the ground and tree lines, then a
+ *  long rolling tail that loses its highs as it goes (the far echoes have come a long way through the air). */
+export function outdoorIR(ctx: BaseAudioContext, seconds: number, seed: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const n = Math.round(seconds * sr);
+  const buf = ctx.createBuffer(2, n, sr);
+  let energy = 0;
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    const rand = rng(seed + ch * 101);
+    const lp = onePole(sr);
+    const lp2 = onePole(sr);
+    const swells = Array.from({ length: 6 }, () => ({ at: 0.2 + rand() * 1.3, w: 0.08 + rand() * 0.25, a: 0.3 + rand() * 0.5 }));
+    const slaps = [0.07, 0.13, 0.22, 0.34].map((at, i) => ({ at: at * (0.85 + rand() * 0.3), a: 3 / (1 + i * 0.7) }));
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let env = Math.min(1, t / 0.08) * Math.exp(-t / 0.55);
+      for (const sw of swells) env += sw.a * Math.exp(-(((t - sw.at) / sw.w) ** 2)) * Math.exp(-t / 0.9);
+      for (const sl of slaps) {
+        const u = t - sl.at;
+        if (u >= 0 && u < 0.04) env += sl.a * Math.exp(-u / 0.007);
+      }
+      env *= Math.min(1, (seconds - t) / 0.1);
+      const hz = Math.max(250, 3200 / (1 + t * 3));
+      d[i] = lp2(lp((rand() * 2 - 1) * env, hz), hz);
+      energy += d[i] * d[i];
+    }
+  }
+  const k = 1 / Math.sqrt(energy / 2);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] *= k;
+  }
+  return buf;
+}
+
+/** Every weapon sound, each as one or more variants (one is picked at random each time). */
+export function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer[]> {
+  const sr = ctx.sampleRate;
+  const cannon = [cannonRound(ctx, 21, 180, 0.045), cannonRound(ctx, 41, 160, 0.05), cannonRound(ctx, 61, 200, 0.041)].map((b) => fit(b, 0.32));
   // enemy guns (ZSU-23-4, Vulcan): a fast ripping burst, each round a crack and a low thump
   const gunLp = onePole(sr);
   const enemyGun = render(ctx, 0.45, 21, (t, n) => {
@@ -100,14 +242,13 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
     const u = t - k * 0.1;
     return mgLp(n, 1800) * 3.5 * Math.exp(-u / 0.012) + Math.sin(2 * Math.PI * 80 * u) * Math.exp(-u / 0.025) * 0.8;
   });
-  // launches: a roaring hiss that falls away
-  const launch = (seconds: number, seed: number) => {
-    const lp = onePole(sr);
-    return render(ctx, seconds, seed, (t, n) => {
-      const env = Math.min(1, t / 0.02) * Math.exp(-t / (seconds * 0.35));
-      return lp(n, 2500 - 1800 * (t / seconds)) * 2.4 * env;
-    });
-  };
+  // Hydra 70: two rockets, one from each pod a moment apart; a light motor that is gone in a second
+  const hydra: Motor = { seconds: 1.5, ignite: 3, boom: 1, roarHz: 1100, crackle: 2.2, crackles: 900, accel: 650, vmax: 740, burn: 1.05, r0: 12 };
+  const rocket = [motor(ctx, hydra, [0, 0.07], 22), motor(ctx, hydra, [0, 0.055], 33)].map((b) => fit(b, 0.45));
+  // Hellfire: a heavier motor off the rail, a deeper, rougher roar that takes longer to go
+  const hellfire = fit(motor(ctx, { seconds: 2.8, ignite: 3.5, boom: 1.6, roarHz: 700, crackle: 3.2, crackles: 1400, accel: 190, vmax: 450, burn: 2.4, r0: 25 }, [0], 23), 0.5);
+  // enemy missile launches, heard from afar
+  const launch = fit(motor(ctx, { seconds: 1.8, ignite: 2, boom: 1, roarHz: 800, crackle: 2.5, crackles: 1100, accel: 250, vmax: 600, burn: 1.6, r0: 15 }, [0], 28), 0.44);
   // bangs: low rumbling noise
   const bang = (seconds: number, seed: number, hz: number) => {
     const lp = onePole(sr);
@@ -117,7 +258,6 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
       return lp2(lp(n, hz * (1 - 0.6 * (t / seconds))), hz) * 6 * env;
     });
   };
-  const rocket = launch(0.7, 22);
   const impact = bang(0.8, 24, 700);
   // a hit on our own airframe: a hard metallic crack
   const hitLp = onePole(sr);
@@ -141,16 +281,16 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
   return {
     cannon,
     rocket,
-    hellfire: launch(1.4, 23),
-    impact,
-    explosion: bang(1.8, 25, 420),
-    enemyGun,
-    mg,
-    launch: launch(1.2, 28),
-    hit,
-    decoy,
-    flyby,
-    incoming,
+    hellfire: [hellfire],
+    impact: [impact],
+    explosion: [bang(1.8, 25, 420)],
+    enemyGun: [enemyGun],
+    mg: [mg],
+    launch: [launch],
+    hit: [hit],
+    decoy: [decoy],
+    flyby: [flyby],
+    incoming: [incoming],
   };
 }
 
@@ -177,7 +317,12 @@ export class Sound {
   private tailGain!: GainNode;
   private windFilter!: BiquadFilterNode;
   private windGain!: GainNode;
-  private sfxBuffers: Record<CombatSound, AudioBuffer> | null = null;
+  private gearOsc: OscillatorNode[] = [];
+  private gearGain!: GainNode;
+  private blade!: OscillatorNode;
+  private rumbleGain!: GainNode;
+  private echo!: ConvolverNode;
+  private sfxBuffers: Record<CombatSound, AudioBuffer[]> | null = null;
   private warnGain: GainNode | null = null;
   enabled = true;
 
@@ -239,7 +384,44 @@ export class Sound {
     this.thumpFilter.frequency.value = 500;
     this.thumpGain = gain(this.master);
     this.thumpFilter.connect(this.thumpGain);
-    this.thump = loop(rotorLoop(ctx, ROTOR_REV_S, BLADES, { decay: 0.018, lowpass: 400, thumpHz: 55, thump: 0.9, noise: 0.8 }, 11), this.thumpFilter);
+    this.thump = loop(rotorLoop(ctx, ROTOR_REV_S, BLADES, { decay: 0.018, lowpass: 400, thumpHz: 55, thump: 0.9, noise: 0.8, balance: [1, 0.9, 0.96, 0.86] }, 11), this.thumpFilter);
+
+    // blade-passing beat: modulates the gearbox whine and the cabin rumble
+    this.blade = ctx.createOscillator();
+    this.blade.frequency.value = BLADE_HZ;
+    this.blade.start();
+    const throb = (to: AudioNode, depth: number) => {
+      const am = ctx.createGain();
+      am.gain.value = 1;
+      am.connect(to);
+      const d = ctx.createGain();
+      d.gain.value = depth;
+      this.blade.connect(d);
+      d.connect(am.gain);
+      return am;
+    };
+
+    // main gearbox whine: mesh tones that follow the rotor
+    this.gearGain = gain(this.master);
+    const gearAm = throb(this.gearGain, 0.3);
+    for (const [hz, level] of GEAR_TONES) {
+      const o = ctx.createOscillator();
+      o.frequency.value = hz;
+      const g = ctx.createGain();
+      g.gain.value = level;
+      o.connect(g);
+      g.connect(gearAm);
+      o.start();
+      this.gearOsc.push(o);
+    }
+
+    // cabin rumble: deep noise that throbs with the blades
+    this.rumbleGain = gain(this.master);
+    const rumbleLp = ctx.createBiquadFilter();
+    rumbleLp.type = 'lowpass';
+    rumbleLp.frequency.value = 140;
+    rumbleLp.connect(throb(this.rumbleGain, 0.6));
+    loop(noise, rumbleLp).playbackRate.value = 0.41;
 
     // tail rotor buzz
     const tailBp = ctx.createBiquadFilter();
@@ -260,6 +442,10 @@ export class Sound {
     windSrc.playbackRate.value = 0.73; // different start point from the hiss
 
     this.sfxBuffers = weaponBuffers(ctx);
+    this.echo = ctx.createConvolver();
+    this.echo.normalize = false;
+    this.echo.buffer = outdoorIR(ctx, 2.6, 5);
+    this.echo.connect(this.master);
 
     // missile warning: a 1 kHz tone gated on and off four times a second
     const tone = ctx.createOscillator();
@@ -299,6 +485,10 @@ export class Sound {
     set(this.thumpGain.gain, 0.6 * level);
     set(this.thumpFilter.frequency, 450 + 350 * level);
     set(this.tailGain.gain, 0.07 * level);
+    this.gearOsc.forEach((o, i) => set(o.frequency, GEAR_TONES[i][0]));
+    set(this.blade.frequency, BLADE_HZ);
+    set(this.gearGain.gain, 0.003 * level);
+    set(this.rumbleGain.gain, 0);
     set(this.whineA.frequency, 3900);
     set(this.whineB.frequency, 3900 * 1.503);
     set(this.whineGain.gain, 0.018 * level);
@@ -365,7 +555,8 @@ export class Sound {
     if (!this.ctx || !this.sfxBuffers) return;
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
-    src.buffer = this.sfxBuffers[kind];
+    const variants = this.sfxBuffers[kind];
+    src.buffer = variants[Math.floor(Math.random() * variants.length)];
     const g = ctx.createGain();
     if (kind === 'incoming') {
       // only a shell coming down near you is heard, and it is heard as it comes, not after
@@ -388,18 +579,27 @@ export class Sound {
     }
     const near = kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'hit' || kind === 'decoy';
     g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300));
-    src.playbackRate.value = near ? 1 : 0.9 + Math.random() * 0.2;
-    if (near) src.connect(g);
-    else {
+    src.playbackRate.value = near ? 0.97 + Math.random() * 0.06 : 0.9 + Math.random() * 0.2;
+    let out: AudioNode = src;
+    if (!near) {
       // the air takes the highs out of a distant report
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.value = clamp(20000 / (1 + distance / 250), 500, 20000);
       src.connect(lp);
-      lp.connect(g);
+      out = lp;
     }
+    out.connect(g);
     g.connect(this.master);
-    src.start(ctx.currentTime + (near ? 0 : distance / 340));
+    // the echo falls off far more slowly than the report, so a distant fight is mostly rumble
+    const wet = ECHO[kind];
+    if (wet) {
+      const e = ctx.createGain();
+      e.gain.value = wet * (near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 1500)));
+      out.connect(e);
+      e.connect(this.echo);
+    }
+    src.start(ctx.currentTime + (near ? 0 : distance / SOUND_SPEED));
   }
 
   setEnabled(on: boolean) {
@@ -413,7 +613,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     const set = (p: AudioParam, v: number, tau = 0.08) => p.setTargetAtTime(v, t, tau);
     if (!h) {
-      for (const g of [this.whineGain, this.hissGain, this.thumpGain, this.tailGain, this.windGain]) set(g.gain, 0, 0.05);
+      for (const g of [this.whineGain, this.hissGain, this.thumpGain, this.tailGain, this.windGain, this.gearGain, this.rumbleGain]) set(g.gain, 0, 0.05);
       return;
     }
     const eng = (h.eng[0] + h.eng[1]) / 2;
@@ -437,9 +637,15 @@ export class Sound {
     set(this.thumpGain.gain, 0.55 * rotor * rotor * (0.55 + 0.35 * load + 0.15 * effort), 0.25);
     set(this.thumpFilter.frequency, 500 + 500 * effort, 0.3);
 
-    // tail rotor is geared to the main rotor
+    // tail rotor is geared to the main rotor; from the front seat it is a faint buzz far behind
     set(this.tail.playbackRate, rate, 0.05);
-    set(this.tailGain.gain, 0.12 * rotor * rotor);
+    set(this.tailGain.gain, 0.07 * rotor * rotor);
+
+    // gearbox: the mesh tones sweep up with the rotor and whine harder under torque
+    this.gearOsc.forEach((o, i) => set(o.frequency, GEAR_TONES[i][0] * rate, 0.05));
+    set(this.blade.frequency, BLADE_HZ * rate, 0.05);
+    set(this.gearGain.gain, 0.028 * smoothstep(0.1, 0.8, rotor) * (0.55 + 0.45 * load) * (1 + 0.3 * effort));
+    set(this.rumbleGain.gain, 1.4 * rotor * rotor * (0.6 + 0.4 * load), 0.25);
 
     // wind
     set(this.windFilter.frequency, 300 + speed * 8);
