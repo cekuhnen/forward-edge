@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BATTERY, callFire, DANGER_CLOSE, REST, shellBurst, WHISTLE } from './artillery';
+import { BATTERY, callFire, DANGER_CLOSE, fuzeFor, HOB_BLIND, HOB_MAX, HOB_MIN, REST, shellBurst, WHISTLE } from './artillery';
 import { createCombat, eyePos, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates, enemyFire } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
@@ -182,6 +182,80 @@ describe('a shell bursting', () => {
     expect(c.alert).toMatch(/^ARTILLERY 12 O'CLOCK 0\.1 KM/);
     expect(c.blasts.length).toBe(0);
     enemyFire(c, h, { k: 'arty', p: [0, 0, -4] });
+    expect(c.damage.hits).toBe(1);
+    // an air burst reaches farther: 28 m off is a warhead's hit
+    enemyFire(c, h, { k: 'arty', p: [0, 20, -28], air: true });
+    expect(c.damage.hits).toBe(2);
+    expect(c.blasts.length).toBe(0);
+  });
+});
+
+/** A seeded random stream, so the counts below don't drift. */
+function seeded(seed: number) {
+  let s = seed;
+  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+}
+
+/** Hover at `agl` metres where the post sees you; `move`: slip this far sideways once the ranging shell is down. Seeds hit of 8. */
+function hovering(agl: number, move = 0): number {
+  let hit = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const world = flatWorld();
+    const { c, h } = setup(world);
+    c.rand = seeded(seed);
+    h.y = agl;
+    h.agl = agl;
+    // the post watches a few seconds before it calls; step to just after the ranging shell
+    for (let t = 0; t < LINE.delay + 10 && c.arty.mission?.phase !== 'effect'; t += DT) stepCombat(c, h, world, idle(), DT);
+    expect(c.arty.mission?.phase).toBe('effect');
+    h.x += move;
+    run(c, h, world, LINE.adjust + LINE.shells + 2);
+    if (c.damage.hits > 0) hit++;
+  }
+  return hit;
+}
+
+describe('air bursts (19.3)', () => {
+  it('are fuzed for the height the post saw you at, within the fuzes\' limits', () => {
+    expect(fuzeFor(2)).toBe(HOB_MIN);
+    expect(fuzeFor(35)).toBe(35);
+    expect(fuzeFor(300)).toBe(HOB_MAX);
+    const world = flatWorld();
+    const { c, h } = setup(world);
+    h.y = h.agl = 40;
+    run(c, h, world, 4);
+    expect(c.arty.mission!.hob).toBe(40);
+    // a grid with no height (a located jammer): the default
+    c.arty.mission = null;
+    c.arty.readyAt = 0;
+    expect(callFire(c, world, 0, [3000, 0, 3000])).toBe(true);
+    expect(c.arty.mission!.hob).toBe(HOB_BLIND);
+  });
+
+  it('hurt a helicopter hovering on the spot at 50 m, which ground bursts mostly spared', () => {
+    expect(hovering(50)).toBeGreaterThanOrEqual(6);
+    expect(hovering(100)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('spare one hovering at 150 m, well above the fuzes', () => {
+    expect(hovering(150)).toBe(0);
+  });
+
+  it('spare one that moves 300 m once the ranging shell is down', () => {
+    expect(hovering(20, 300)).toBe(0);
+  });
+
+  it('look like a black puff with dust below, not a fountain of earth', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world);
+    h.y = 400;
+    shellBurst(c, h, [0, 30, 0], true, 0);
+    expect(c.blasts.some((b) => b.kind === 'flak')).toBe(true);
+    expect(c.blasts.some((b) => b.kind === 'dust' && b.p[1] < 2)).toBe(true);
+    expect(c.blasts.some((b) => b.kind === 'earth')).toBe(false);
+    // and one level with you is a warhead's hit
+    h.y = 30;
+    shellBurst(c, h, [5, 30, 0], true, 0);
     expect(c.damage.hits).toBe(1);
   });
 });

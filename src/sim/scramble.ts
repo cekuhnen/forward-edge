@@ -51,16 +51,17 @@ export type GridAnswer = { by: 'battery' } | { by: 'hind'; hind: Unit; sent: boo
 
 /**
  * A grid sent by `caller` (a post, or the unit that located a jammer): its group and the groups
- * near it search there, and the battery or a Hind comes.
+ * near it search there, and the battery or a Hind comes. `agl`: the height a post saw you at,
+ * for the fuzes (none for a jammer's grid).
  */
-export function answerGrid(c: Combat, world: World, caller: Unit, grid: Vec3): GridAnswer {
+export function answerGrid(c: Combat, world: World, caller: Unit, grid: Vec3, agl?: number): GridAnswer {
   searchAround(c, caller.group, grid);
   const out = searchingHind(c);
   if (out) {
     retask(out, grid);
     return { by: 'hind', hind: out, sent: false };
   }
-  if (callFire(c, world, caller.id, grid)) return { by: 'battery' };
+  if (callFire(c, world, caller.id, grid, agl)) return { by: 'battery' };
   // firing already: the post corrects it; react off: nothing at all
   if (c.arty.mission || !c.react.on) return { by: 'none' };
   const hind = scramble(c, world, grid);

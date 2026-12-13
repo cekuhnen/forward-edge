@@ -336,7 +336,7 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
       break;
     }
     case 'arty':
-      shellBurst(c, h, e.p, false);
+      shellBurst(c, h, e.p, false, undefined, !!e.air);
       if (e.call) callShell(c, h, e.p);
       break;
   }
@@ -738,7 +738,7 @@ function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatSta
   c.react.reportedAt.set(u.id, c.time);
   const x = by.h.x + gauss(c.rand) * REPORT_ERROR, z = by.h.z + gauss(c.rand) * REPORT_ERROR;
   const grid: Vec3 = [x, terrainHeight(world, x, z), z];
-  tellScramble(c, by, answerGrid(c, world, u, grid));
+  tellScramble(c, by, answerGrid(c, world, u, grid, by.h.agl));
   // the grid went out on the radio: our direction finders hear it (19.1)
   const f = fixPost(c, u, by.id, realistic);
   if (c.coop?.role === 'host' && c.coop.mates.length) c.coop.fire.push({ k: 'fix', id: u.id, x: f.x, z: f.z, r: f.r });

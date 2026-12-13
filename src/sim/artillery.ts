@@ -7,9 +7,11 @@
 // a fraction of a second apart, scattered about SHEAF metres round the aim. Each shell whistles in
 // for the last WHISTLE seconds.
 //
-// A shell bursts on the ground. Within SHELL_LETHAL of the helicopter it hurts like a missile
-// warhead; out to SHELL_REACH the splinters may hit, more likely closer. So what gets hurt is a
-// helicopter hovering low on the spot: a few hundred metres' move, or height, is enough.
+// The ranging shell bursts on the ground. The fire for effect is fuzed to burst in the air, at
+// the height the post saw you (PLAN.md 19.3): HOB_MIN to HOB_MAX, give or take HOB_ERROR. Within
+// SHELL_LETHAL of the helicopter a burst hurts like a missile warhead; out to SHELL_REACH the
+// splinters may hit, more likely closer. So climbing does not save you, moving does: a few
+// hundred metres is enough. Only well above HOB_MAX are you out of reach.
 // They don't fire within DANGER_CLOSE of their own troops. After a mission the battery rests
 // REST seconds before it takes another call. One battery in the sector.
 //
@@ -38,6 +40,8 @@ export interface FireMission {
   whistled: boolean;
   /** Shells of the fire for effect still to come. */
   left: number;
+  /** Height above the ground the fire for effect is fuzed for, metres. */
+  hob: number;
 }
 
 export interface Artillery {
@@ -70,12 +74,24 @@ export const REST = 60;
 /** A burst this near the helicopter hurts like a warhead; splinters reach this far, metres. */
 export const SHELL_LETHAL = 25;
 export const SHELL_REACH = 80;
+/** An air burst throws its splinters all round, none into the ground: farther, metres. */
+export const AIR_LETHAL = 30;
+export const AIR_REACH = 110;
 /** Chance splinters connect from a burst just outside SHELL_LETHAL; it falls to none at SHELL_REACH. */
 const SPLINTERS = 0.9;
 /** The burst's column of earth: clods, metres between them up the column, and how far off the line each sits. */
 const EARTH_CLODS = 4;
 const EARTH_STEP = 4;
 const EARTH_JITTER = 2.5;
+/** Puffs of dust kicked up under an air burst. */
+const AIR_DUST = 5;
+/** The fuzes: burst height without a post watching, the lowest and highest it can be set, and its error (1 sigma), metres. */
+export const HOB_BLIND = 15;
+export const HOB_MIN = 8;
+export const HOB_MAX = 60;
+const HOB_ERROR = 12;
+/** An air burst no lower than this over the ground, metres. */
+const HOB_FLOOR = 3;
 /** A ranging shell this near is called on the radio, metres. */
 const CALL_RANGE = 3000;
 
@@ -83,12 +99,20 @@ export function createArtillery(): Artillery {
   return { mission: null, readyAt: 0 };
 }
 
-/** A post calls the battery onto `grid`. False if the battery is busy or resting, or it would be danger close. */
-export function callFire(c: Combat, world: World, post: number, grid: Vec3): boolean {
+/** How high to fuze for a helicopter seen at `agl` metres over the ground. */
+export function fuzeFor(agl: number): number {
+  return Math.min(HOB_MAX, Math.max(HOB_MIN, agl));
+}
+
+/**
+ * A post calls the battery onto `grid`, with the height it saw you at (none: a grid by direction
+ * finding). False if the battery is busy or resting, or it would be danger close.
+ */
+export function callFire(c: Combat, world: World, post: number, grid: Vec3, agl?: number): boolean {
   const a = c.arty;
   if (!c.react.on || a.mission || c.time < a.readyAt || dangerClose(c, grid)) return false;
   const b = BATTERY[c.line];
-  a.mission = { post, grid, aim: grid, phase: 'ranging', next: c.time + b.delay, p: scatter(c, world, grid, b.ranging), whistled: false, left: b.shells };
+  a.mission = { post, grid, aim: grid, phase: 'ranging', next: c.time + b.delay, p: scatter(c, world, grid, b.ranging), whistled: false, left: b.shells, hob: agl === undefined ? HOB_BLIND : fuzeFor(agl) };
   return true;
 }
 
@@ -105,14 +129,18 @@ export function stepArtillery(c: Combat, h: Body, world: World) {
   if (c.time < m.next) return;
   const b = BATTERY[c.line];
   const ranging = m.phase === 'ranging';
-  shellBurst(c, h, m.p, true);
-  toMate(c, { k: 'sound', sound: 'explosion', p: m.p });
-  toMate(c, { k: 'arty', p: m.p, call: ranging });
+  // the fire for effect bursts in the air over the point it falls on
+  const ground = m.p[1];
+  const burst: Vec3 = ranging ? m.p : [m.p[0], ground + Math.max(HOB_FLOOR, m.hob + gauss(c.rand) * HOB_ERROR), m.p[2]];
+  shellBurst(c, h, burst, true, ranging ? undefined : ground);
+  toMate(c, { k: 'sound', sound: 'explosion', p: burst });
+  toMate(c, { k: 'arty', p: burst, call: ranging, air: !ranging });
   if (ranging) {
     callShell(c, h, m.p);
-    // the post watches where it lands: onto you if it still sees you, else the grid
+    // the post watches where it lands: onto you if it still sees you (and fuzes for your height), else the grid
     const seen = seenBy(c, h, m.post);
     m.aim = seen ? scatter(c, world, [seen.x, 0, seen.z], ADJUST_ERROR) : m.grid;
+    if (seen) m.hob = fuzeFor(seen.agl);
     if (dangerClose(c, m.aim)) return rest(c);
     m.phase = 'effect';
     m.next = c.time + b.adjust;
@@ -126,11 +154,22 @@ export function stepArtillery(c: Combat, h: Body, world: World) {
 }
 
 /**
- * A shell bursts on the ground at `p`, near helicopter `h`. `local`: the burst is drawn and heard
- * here (on a co-op guest the host's picture brings it, and its sound comes separately).
+ * A shell bursts at `p`, near helicopter `h`. `local`: the burst is drawn and heard here (on a
+ * co-op guest the host's picture brings it, and its sound comes separately). `ground`: an air
+ * burst, with the ground's height under it; left out, the shell bursts on the ground. `airBurst`:
+ * for a co-op guest, which is told it is one but doesn't draw it.
  */
-export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean) {
-  if (local) {
+export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean, ground?: number, airBurst = ground !== undefined) {
+  if (local && ground !== undefined) {
+    // a black puff, its flash, and the splinters kicking up dust below
+    c.blasts.push({ kind: 'flak', p: [...p] as Vec3, age: 0, life: 4 });
+    c.blasts.push({ kind: 'flash', p: [...p] as Vec3, age: 0, life: 0.2 });
+    for (let k = 0; k < AIR_DUST; k++) {
+      const a = (k / AIR_DUST) * Math.PI * 2 + c.rand(), r = (p[1] - ground) * 0.6 + 4;
+      c.blasts.push({ kind: 'dust', p: [p[0] + Math.sin(a) * r, ground + 1, p[2] + Math.cos(a) * r], age: 0, life: 1.5 });
+    }
+    c.events.push({ sound: 'explosion', p });
+  } else if (local) {
     // a fountain of earth: clods stacked up a column, each a little off the line
     for (let k = 0; k < EARTH_CLODS; k++) {
       const off = () => (c.rand() - 0.5) * 2 * EARTH_JITTER;
@@ -141,8 +180,9 @@ export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean) {
   }
   if (h.crashed) return;
   const d = len(sub(heliCentre(h), p));
-  if (d < SHELL_LETHAL) hurt(c, 'missile');
-  else if (d < SHELL_REACH && c.rand() < SPLINTERS * (1 - (d - SHELL_LETHAL) / (SHELL_REACH - SHELL_LETHAL))) hurt(c, 'gun');
+  const lethal = airBurst ? AIR_LETHAL : SHELL_LETHAL, reach = airBurst ? AIR_REACH : SHELL_REACH;
+  if (d < lethal) hurt(c, 'missile');
+  else if (d < reach && c.rand() < SPLINTERS * (1 - (d - lethal) / (reach - lethal))) hurt(c, 'gun');
 }
 
 /** The ranging shell on the radio, if it landed near enough to notice. */

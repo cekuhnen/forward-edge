@@ -66,8 +66,8 @@ export type EnemyFire =
   | { k: 'post'; x: number; z: number }
   /** Our fix on a post that transmitted (postfix.ts): unit id, circle centre and radius. */
   | { k: 'fix'; id: number; x: number; z: number; r: number }
-  /** A shell of the battery bursting on the ground (artillery.ts); `call`: the ranging shell, said on the radio. */
-  | { k: 'arty'; p: Vec3; call?: boolean };
+  /** A shell of the battery bursting (artillery.ts); `call`: the ranging shell, said on the radio; `air`: an air burst (19.3). */
+  | { k: 'arty'; p: Vec3; call?: boolean; air?: boolean };
 
 /** A hit by the guest's weapons on a unit: unit id, weapon, share of a full hit. */
 export type MateHit = [number, 'round' | 'rocket' | 'hellfire' | 'sidewinder', number];
