@@ -10,7 +10,7 @@ import { drawAirframeUnder } from './art/apache';
 import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
-import { drawEnemyAir, drawRoute, drawSearch, type MapAir, type MapSearch, type MapShot, type MapTroop } from './mapdraw';
+import { drawEnemyAir, drawFix, drawRoute, drawSearch, TROOP_GOLD, type MapAir, type MapFix, type MapSearch, type MapShot, type MapTroop } from './mapdraw';
 import { drawSectorPage, sectorView, type MapObjective, type MapTeam, type MapWing } from './sectormap';
 import { keyFor, keyName, type Bindings } from '../app/keybinds';
 import { textWidth, wrapText } from './font';
@@ -27,13 +27,14 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = []) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = []) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
-    // enemy helicopters HQ reports (flash traffic)
-    overlay: route || search || air.length ? (gg, v, labels) => {
+    // enemy helicopters HQ reports (flash traffic), and our fixes on posts that transmitted (19.1)
+    overlay: route || search || air.length || fixes.length ? (gg, v, labels) => {
       if (route) drawRoute(gg, v, route);
+      for (const f of fixes) drawFix(gg, v, f, labels);
       if (search) drawSearch(gg, v, search, labels);
       drawEnemyAir(gg, v, air, clock, labels);
     } : undefined,
@@ -46,6 +47,8 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       ...objectives.map((o) => ({ label: o.name, value: gridRef(o.x, o.z), color: o.done ? PAL.white : PAL.violet })),
       ...(team ? [{ label: team.air ? 'SCOUT' : 'TEAM', value: team.hidden ? 'PAD' : gridRef(team.x, team.z), color: team.lost ? PAL.white : '#70b0ff' }] : []),
       ...(wing ? [{ label: 'WING', value: wing.lost ? 'LOST' : gridRef(wing.x, wing.z), color: wing.lost ? PAL.white : '#70b0ff' }] : []),
+      // the newest fix only: the panel is short
+      ...(fixes.length ? [{ label: 'OP?', value: gridRef(fixes[0].x, fixes[0].z), color: TROOP_GOLD }] : []),
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
   });

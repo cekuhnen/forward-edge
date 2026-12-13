@@ -35,6 +35,7 @@
 
 import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
 import { callShell, shellBurst } from './artillery';
+import { fixPost } from './postfix';
 import { answerGrid, searchEyes, searchHeading, type GridAnswer } from './scramble';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
@@ -47,7 +48,7 @@ import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, gauss, KT } from './math';
-import { inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
+import { gridRef, inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
 
@@ -328,6 +329,12 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
         c.alertAt = c.time;
       }
       break;
+    case 'fix': {
+      // the host's fix on a post (postfix.ts): ours to draw too
+      const old = c.react.fixes.get(e.id);
+      c.react.fixes.set(e.id, { x: e.x, z: e.z, r: e.r, at: c.time, callAt: old?.callAt ?? c.time, called: true, mark: 0 });
+      break;
+    }
     case 'arty':
       shellBurst(c, h, e.p, false);
       if (e.call) callShell(c, h, e.p);
@@ -353,7 +360,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       continue;
     }
     if (u.post) {
-      stepPost(c, marks, world, u, st, dt);
+      stepPost(c, marks, world, u, st, dt, realistic);
       continue;
     }
     const t = threatOf(u.kind, c.line);
@@ -468,6 +475,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       }
     }
   }
+  callFixes(c, marks, realistic);
 
   stepEnemyRounds(c, h, world, dt);
   stepShells(c, h, dt);
@@ -710,7 +718,7 @@ export function decoyMissiles(c: Combat) {
  * An observation post: watches, and after a few seconds of you puts its group on the alert and
  * sends a grid, again every POST_UPDATE seconds while it still sees you.
  */
-function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
+function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number, realistic: boolean) {
   if (!u.alive) {
     st.seen = false;
     return;
@@ -731,6 +739,33 @@ function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatSta
   const x = by.h.x + gauss(c.rand) * REPORT_ERROR, z = by.h.z + gauss(c.rand) * REPORT_ERROR;
   const grid: Vec3 = [x, terrainHeight(world, x, z), z];
   tellScramble(c, by, answerGrid(c, world, u, grid));
+  // the grid went out on the radio: our direction finders hear it (19.1)
+  const f = fixPost(c, u, by.id, realistic);
+  if (c.coop?.role === 'host' && c.coop.mates.length) c.coop.fire.push({ k: 'fix', id: u.id, x: f.x, z: f.z, r: f.r });
+}
+
+/**
+ * The first fix on each post goes out on the radio a few seconds after it is taken, to the
+ * helicopter the post saw. Easy: where it is from you; Realistic: only the grid.
+ */
+function callFixes(c: Combat, marks: Mark[], realistic: boolean) {
+  for (const f of c.react.fixes.values()) {
+    if (f.called || c.time < f.callAt) continue;
+    const m = marks.find((k) => k.id === f.mark && k.alive);
+    if (!m) {
+      f.called = true;
+      continue;
+    }
+    // here, don't talk over a fresh call: wait a second
+    if (!m.out && c.time - c.alertAt < 2) {
+      f.callAt = c.time + 1;
+      continue;
+    }
+    f.called = true;
+    const km = (Math.hypot(f.x - m.h.x, f.z - m.h.z) / 1000).toFixed(1);
+    const text = realistic ? `ENEMY TRANSMITTER, GRID ${gridRef(f.x, f.z)}` : `OP TRANSMITTING ${clockBearing(m.h, f.x, f.z)} ${km} KM`;
+    shoot(c, m, { k: 'alert', text });
+  }
 }
 
 /** A Hind lifting off for your grid shows on the warning receiver: called, so you know. */

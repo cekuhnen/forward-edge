@@ -29,6 +29,7 @@
 //
 // Pure simulation: no three.js, no DOM.
 
+import type { PostFix } from './postfix';
 import { lineOfSight, type Combat } from './combat';
 import { stepSmoke, type SmokeCloud } from './smoke';
 import { onLowland, terrainHeight, type World } from './terrain';
@@ -115,6 +116,8 @@ export function createReactions() {
     searches: new Map<number, AreaSearch>(),
     /** When each observation post last sent a grid, by unit id. */
     reportedAt: new Map<number, number>(),
+    /** Our fixes on posts that have transmitted, by unit id (postfix.ts). */
+    fixes: new Map<number, PostFix>(),
     /** When a Hind was last scrambled to a grid (scramble.ts). */
     scrambledAt: -999,
     /** Seconds the enemy has heard each helicopter's radar jammer without a break, by mark id (0 you, 1 the other player). */

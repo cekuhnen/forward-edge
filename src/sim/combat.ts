@@ -707,9 +707,9 @@ function softNote(c: Combat) {
   if (c.lock !== null && c.selected === 'hellfire' && !suitsWeapon('hellfire', c.units[c.lock])) note(c, 'SOFT TARGET: GUN/ROCKETS');
 }
 
-/** Worth locking with this weapon: a Hellfire is wasted on trucks and infantry. */
+/** Worth locking with this weapon: a Hellfire is wasted on trucks and infantry, but not on an observation post (19.1). */
 export function suitsWeapon(w: Weapon, u: Unit): boolean {
-  return w !== 'hellfire' || UNIT_TYPES[u.kind].armor !== 'soft';
+  return w !== 'hellfire' || !!u.post || UNIT_TYPES[u.kind].armor !== 'soft';
 }
 
 export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput, dt: number) {

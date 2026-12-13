@@ -64,6 +64,8 @@ export type EnemyFire =
   | { k: 'sound'; sound: CombatSound; p: Vec3 }
   | { k: 'alert'; text: string }
   | { k: 'post'; x: number; z: number }
+  /** Our fix on a post that transmitted (postfix.ts): unit id, circle centre and radius. */
+  | { k: 'fix'; id: number; x: number; z: number; r: number }
   /** A shell of the battery bursting on the ground (artillery.ts); `call`: the ranging shell, said on the radio. */
   | { k: 'arty'; p: Vec3; call?: boolean };
 

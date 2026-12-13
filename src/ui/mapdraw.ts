@@ -458,20 +458,36 @@ const SEARCH_AMBER = '#ffb020';
 
 /** Search and destroy: the circle, amber and dashed over a dark one, lightly filled, with RAIDERS and its age. */
 export function drawSearch(g: Gfx, v: MapView, s: MapSearch, labels?: MapLabels) {
-  const [x, y] = toScreen(v, s.x, s.z);
-  const r = s.r / v.scale;
+  drawArea(g, v, s.x, s.z, s.r, `RAIDERS ${Math.floor(s.age)}S`, SEARCH_AMBER, 'rgba(255,176,32,0.12)', labels);
+}
+
+/** Our fix on an observation post that transmitted (postfix.ts): centre and radius, metres. */
+export interface MapFix {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** A post's fix: a small dashed gold circle, OP?, at least a few pixels across so it is seen. */
+export function drawFix(g: Gfx, v: MapView, f: MapFix, labels?: MapLabels) {
+  drawArea(g, v, f.x, f.z, Math.max(f.r, 3 * v.scale), 'OP?', TROOP_GOLD, 'rgba(255,200,60,0.18)', labels);
+}
+
+/** A circle on the ground, dashed over a dark one, lightly filled, with its label over it (or under). */
+function drawArea(g: Gfx, v: MapView, wx: number, wz: number, wr: number, text: string, color: string, fill: string, labels?: MapLabels) {
+  const [x, y] = toScreen(v, wx, wz);
+  const r = wr / v.scale;
   const ctx = g.ctx;
   ctx.save();
-  g.circle(x, y, r, 'rgba(255,176,32,0.12)', 'rgba(0,0,0,0.6)', 2.2);
+  g.circle(x, y, r, fill, 'rgba(0,0,0,0.6)', 2.2);
   ctx.setLineDash([3, 2]);
-  g.circle(x, y, r, undefined, SEARCH_AMBER, 1);
+  g.circle(x, y, r, undefined, color, 1);
   ctx.restore();
   // over the circle, or under it when something is there
-  const text = `RAIDERS ${Math.floor(s.age)}S`;
   const w = textWidth(text, 'small') + 2;
   const above: [number, number] = [Math.round(x - w / 2), Math.round(y - r / PIXEL_ASPECT - 7)];
-  if (labels) labels.ask(text, SEARCH_AMBER, [above, [above[0], Math.round(y + r / PIXEL_ASPECT + 1)]], LABEL_AIR);
-  else drawLabel(g, text, above[0], above[1], w, SEARCH_AMBER);
+  if (labels) labels.ask(text, color, [above, [above[0], Math.round(y + r / PIXEL_ASPECT + 1)]], LABEL_AIR);
+  else drawLabel(g, text, above[0], above[1], w, color);
 }
 
 /** One symbol about 5 pixels across, centred on (x, y). */
