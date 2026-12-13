@@ -132,13 +132,13 @@ function firstCav(c: Ctx) {
   const shield = path('M 8 14 Q 50 4 92 14 C 96 50 90 90 50 122 C 10 90 4 50 8 14 Z');
   cloth(c, shield, '#f8c40c', GREEN_EDGE, () => {
     shape(c, [[-5, 9], [105, 73], [105, 92], [-5, 28]], K);
-    // the head above the bend, looking down to the left: ears, the long face, the neck cut off
-    shape(c, 'M 60 20 L 61 12.5 L 64 17.4 L 66.6 12 L 67.6 18.4 C 73 19 79 21.4 84 26 C 88.4 30.4 90.6 38 90.6 50 L 82 53.6 C 79 49 74.6 43.4 70.4 39.6 C 69.4 41.4 67.4 42.6 64.6 42.6 C 62.4 42.6 60.8 41.6 59.6 40.6 L 55.8 41.4 C 53.6 41.8 51.4 40.6 51.4 38.4 C 51.4 36.8 52 35.4 52.8 34.2 L 57.8 24.4 C 58.4 22.6 59 21.2 60 20 Z', K);
-    // the eye, the nostril, the mouth, and the line of the cheek in yellow
+    // the head above the bend, looking down to the left: ears, a straight face to a closed muzzle,
+    // the round of the jaw, the neck cut off by the band
+    shape(c, 'M 60 20 L 61 12.5 L 64 17.4 L 66.6 12 L 67.6 18.4 C 73 19 79 21.4 84 26 C 88.4 30.4 90.6 38 90.6 50 L 82 53.6 C 79 49 75.4 44.6 71.6 42 C 69.4 44.4 65.4 45 61.6 43.4 L 55.6 41.2 C 52.8 40.4 51.2 38.6 51.8 36.4 L 57.8 24.4 C 58.4 22.6 59 21.2 60 20 Z', K);
+    // the eye, the nostril, and the line of the cheek in yellow
     shape(c, [[59.6, 25.4], [63.2, 23.6], [62.6, 26.2]], '#f8c40c');
-    oval(c, 54.2, 36, 0.8, 1, '#f8c40c');
-    line(c, [[52.4, 39.4], [56, 39.8]], '#f8c40c', 0.5);
-    line(c, [[60.4, 32], [62.4, 36], [66.4, 37.4]], '#f8c40c', 0.45);
+    oval(c, 54.4, 36.6, 0.8, 1.1, '#f8c40c', undefined, 1, 0.5);
+    shape(c, 'M 63 31 C 66 32.6 68.6 35.6 69.6 39.4', undefined, '#f8c40c', 0.45);
   });
 }
 
@@ -191,20 +191,28 @@ function airborne101(c: Ctx) {
     const shield = path('M 12 32 Q 50 25 88 32 L 88 72 C 88 91 68 102 52.6 109.6 L 50 115 L 47.4 109.6 C 32 102 12 91 12 72 Z');
     shape(c, shield, K);
     within(c, shield, () => {
-      const head = path('M 40 53 C 44 45 54 41 63 42 C 72 43 80 50 83 60 C 86 70 85 80 90 90 L 84 88 L 86 96 L 79 92 L 80 100 L 73 95 L 72 103 L 66 97 L 63 104 C 60 95 56 82 50 74 L 44 70 Z');
+      // a flat crown sloping into the beak, the neck feathers ragged where it is cut off
+      const head = path('M 45 50 C 50 46 57 43.6 66 43.6 C 76 43.6 83 50 85 60 C 87 70 85 80 90 90 L 84 88 L 86 96 L 79 92 L 80 100 L 73 95 L 72 103 L 66 97 L 63 104 C 60 95 56 84 51 77 L 46 72 Z');
       shape(c, head, '#f6f6f2');
       // grey in the feathers down the back of the neck
       within(c, head, () => {
         for (const [x, y] of [[78, 70], [74, 80], [70, 90]]) shape(c, [[x, y], [x + 10, y + 6], [x + 4, y + 7]], '#c8c8c4');
       });
-      // the hooked beak open on the red tongue, the gold in two tones
-      shape(c, 'M 30 66 C 34 64 40 65 46 66 L 47 71 C 40 72.4 34 70.6 30 66 Z', GOLD, '#7a5808', 0.5);
-      shape(c, 'M 30.4 64.6 C 35 62.4 41 63 45.6 64.6 C 41 66.4 35 66.6 30.4 64.6 Z', '#d8202c');
-      shape(c, 'M 42 50 C 34 48 26 52 23 59 C 22 63 24 66.4 27 64.4 C 30 61.4 34 60.4 38 61 L 44.4 62.4 Z', GOLD, '#7a5808', 0.5);
-      shape(c, 'M 26 57 C 30 52 36 50.4 41 51 L 41.6 53 C 36 52.6 31 54.4 26 57 Z', '#ffe066');
-      // the eye under a hard brow
-      shape(c, [[48.4, 51.6], [56.4, 50.6], [54, 53.6], [49.4, 53.4]], K);
-      oval(c, 53, 52.4, 0.8, 0.8, '#f6f6f2');
+      // the beak open on the red tongue: the upper half hooked down to a sharp point, shaded along
+      // its cutting edge; the lower half thin beneath
+      shape(c, 'M 32.4 61.6 L 47.6 61.8 L 47.4 66.2 L 34 67.2 Z', '#d8202c');
+      shape(c, 'M 34 66.4 L 47.4 65.4 L 47.8 70 C 42 70.6 37.4 69.4 34 66.4 Z', GOLD, '#7a5808', 0.5);
+      const upper = path('M 47.6 48 C 40 47 31 48.6 26 53.6 C 22.4 57.4 22.2 63.4 25.2 67.6 C 25.8 64.4 27.8 62 31 61.6 L 47.8 62.6 Z');
+      shape(c, upper, GOLD);
+      within(c, upper, () => shape(c, 'M 20 66 C 24 58 34 57.4 50 58.4 L 50 70 L 20 70 Z', '#d89a10'));
+      shape(c, upper, undefined, '#7a5808', 0.5);
+      // the nostril, and the light along the top of the beak
+      line(c, [[38.6, 51.6], [41.8, 52.2]], '#7a5808', 0.8);
+      shape(c, 'M 28 54 C 32 50.2 38 49 45 49.4 L 45 50.8 C 38 50.6 32.6 51.6 28 54 Z', '#ffe066');
+      // the eye under a hard, flat brow
+      shape(c, [[46.6, 49.2], [59, 47.4], [57.2, 50.8], [48, 51.6]], K);
+      oval(c, 53.6, 53.2, 1.6, 1.4, '#f0b820');
+      oval(c, 53.2, 53.2, 0.8, 0.8, K);
     });
   }, 3.6);
 }
