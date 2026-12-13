@@ -8,12 +8,13 @@ import { airspeedKt, groundTrack, torque, vsiFpm, type Env, type Heli } from '..
 import { FT, wrapPi } from '../sim/math';
 import { gridRef, type World } from '../sim/terrain';
 import { CockpitArt, paintCockpitArt } from './cockpitArt';
+import { paintClassicArt } from './cockpitClassicArt';
 import { paintKiowaArt } from './cockpitKiowaArt';
 import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
-import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
@@ -105,6 +106,8 @@ export interface CockpitState {
   windowHud: boolean;
   /** The 1989 sight: plain cross, boxes round targets, TARGET on the prompt line. */
   classicSight: boolean;
+  /** The Apache's panel: modern, or the flat 16-colour Classic one (the Kiowa always has its own). */
+  cockpitStyle?: CockpitStyle;
   /** Full-screen HUD view rather than the panel. */
   hudView?: boolean;
   /** A night flight: the panel is dark, only the instruments glow. */
@@ -153,9 +156,17 @@ const kiowaArt = new CockpitArt({
   left: (g) => paintKiowaSideArt(g, 'left'),
   right: (g) => paintKiowaSideArt(g, 'right'),
 });
-const artFor = (h: Heli) => (h.frame === 'kiowa' ? kiowaArt : art);
+/** The Classic panel looks ahead only; out of the side canopy it is the Apache's own. */
+const classicArt = new CockpitArt({
+  front: paintClassicArt,
+  left: (g) => paintSideArt(g, 'left'),
+  right: (g) => paintSideArt(g, 'right'),
+});
+const artFor = (h: Heli) => (h.frame === 'kiowa' ? kiowaArt : cockpitStyle() === 'classic' ? classicArt : art);
 
 export function drawCockpit(g: Gfx, s: CockpitState) {
+  // the slots move with the panel before anything is drawn into them
+  setCockpitStyle(s.heli.frame === 'kiowa' ? 'modern' : (s.cockpitStyle ?? 'modern'));
   if (s.look !== 0) {
     drawSideView(g, s);
     return;

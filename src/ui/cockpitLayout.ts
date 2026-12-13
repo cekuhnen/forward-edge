@@ -85,6 +85,46 @@ export const CLOCK_BOX: Rect = { x: 282, y: 152, w: 33, h: 40 };
 /** Dials sit on square plates with a screw in each corner; half-size of the plate beyond the face. */
 export const PLATE_MARGIN = 4;
 
+// ---- cockpit style: the modern panel above, or the Classic one (cockpitClassicArt.ts), a
+// flat 16-colour panel in the spirit of the late-80s sims. Classic keeps the dials and the
+// centre screen where they are and moves the boxes around them; the slot objects are
+// changed in place, so everything that imports them follows.
+
+export type CockpitStyle = 'modern' | 'classic';
+
+const MOVED = { THREAT_BOX, THREAT, COMPASS_BOX, COMPASS, BARS, BAR_SLOTS, NAV_BOX, LAMP_BOX, LAMP_R, LAMP_I, CLOCK_BOX };
+type Moved = typeof MOVED;
+
+const MODERN_SLOTS: Moved = JSON.parse(JSON.stringify(MOVED));
+/** Classic: warnings on the left (lamps, threat scope, compass), engines and the clock on the right. */
+const CLASSIC_SLOTS: Moved = {
+  THREAT_BOX: { x: 42, y: 128, w: 39, h: 33 },
+  THREAT: { x: 61.5, y: 144.5, r: 14 },
+  COMPASS_BOX: { x: 42, y: 164, w: 39, h: 33 },
+  COMPASS: { x: 61.5, y: 180.5, r: 13 },
+  BARS: { x: 240, y: 128, w: 39, h: 33 },
+  BAR_SLOTS: { top: 137, h: 21, xs: [242, 247, 253, 258, 264, 269, 274], w: 4 },
+  NAV_BOX: { x: 240, y: 164, w: 39, h: 33 },
+  LAMP_BOX: { x: 5, y: 127, w: 33, h: 30 },
+  LAMP_R: { x: 9, y: 130 },
+  LAMP_I: { x: 9, y: 143 },
+  CLOCK_BOX: { x: 282, y: 161, w: 33, h: 35 },
+};
+
+let style: CockpitStyle = 'modern';
+
+export function cockpitStyle(): CockpitStyle {
+  return style;
+}
+
+/** Move the slots to a style's places. Cheap when nothing changes: call it every frame. */
+export function setCockpitStyle(s: CockpitStyle) {
+  if (s === style) return;
+  style = s;
+  const from = s === 'classic' ? CLASSIC_SLOTS : MODERN_SLOTS;
+  for (const k of Object.keys(MOVED) as (keyof Moved)[]) Object.assign(MOVED[k], from[k]);
+}
+
 // ---- side views (Q and E): looking straight out of the side canopy.
 // Drawn for the left view with the nose to the right; the right view is the mirror image,
 // with its own console. The sill is low at the front and rises towards the rear.

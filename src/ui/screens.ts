@@ -134,8 +134,9 @@ export const PAUSE_PAGES = KEY_PAGES.length + 2;
 /** The last page: the radio messages so far, and the spoken radio switch. */
 export const RADIO_PAGE = KEY_PAGES.length + 1;
 /** The card ends here, clear of the bottom of the screen. */
-// tall enough that thirteen key lines end clear of the settings under them
-const CARD_H = 166;
+// tall enough that thirteen key lines end clear of the settings under them, and for five
+// settings rows; the co-op line under it still ends above the foot of the screen
+const CARD_H = 174;
 const SETTINGS_Y = 135;
 /** The settings' right column, clear of the card's right edge. */
 const RIGHT_X = 182;
@@ -145,6 +146,8 @@ export interface PauseInfo {
   realisticLanding: boolean;
   pedalMode: 'tap' | 'hold';
   classicSight: boolean;
+  /** The Apache's panel (L). */
+  cockpit?: 'modern' | 'classic';
   autoFire: boolean;
   retro: boolean;
   sound: boolean;
@@ -243,6 +246,7 @@ export function pauseTaps(page: number, canSpeak = true): { x: number; y: number
     at(0, 0, 'KeyF'), at(0, 1, 'KeyG'), at(0, 2, 'KeyT'), at(0, 3, 'KeyK'),
     at(1, 0, 'KeyN'), at(1, 1, 'KeyP'), at(1, 2, 'KeyS'), at(1, 3, 'KeyB'),
     ...(page !== PAD_PAGE ? [{ x: 228, y: 12, w: 66, h: 9, code: 'KeyC' }] : []),
+    at(0, 4, 'KeyL'),
   ];
 }
 
@@ -278,6 +282,7 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text(`G  LANDING: ${p.realisticLanding ? 'REALISTIC' : 'EASY'}`, 30, y + 9, PAL.blue);
   g.text(`T  TAIL ROTOR: ${p.pedalMode === 'hold' ? 'HOLD KEY' : 'TAP KEY'}`, 30, y + 17, PAL.blue);
   g.text(`K  SIGHT: ${p.classicSight ? 'CLASSIC 1989' : 'MODERN'}`, 30, y + 25, PAL.blue);
+  g.text(`L  COCKPIT: ${p.cockpit === 'classic' ? 'CLASSIC' : 'MODERN'}`, 30, y + 33, PAL.blue);
   g.text('N  ABORT MISSION', RIGHT_X, y + 1, PAL.blue);
   g.text('P  CONTINUE', RIGHT_X, y + 9, PAL.blue);
   g.text('S  NEXT PAGE', RIGHT_X, y + 17, PAL.blue);

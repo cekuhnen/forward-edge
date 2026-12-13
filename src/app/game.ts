@@ -613,6 +613,7 @@ export class Game {
           else if (code === 'KeyG') this.settings.realisticLanding = !this.settings.realisticLanding;
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
           else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
+          else if (code === 'KeyL') this.settings.cockpit = this.settings.cockpit === 'classic' ? 'modern' : 'classic';
           else if (code === 'KeyB') this.settings.autoFire = !this.settings.autoFire;
           else if (code === 'KeyR' && this.pausePage === RADIO_PAGE && canSpeak()) {
             this.settings.voice = !this.settings.voice;
@@ -1544,6 +1545,7 @@ export class Game {
       pxPerTan,
       windowHud: this.settings.windowHud,
       classicSight: this.settings.classicSight,
+      cockpitStyle: this.settings.cockpit,
       hudView: hud,
       night: this.night,
       hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
