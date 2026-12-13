@@ -87,7 +87,18 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaf
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { shell: 0.01, earth: 0.006, pall: 0.012 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
+/** Kinds that do not burn when destroyed: troops. */
+const NO_FIRE = new Set<UnitKind>(['infantry', 'gi']);
+/** Fire in a wreck: its outer flames and the yellow heart, and as the infrared camera sees it. */
+const FIRE_OUTER = new THREE.Color('#ff5a12');
+const FIRE_CORE = new THREE.Color('#ffd25a');
+const FIRE_HOT = new THREE.Color('#eaffea');
+/** The least width of a flame per metre of distance, so a burning wreck far off is still a spark. */
+const FIRE_MIN = 0.003;
+/** The smoke from a wreck, by day and by night. */
+const SMOKE_DAY = new THREE.Color('#303030');
+const SMOKE_NIGHT = new THREE.Color('#0c0a0a');
 /** How each burst lights the ground by night (groundFlash.ts): strength, radius in metres, seconds. */
 const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
   shell: [1.3, 45, 0.6],
@@ -162,8 +173,18 @@ export class CombatView {
     this.look = look;
     this.effects.visible = look !== 'flir';
     this.headlights.group.visible = look === 'night';
+    // wrecks burn by night, seen by eye and white-hot on the infrared camera
+    this.fires.visible = look !== 'day';
+    this.fireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
+    this.fireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
     this.groundFlash.mesh.visible = look === 'night';
   }
+  /** Fires in the wrecks, by night: tongues of flame, the outer ones orange, the hearts yellow. */
+  private fires = new THREE.Group();
+  private fireOuter = new THREE.MeshBasicMaterial({ color: FIRE_OUTER, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+  private fireCore = new THREE.MeshBasicMaterial({ color: FIRE_CORE, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  private flamesOuter!: Pool<THREE.Mesh>;
+  private flamesCore!: Pool<THREE.Mesh>;
   /** The ground lit by gunfire, by night. */
   private groundFlash: GroundFlashes;
   /** Rounds, missiles and the ground fight's shots already seen leave the gun (their flash is lit once). */
@@ -209,6 +230,14 @@ export class CombatView {
     this.group.add(this.headlights.group);
     this.groundFlash = new GroundFlashes(world);
     this.group.add(this.groundFlash.mesh);
+    // a flame: a five-sided cone standing on its base
+    const flameGeo = new THREE.ConeGeometry(0.5, 1, 5);
+    flameGeo.translate(0, 0.5, 0);
+    this.fireOuter.userData.glow = this.fireCore.userData.glow = true;
+    this.fires.visible = false;
+    this.group.add(this.fires);
+    this.flamesOuter = new Pool(this.fires, () => new THREE.Mesh(flameGeo, this.fireOuter));
+    this.flamesCore = new Pool(this.fires, () => new THREE.Mesh(flameGeo, this.fireCore));
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -577,7 +606,7 @@ export class CombatView {
       if (least) size = Math.max(size, eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2])) * least * (1 - t * 0.5));
       m.scale.setScalar(size);
       // the fireball shows over the earth it throws up (none of them hide what is drawn after)
-      m.renderOrder = b.kind === 'shell' ? 1 : 0;
+      m.renderOrder = b.kind === 'shell' || b.kind === 'flash' ? 1 : 0;
       // a burst lights the ground round it by night, once as it goes off
       const light = BLAST_LIGHT[b.kind];
       if (light && fresh(b) && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
@@ -600,10 +629,47 @@ export class CombatView {
         const m = this.burning.next();
         m.scale.setScalar(1.5 + t * 5);
         m.position.set(u.x + t * 4, u.y + 2 + t * 22, u.z + t * 2);
-        (m.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - t);
+        const mat = m.material as THREE.MeshBasicMaterial;
+        // by night the smoke is a dark shape against the sky, not a pale one
+        mat.color.copy(this.look === 'day' ? SMOKE_DAY : SMOKE_NIGHT);
+        mat.opacity = (this.look === 'day' ? 0.5 : 0.7) * (1 - t);
       }
     });
     this.burning.end();
+
+    // by night the wrecks burn: a few tongues of flame each, flickering, lighting the ground round them
+    this.flamesOuter.begin();
+    this.flamesCore.begin();
+    if (this.look !== 'day') {
+      const burn = (x: number, y: number, z: number, size: number, seed: number) => {
+        const far = Math.max(1, (eye.distanceTo(tmp.set(x, y, z)) * FIRE_MIN) / (size * 0.5));
+        for (let k = 0; k < 3; k++) {
+          const a = seed * 2.39 + k * 2.1, off = k === 0 ? 0 : size * 0.3;
+          const fx = x + Math.cos(a) * off, fz = z + Math.sin(a) * off;
+          const flick = 0.75 + 0.25 * Math.sin(c.time * (9 + k * 3) + seed * 5 + k) * Math.sin(c.time * 5.3 + k * 1.7 + seed);
+          const w = size * (k === 0 ? 0.75 : 0.5) * far, h = size * (k === 0 ? 2.4 : 1.5) * flick * far;
+          const o = this.flamesOuter.next();
+          o.position.set(fx, y, fz);
+          o.scale.set(w, h, w);
+          o.rotation.y = a + c.time * 0.7;
+          const core = this.flamesCore.next();
+          core.position.set(fx, y, fz);
+          core.scale.set(w * 0.55, h * 0.6, w * 0.55);
+          core.rotation.y = -a;
+        }
+        if (night) gf.flash(x, y + size * 0.5, z, 0.4 * (0.85 + 0.15 * Math.sin(c.time * 11 + seed)), size * 6, c.time);
+      };
+      c.units.forEach((u) => {
+        if (u.alive || u.air?.falling || NO_FIRE.has(u.kind)) return;
+        burn(u.x, u.y + 0.4, u.z, UNIT_TYPES[u.kind].radius * 0.55, u.id);
+      });
+      const w = c.wing;
+      if (w?.mode === 'wreck') burn(w.x, w.y + 0.3, w.z, 3, 101);
+      const sc = c.team?.scout;
+      if (sc?.mode === 'wreck') burn(sc.x, sc.y + 0.3, sc.z, 2.5, 103);
+    }
+    this.flamesOuter.end();
+    this.flamesCore.end();
 
     // the ground lit by this frame's gunfire
     if (night) this.groundFlash.draw(c.time);

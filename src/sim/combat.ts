@@ -1342,6 +1342,11 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
     return;
   }
   blast(c, m.kind === 'sidewinder' ? 'rocket' : m.kind, at);
+  // into the ground: a flash, and earth thrown up where it struck
+  if (!direct && m.kind !== 'sidewinder') {
+    blast(c, 'flash', [at[0], at[1] + 1, at[2]]);
+    blast(c, 'earth', [at[0], at[1] + 1, at[2]]);
+  }
   c.events.push({ sound: 'impact', p: at });
   const R = SPLASH[m.kind];
   for (const u of c.units) {
