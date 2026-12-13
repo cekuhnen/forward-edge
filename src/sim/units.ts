@@ -1,7 +1,8 @@
 // Ground units: what they are, how tough they are, and where they stand in the sector.
 // Placement is seeded, so the same seed always gives the same targets.
 
-import { NO_MANS_LAND } from './front';
+import { groupShare, STRONG } from './front';
+import { enemySide, frontZones, reachToEnemy, zoneAt, type ZoneState } from './war';
 import { REGION } from './region';
 import type { EnemyLine } from './mission';
 import { CAMP_SPREAD, HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
@@ -97,8 +98,12 @@ export interface AirState {
   vx: number;
   vy: number;
   vz: number;
-  /** wait: parked in the open; return: flying back to its spot after losing you. */
-  mode: 'wait' | 'attack' | 'extend' | 'return';
+  /** wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts). */
+  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid';
+  /** A raider's target base centre (raid.ts), and seconds left on its run out. Cleared when the raid ends. */
+  raidX?: number;
+  raidZ?: number;
+  raidOut?: number;
   /** Where it waits; set on its first step. */
   homeX?: number;
   homeZ?: number;
@@ -132,6 +137,8 @@ export interface Unit {
   umbrella?: boolean;
   /** Destroyed by the wingman (wingman.ts, half the target points) or by the other player in co-op (none of yours). */
   killer?: 'wing' | 'mate';
+  /** Came with a reinforcement convoy (onpad.ts): not part of any objective. */
+  convoy?: boolean;
 }
 
 export interface UnitGroup {
@@ -156,6 +163,11 @@ function flat(world: World, x: number, z: number, r: number): boolean {
   return true;
 }
 
+/** How many groups a zone fields: none in ours, two where the enemy holds in strength (4 of 10 and up), one where it is weak. */
+export function zoneCap(s: ZoneState): number {
+  return s.owner === 'us' ? 0 : s.enemy >= 4 ? 2 : s.enemy >= 1 ? 1 : 0;
+}
+
 export function placeUnits(world: World, seed: number): { units: Unit[]; groups: UnitGroup[] } {
   const rand = rng(seed);
   const units: Unit[] = [];
@@ -167,16 +179,34 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const camps = world.camps ?? [];
   // a bigger sector gets the set of groups again for each doubling of its side
   const THEMES = themes();
-  const want = THEMES.length * SCALE;
   const k = SCALE;
-  const themeOf = (i: number) => THEMES[i % THEMES.length];
+  // the enemy's strength on this front (front.ts): a weak enemy fields fewer groups, a strong one
+  // an extra air defence group (and an extra Hind, below)
+  const strength = world.enemyStrength;
+  const usual = THEMES.length * SCALE;
+  const plan = Array.from({ length: strength === undefined ? usual : Math.max(2, Math.round(usual * groupShare(strength))) }, (_, i) => THEMES[i % THEMES.length]);
+  const strong = strength !== undefined && strength > STRONG;
+  const air = THEMES.find((t) => t.label === 'AIR DEFENSE');
+  // early in the list: a crowded sector runs out of room for the last groups
+  if (strong && air) plan.splice(2, 0, air);
+  const want = plan.length;
+  const themeOf = (i: number) => plan[i] ?? THEMES[i % THEMES.length];
   /** Room for a group here: not too near home or too far, clear of our forward bases and the other groups. */
-  // the front line (front.ts): groups keep north of it, and the near band starts there
-  const line = world.front;
-  const toLine = line === undefined ? 0 : Math.max(0, home.z - line - 2500 * k);
+  // the front (front.ts, war.ts): groups stand on the enemy's ground, and the near band starts at its edge
+  const toLine = Math.max(0, reachToEnemy(world, home.x, home.z) - 2500 * k);
+  // with zones, each zone fields what its enemy strength allows, and the first groups stand where the fighting is
+  const war = world.war;
+  const inZone = war ? war.zones.map(() => 0) : [];
+  const fight = new Set(war ? frontZones(war) : []);
   const fits = (x: number, z: number, near: boolean) => {
-    // a mission needs two groups: late in the search the first two may cross the line
-    if (line !== undefined && z > line - NO_MANS_LAND && !(groups.length < 2 && tries > 400 * k * k)) return false;
+    // a mission needs two groups: late in the search the first two may stand anywhere
+    const late = groups.length < 2 && tries > 400 * k * k;
+    if (!late && !enemySide(world, x, z)) return false;
+    if (war && !late) {
+      const zi = zoneAt(war.layout, x, z);
+      if (inZone[zi] >= zoneCap(war.zones[zi])) return false;
+      if (near && fight.size && !fight.has(zi) && tries < 250 * k * k) return false;
+    }
     const d = Math.hypot(x - home.x, z - home.z);
     // first groups closer to home so there is something to find quickly
     if (d < 2500 * k || d > (near && tries < 250 * k * k ? 5000 * k : 9000 * k) + toLine) return false;
@@ -206,6 +236,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     const theme = themeOf(groups.length);
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
+    if (war) inZone[zoneAt(war.layout, x, z)]++;
     const facing = rand() * Math.PI * 2;
     theme.kinds.forEach((kind, i) => {
       // loose column or cluster around the group centre
@@ -223,7 +254,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const order = [2, 4, 5, 3, 1, 0].flatMap((i) => Array.from({ length: k }, (_, n) => i + n * THEMES.length));
   for (const gi of order) {
     const g = groups[gi];
-    if (!g || hinds >= REGION.hinds * k) continue;
+    if (!g || hinds >= REGION.hinds * k + (strong ? 1 : 0)) continue;
     for (let k = 0; k < 20; k++) {
       const a = rand() * Math.PI * 2;
       const x = g.x + Math.sin(a) * 700, z = g.z - Math.cos(a) * 700;

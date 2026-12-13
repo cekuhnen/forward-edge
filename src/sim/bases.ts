@@ -59,13 +59,18 @@ export function answerChallenge(c: Combat, clearance: Clearance[], base: number,
   return ok;
 }
 
-/** Back to the stores and fuel chosen at arming. A wrecked wing takes no stores on its side. */
-export function rearm(c: Combat, h: Heli, loadout: AnyLoadout) {
+/**
+ * Back to the stores and fuel chosen at arming. A wrecked wing takes no stores on its side.
+ * Hot (a quick turn-round, onpad.ts): the missiles and rockets only up to half the load, never
+ * fewer than you have; gun, decoys and fuel full.
+ */
+export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false) {
   const s = storesFor(loadout);
   const sides = 2 - c.damage.wingLost.filter(Boolean).length;
-  s.hellfire = (s.hellfire / 2) * sides;
-  s.rockets = (s.rockets / 2) * sides;
-  s.sidewinder = (s.sidewinder / 2) * sides;
+  const load = (full: number, now: number) => (hot ? Math.max(now, Math.floor((full / 2) * sides * 0.5)) : (full / 2) * sides);
+  s.hellfire = load(s.hellfire, c.stores.hellfire);
+  s.rockets = load(s.rockets, c.stores.rockets);
+  s.sidewinder = load(s.sidewinder, c.stores.sidewinder);
   c.stores = s;
   h.fuel = fuelTanks(loadout);
 }

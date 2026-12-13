@@ -91,6 +91,24 @@ describe('ground crew', () => {
     expect(c.stores.cannon).toBe(storesFor(DEFAULT_LOADOUT).cannon);
   });
 
+  it('a hot rearm loads half the missiles and rockets, never fewer than you have; gun, decoys and fuel full', () => {
+    const c = createCombat(world, 3);
+    const h = createFlyingHeli(0, 0, 0, 0);
+    const full = storesFor(DEFAULT_LOADOUT);
+    c.stores = { sidewinder: 0, rockets: 0, hellfire: 1, cannon: 3, chaff: 0, flares: 2 };
+    h.fuel = [10, 10];
+    rearm(c, h, DEFAULT_LOADOUT, true);
+    expect(c.stores.hellfire).toBe(Math.floor(full.hellfire / 2));
+    expect(c.stores.rockets).toBe(Math.floor(full.rockets / 2));
+    expect(c.stores.cannon).toBe(full.cannon);
+    expect(c.stores.chaff).toBe(full.chaff);
+    expect(h.fuel[0] + h.fuel[1]).toBeCloseTo(DEFAULT_LOADOUT.fuel);
+    // more aboard than half: kept
+    c.stores.hellfire = full.hellfire - 1;
+    rearm(c, h, DEFAULT_LOADOUT, true);
+    expect(c.stores.hellfire).toBe(full.hellfire - 1);
+  });
+
   it('repair fixes everything, and the enemy reinforces groups not yet beaten', () => {
     const c = createCombat(world, 3);
     c.damage.systems[7] = 2;

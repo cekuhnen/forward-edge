@@ -14,7 +14,7 @@ import {
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
 import { createWingman, orderWing, ORDER_NAMES, WING_CALLSIGN, WING_ORDERS } from '../sim/wingman';
-import { UNSEEN_BONUS, type HelpUsed } from '../sim/scoring';
+import { QUICK_BONUS, UNSEEN_BONUS, type HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
 import { actionFor, withKeys } from './keybinds';
@@ -46,6 +46,9 @@ import {
   answerChallenge, challengeDue, createClearance, forgetDistant, rearm, reinforce, repair, REARM_MINUTES, REPAIR_MINUTES,
   type Clearance,
 } from '../sim/bases';
+import { enemyTurn, HOT_REARM_MINUTES, sightingsOf } from '../sim/onpad';
+import { baseOut, createRaid, raidPass, stepRaid, type Raid, type RaidNews } from '../sim/raid';
+import type { OurLoss } from '../sim/front';
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
@@ -110,6 +113,14 @@ export interface FlightReport {
   help: HelpUsed;
   /** A standoff strike's primary achieved without the umbrella ever seeing you: a bonus. */
   unseen: boolean;
+  /** A Hind raid on one of our bases beaten (raid.ts): a bonus. */
+  quick: boolean;
+  /** For the war (front.ts): every enemy unit destroyed this flight, by anyone, and our losses. */
+  destroyed: UnitKind[];
+  losses: OurLoss[];
+  /** The same with where each happened, for the war's zones (war.ts). */
+  killsAt: { kind: UnitKind; x: number; z: number }[];
+  lossesAt: { loss: OurLoss; x: number; z: number }[];
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -165,8 +176,14 @@ export class Game {
   private reply = '';
   /** The after-landing menu: which base we are on (-1 outside any), the damage list, the last service. */
   private landedBase = -1;
+  /** Flash traffic: the Hind raid on one of our bases (raid.ts). */
+  private raid: Raid | null = null;
   private inspect = false;
   private serviceNote = '';
+  /** What HQ heard the enemy doing while we were on the ground (onpad.ts). */
+  private intel = '';
+  /** The combat's unitsVersion the drawing was built for: units added or brought back rebuild it. */
+  private unitsSeen = 0;
   /** Off the ground since the last shut-down, so the next shut-down opens the menu. */
   private flown = false;
   private clock = 0;
@@ -237,6 +254,10 @@ export class Game {
   }
 
   /** The touch controls are up in flight and on the map (touch.ts). */
+  fullscreenButton(): boolean {
+    return this.mode === 'paused';
+  }
+
   touchMode(): TouchMode {
     return this.mode === 'flying' ? 'flight' : this.mode === 'map' ? 'map' : null;
   }
@@ -316,6 +337,11 @@ export class Game {
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
+      quick: this.raid?.state === 'beaten',
+      destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
+      losses: this.losses().map((l) => l.loss),
+      killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
+      lossesAt: this.losses(),
       elapsed: this.heli.time,
       hits: this.combat.damage.hits,
       friendlyKills: this.combat.friendlyKills,
@@ -324,6 +350,23 @@ export class Game {
       status: this.fate.status,
       log: this.log,
     };
+  }
+
+  /** Our side's losses this flight, for the war: the ground team or scout, the wingman, our own units. */
+  private losses(): { loss: OurLoss; x: number; z: number }[] {
+    const c = this.combat;
+    const home = this.world.home;
+    const out: { loss: OurLoss; x: number; z: number }[] = [];
+    if (c.team?.state === 'lost') out.push({ loss: c.team.scout ? 'scout' : 'team', x: c.team.p[0], z: c.team.p[2] });
+    if (c.wing && (c.wing.mode === 'down' || c.wing.mode === 'wreck')) out.push({ loss: 'wingman', x: c.wing.x, z: c.wing.z });
+    // our own units destroyed: where the dead ones are, or home when they cannot be told apart
+    const dead = c.units.filter((u) => !u.alive && !u.enemy);
+    for (let i = 0; i < c.friendlyKills; i++) out.push({ loss: 'own', x: dead[i]?.x ?? home.x, z: dead[i]?.z ?? home.z });
+    if (this.raid?.state === 'lost') {
+      const b = this.world.bases[this.raid.base] ?? home;
+      out.push({ loss: 'base', x: b.x, z: b.z });
+    }
+    return out;
   }
 
   /** A standoff strike flown as meant: the primary achieved and no unit of the umbrella ever saw you. */
@@ -354,6 +397,7 @@ export class Game {
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
     this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella);
+    this.raid = createRaid(this.mission.seed);
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -375,6 +419,8 @@ export class Game {
     this.hover = null;
     this.heightHold = null;
     this.view.combat.setUnits(this.combat.units);
+    this.unitsSeen = this.combat.unitsVersion;
+    this.intel = '';
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
     this.flown = false;
@@ -610,35 +656,62 @@ export class Game {
 
   private get serviceable(): boolean {
     const i = this.landedBase;
-    return i >= 0 && this.world.bases[i].friendly && this.clearance[i] !== 'hostile';
+    return i >= 0 && this.world.bases[i].friendly && this.clearance[i] !== 'hostile' && !baseOut(this.raid, i);
   }
 
-  /** Keys on the after-landing menu. Returns true when the flight is handed back. */
+  /** Keys on the after-landing menu: the row numbers, as drawn (drawLanded). Returns true when the flight is handed back. */
   private landedKey(code: string): boolean {
     const h = this.heli;
     const c = this.combat;
     if (code === 'Digit1') this.inspect = !this.inspect;
-    else if (code === 'Digit2' && this.serviceable) {
-      rearm(c, h, this.loadout);
-      h.time += REARM_MINUTES * 60;
-      this.serviceNote = `REARMED AND REFUELED IN ${REARM_MINUTES} MINUTES`;
-    } else if (code === 'Digit3' && this.serviceable && c.damage.systems.some((s) => s > 0)) {
-      repair(c);
-      const back = reinforce(c, (g) => objectiveDone(c, g));
-      if (back > 0) this.view.combat.setUnits(c.units);
-      h.time += REPAIR_MINUTES * 60;
-      this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
-    } else if (code === 'Digit4' || code === 'Escape') {
+    else if (code === 'Digit2' || code === 'Escape') {
       this.mode = 'flying';
+      if (this.intel) this.radio(this.intel);
       this.radio(this.startHint());
-    } else if (code === 'Digit5') {
+    } else if (code === 'Digit3' && this.serviceable) this.service('hot');
+    else if (code === 'Digit4' && this.serviceable) this.service('rearm');
+    else if (code === 'Digit5' && this.serviceable && c.damage.systems.some((s) => s > 0)) this.service('repair');
+    else if (code === 'Digit6') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';
       const landing = h.lastLanding === 'perfect' ? 'You landed {ink:perfectly}.' : 'You {ink:landed hard}.';
-      const where = this.serviceable ? `You are {ink:behind friendly lines} at ${base!.name}.` : base ? `You are {ink:at ${base.name}}, but they will not serve you.` : 'You are {ink:outside any friendly base}.';
+      const where = this.serviceable ? `You are {ink:behind friendly lines} at ${base!.name}.` : base && baseOut(this.raid, this.landedBase) ? `You are {ink:at ${base.name}}, which the raid put out of action.` : base ? `You are {ink:at ${base.name}}, but they will not serve you.` : 'You are {ink:outside any friendly base}.';
       this.end([landing, where, this.damageLine(), this.objectiveLine(), this.killLine()], false);
     } else if (code === 'KeyP') this.pause();
     return false;
+  }
+
+  /**
+   * The ground crew at work: a hot rearm, a rearm, or a rearm with repairs. The enemy uses the
+   * minutes (onpad.ts). In co-op each pilot keeps their own clock, so it takes no turn there; a
+   * repair still lets it bring back some of its dead, as before.
+   */
+  private service(kind: 'hot' | 'rearm' | 'repair') {
+    const h = this.heli;
+    const c = this.combat;
+    const minutes = kind === 'hot' ? HOT_REARM_MINUTES : kind === 'rearm' ? REARM_MINUTES : REPAIR_MINUTES;
+    // the raid goes on meanwhile
+    if (this.raid) this.raidNews(raidPass(this.raid, c, this.world, minutes * 60));
+    rearm(c, h, this.loadout, kind === 'hot');
+    if (kind === 'repair') repair(c);
+    let back = 0;
+    if (this.coopFlight) {
+      if (kind === 'repair') back = reinforce(c, (g) => objectiveDone(c, g));
+    } else {
+      const base = this.world.bases[this.landedBase];
+      const r = enemyTurn(c, this.world, { minutes, sightings: sightingsOf(this.log), at: [h.x, h.z], base: base.name, now: h.time });
+      back = r.back;
+      // a newer word from HQ replaces the last; with none, the last stands
+      if (r.intel) this.intel = r.intel;
+    }
+    if (back > 0 || c.unitsVersion !== this.unitsSeen) {
+      this.view.combat.setUnits(c.units);
+      this.unitsSeen = c.unitsVersion;
+    }
+    h.time += minutes * 60;
+    this.serviceNote = kind === 'hot' ? `HOT REARM IN ${minutes} MINUTES. HALF LOAD`
+      : kind === 'rearm' ? `REARMED AND REFUELED IN ${minutes} MINUTES`
+        : back > 0 && this.coopFlight ? `REPAIRED IN ${minutes} MIN. ENEMY REINFORCED` : `REARMED AND REPAIRED IN ${minutes} MINUTES`;
   }
 
   /** =: the clock at 2x or back to 1x. Not in co-op: both pilots share one clock. */
@@ -707,11 +780,12 @@ export class Game {
     return {
       place: base ? base.name : 'IN THE FIELD',
       serviceable: this.serviceable,
-      refused: base !== null && !this.serviceable,
+      refused: base !== null && !this.serviceable && !baseOut(this.raid, this.landedBase),
       damaged: c.damage.systems.some((s) => s > 0),
       inspect,
       systems: c.damage.systems,
-      note: this.serviceNote,
+      note: this.serviceNote || (baseOut(this.raid, this.landedBase) ? 'PAD HIT IN THE RAID: NO FUEL OR AMMO' : ''),
+      intel: this.intel,
       fuel: Math.round(this.heli.fuel[0] + this.heli.fuel[1]),
       stores: c.stores,
       elapsed: this.heli.time,
@@ -985,6 +1059,7 @@ export class Game {
     const c = this.controls(edges);
     const ev = stepHeli(h, c, this.env, this.settings, STEP);
     this.stepCombat(edges);
+    this.stepRaid();
     if (this.training) this.trainingAid(h, ev);
     if (this.combat.downed) {
       this.flash = 1;
@@ -1074,10 +1149,40 @@ export class Game {
       this.landedBase = base ? this.world.bases.indexOf(base) : -1;
       this.inspect = false;
       this.serviceNote = '';
+      this.intel = '';
       this.flown = false;
       this.look = 0;
       this.mode = 'landed';
     }
+  }
+
+  /** Flash traffic: the Hind raid steps on with the battle (not in training or co-op). */
+  private stepRaid() {
+    if (!this.raid) return;
+    const h = this.heli;
+    const fuel = (h.fuel[0] + h.fuel[1]) / this.fuelFull;
+    this.raidNews(stepRaid(this.raid, this.combat, this.world, h, fuel, STEP, !this.training && !this.coopFlight));
+  }
+
+  private raidNews(n: RaidNews) {
+    const h = this.heli;
+    for (const e of n.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
+    if (this.combat.unitsVersion !== this.unitsSeen) {
+      this.view.combat.setUnits(this.combat.units);
+      this.unitsSeen = this.combat.unitsVersion;
+    }
+    if (n.ins === 'restore') {
+      // back to the objective still open, if there is one
+      const o = !this.primaryDone ? this.mission.primary : !this.secondaryDone ? this.mission.secondary : null;
+      if (o) [this.insX, this.insZ] = [o.x, o.z];
+    } else if (n.ins) [this.insX, this.insZ] = n.ins;
+    const r = this.raid!;
+    if (n.ins && n.ins !== 'restore') mark(this.log, { t: h.time, x: n.ins[0], z: n.ins[1], kind: 'spotted', label: `HINDS RAID ${r.name}` });
+    if (r.state === 'lost' && n.ins === 'restore') {
+      const b = this.world.bases[r.base];
+      mark(this.log, { t: h.time, x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
+    }
+    for (const line of n.radio) this.radio(line);
   }
 
   private damageLine(): string {
@@ -1128,6 +1233,11 @@ export class Game {
     const storesBefore = { ...this.combat.stores };
     const aliveBefore = this.combat.units.map((u) => u.alive);
     stepCombat(this.combat, this.heli, this.world, input, STEP);
+    // a convoy that arrived brought units back: draw them whole again
+    if (this.combat.unitsVersion !== this.unitsSeen) {
+      this.view.combat.setUnits(this.combat.units);
+      this.unitsSeen = this.combat.unitsVersion;
+    }
     // a new lock, or a new TARGET prompt, brings up the target camera
     const c = this.combat;
     if ((c.lock !== null && c.lock !== before) || (c.lock === null && c.candidate !== null && promptBefore === null)) {
@@ -1228,6 +1338,8 @@ export class Game {
     if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
     const team = this.combat.team;
     if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
+    if (this.raid?.state === 'beaten') lines.push(`{blue:You beat the Hind raid on ${this.raid.name}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (this.raid?.state === 'lost') lines.push(`{red:The Hind raid put ${this.raid.name} out of action.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.coopLeave(this.combat.downed || crashed ? 'down' : 'landed');
@@ -1424,7 +1536,7 @@ export class Game {
       const p = this.view.project(e.p);
       if (!p) return;
       const u = c.units[e.id];
-      stored.push({ x: p[0], y: p[1], r: (UNIT_TYPES[u.kind].radius / Math.max(1, rangeTo(h, u))) * pxPerTan * PIXEL_ASPECT + 2, n: i + 1 });
+      stored.push({ x: p[0], y: p[1], r: (UNIT_TYPES[u.kind].radius / Math.max(1, rangeTo(h, u))) * pxPerTan * PIXEL_ASPECT + 2, n: i + 1, stale: e.stale });
     });
     const hf = hellfireStatus(c);
     const secs = hf ? `${Math.max(0, Math.ceil(hf.tgo))}S` : '';

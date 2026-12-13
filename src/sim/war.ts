@@ -1,0 +1,560 @@
+// The war on a map of zones (PLAN.md 17.3). The sector is cut into 12 to 20 zones around its
+// towns, villages, crossroads, river crossings and high points, each with a name the radio can
+// say. Each side holds zones with a strength, 0 to 10, a little like the armies in RISK. The
+// front is the border between the zones we hold and the rest.
+//
+// After a mission the borders settle. Kills take strength off the zones they happened in, our
+// losses off ours. Then across each border a side 1.5 times stronger takes the zone, and one 1.2
+// times stronger makes it contested; a contested zone goes to whoever is 1.5 times stronger
+// inside it, and the zones next door move up to hold it. The enemy HQ never attacks. The enemy's zones regrow up to what its overall strength allows (front.ts), and
+// shrink towards it when that falls; ours regrow up to a garrison.
+//
+// The layout comes from the terrain, on its own random stream, so a sector always has the same
+// zones. Pure: no three.js, no DOM.
+
+import { BASE_AHEAD, frontZ, FRONT_MIN, FRONT_WIN, KILL_VALUE, LOSS_VALUE, NO_MANS_LAND, type OurLoss } from './front';
+import { rng } from './math';
+import { REGION, type RegionId } from './region';
+import { HALF, terrainHeight, type World, type XZ } from './terrain';
+import type { UnitKind } from './units';
+
+export type ZoneKind = 'base' | 'town' | 'village' | 'crossroads' | 'crossing' | 'hill' | 'point';
+
+export interface Zone {
+  id: number;
+  name: string;
+  kind: ZoneKind;
+  /** The place the zone is named after: the middle of its cell. */
+  x: number;
+  z: number;
+  /** Its cell, convex, inside the sector (counter-clockwise or clockwise; drawing does not care). */
+  poly: XZ[];
+  /** Zones sharing a border with it. */
+  neighbours: number[];
+}
+
+export interface ZoneLayout {
+  zones: Zone[];
+  /** The zone of the home base: always ours. */
+  home: number;
+  /** The enemy HQ: the northernmost zone. Taking it wins the region. */
+  hq: number;
+  /** The zones of the forward bases, in the order of `world.bases`' forward ones. */
+  forward: number[];
+  /** Tells layouts apart, so a saved war is only used on the zones it was made for. */
+  key: string;
+}
+
+export type Owner = 'us' | 'enemy' | 'contested';
+
+export interface ZoneState {
+  owner: Owner;
+  /** Strength on each side, 0 to 10. A zone of ours has no enemy strength, an enemy one none of ours. */
+  us: number;
+  enemy: number;
+}
+
+/** A pilot's war in a region, as saved. */
+export interface War {
+  /** The layout it was made for (`ZoneLayout.key`); another layout (the terrain changed) starts again from the front. */
+  key: string;
+  zones: ZoneState[];
+  /** Times the front has collapsed. */
+  collapsed?: number;
+}
+
+/** The war on the world for a flight: where each side is. Left out in training and without a war. */
+export interface WarMap {
+  layout: ZoneLayout;
+  zones: ZoneState[];
+}
+
+export const MIN_ZONES = 12;
+export const MAX_ZONES = 20;
+/** Places named after are at least this far apart, metres. */
+const SPACING = 5000;
+/** No point of the sector is further than this from a zone's place, metres. */
+const HOLE = 6500;
+/** Places keep this far in from the sector's edge, metres. */
+const EDGE = 1000;
+/** Heights are named above sea level: the valley floor is this high, metres. */
+const DATUM = 180;
+
+/** Strength: the most a zone holds, our garrison, and a contested zone at the start. */
+export const ZONE_MAX = 10;
+export const GARRISON = 7;
+const CONTESTED_START = 4;
+/** The enemy's start: zones near ours at the garrison's strength, deeper ones the same, its HQ full. */
+const ENEMY_START = 7;
+/** Kill points that take one strength off a zone (front.ts values: a tank 3, a truck 1). */
+export const POINTS_PER_STRENGTH = 3;
+/** An objective destroyed takes this much more off its zone. */
+export const PRIMARY_HIT = 2;
+export const SECONDARY_HIT = 1;
+/** A side this many times stronger takes a zone held by the other; this many contests it. */
+export const TAKE = 1.5;
+export const CONTEST = 1.2;
+/** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
+const CONTESTED_BAND = 5000;
+
+/** Names for the towns and villages, by region: invented, in the style of the country. */
+const PLACE_NAMES: Record<RegionId, string[]> = {
+  europe: ['ALTDORF', 'BERGHEIM', 'KIRCHBERG', 'LINDENAU', 'HOHENFELD', 'WALDHAUSEN', 'NEUSTADT', 'ROSSBACH', 'EICHENAU', 'STEINFURT', 'OBERHOF', 'BUCHHOLZ', 'HASSELBACH', 'GRUENWALD', 'DORNSTEIN', 'MARKTHEIM'],
+  mideast: ['AL QASR', 'BIR HAMID', 'TELL ZAHRA', 'KAFR NASIM', 'DEIR SALAM', 'AIN TALIB', 'QARYAT NUR', 'SUQ HAMRA', 'ARAB SALIM', 'BEIT FARIS', 'KHIRBET RAS', 'NAHR ZAID', 'BIR SALEH', 'QASR AMIN', 'TELL HADID', 'KAFR SAMIR'],
+  seasia: ['XOM BAC', 'THON DONG', 'BAN LAO', 'LANG MAI', 'PHU THANH', 'XA THUY', 'BAN KHE', 'PHU AN', 'THON HA', 'XOM TRE', 'LANG CHAU', 'BAN MOC', 'AN PHU', 'CAU TRE', 'THON VINH', 'XOM DUA'],
+  camerica: ['SAN ISIDRO', 'LA CRUZ', 'EL CARMEN', 'SANTA ROSA', 'LAS PALMAS', 'LA ESPERANZA', 'EL ROSARIO', 'SAN PEDRO', 'SANTA LUCIA', 'EL PARAISO', 'SAN MIGUEL', 'LA UNION', 'EL TRANSITO', 'CERRO VERDE', 'LAS FLORES', 'EL PORVENIR'],
+};
+
+// ------------------------------------------------------------------------------ layout
+
+interface Place {
+  x: number;
+  z: number;
+  kind: ZoneKind;
+  /** Height above the valley floor, for HILL and POINT names. */
+  h?: number;
+}
+
+const inside = (x: number, z: number) => Math.abs(x) <= HALF - EDGE && Math.abs(z) <= HALF - EDGE;
+
+/** Polylines thinned to points at least `step` apart, for crossing tests. */
+function thin(pts: XZ[], step: number): XZ[] {
+  const out: XZ[] = [];
+  for (const p of pts) {
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) >= step) out.push(p);
+  }
+  const end = pts[pts.length - 1];
+  if (end && out[out.length - 1] !== end) out.push(end);
+  return out;
+}
+
+/** Where two polylines cross. */
+function crossings(a: XZ[], b: XZ[]): XZ[] {
+  const out: XZ[] = [];
+  for (let i = 0; i < a.length - 1; i++) {
+    const [ax, az] = a[i], [bx, bz] = a[i + 1];
+    for (let j = 0; j < b.length - 1; j++) {
+      const [cx, cz] = b[j], [dx, dz] = b[j + 1];
+      if (Math.max(cx, dx) < Math.min(ax, bx) || Math.min(cx, dx) > Math.max(ax, bx)) continue;
+      if (Math.max(cz, dz) < Math.min(az, bz) || Math.min(cz, dz) > Math.max(az, bz)) continue;
+      const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx);
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den;
+      const u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+    }
+  }
+  return out;
+}
+
+/** High points: the tops of the hills, highest first. */
+function highPoints(world: World): Place[] {
+  const out: Place[] = [];
+  if (world.heights) {
+    const step = 700;
+    for (let x = -HALF + EDGE; x <= HALF - EDGE; x += step) {
+      for (let z = -HALF + EDGE; z <= HALF - EDGE; z += step) {
+        const h = terrainHeight(world, x, z);
+        let top = h > 60;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          if (!top) break;
+          if (terrainHeight(world, x + dx * step, z + dz * step) >= h) top = false;
+        }
+        if (top) out.push({ x, z, kind: 'hill', h });
+      }
+    }
+  } else {
+    for (const hill of world.hills) out.push({ x: hill.cx, z: hill.cz, kind: 'hill', h: hill.h });
+  }
+  return out.sort((a, b) => b.h! - a.h!);
+}
+
+/** Every place a zone could be named after, in order of preference: our bases first, so each is the middle of its zone. */
+function places(world: World): Place[] {
+  const bases: Place[] = world.bases.map((b) => ({ x: b.x, z: b.z, kind: 'base' }));
+  const churches = world.buildings.filter((b) => b.kind === 'church');
+  const towns: Place[] = churches.filter((b) => b.h >= 30).map((b) => ({ x: b.x, z: b.z, kind: 'town' }));
+  const villages: Place[] = churches.filter((b) => b.h < 30).map((b) => ({ x: b.x, z: b.z, kind: 'village' }));
+  const roads = world.roads.map((r) => thin(r.pts, 150));
+  const rivers = world.rivers.map((r) => thin(r.pts, 150));
+  const junctions: Place[] = [];
+  for (let i = 0; i < roads.length; i++) {
+    for (let j = i + 1; j < roads.length; j++) for (const [x, z] of crossings(roads[i], roads[j])) junctions.push({ x, z, kind: 'crossroads' });
+  }
+  const bridges: Place[] = [];
+  for (const r of roads) for (const river of rivers) for (const [x, z] of crossings(r, river)) bridges.push({ x, z, kind: 'crossing' });
+  return [...bases, ...towns, ...villages, ...junctions, ...bridges, ...highPoints(world)];
+}
+
+/** Keep the half of a convex polygon where nx*x + nz*z <= d. */
+function clip(poly: XZ[], nx: number, nz: number, d: number): XZ[] {
+  const out: XZ[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const da = nx * a[0] + nz * a[1] - d, db = nx * b[0] + nz * b[1] - d;
+    if (da <= 0) out.push(a);
+    if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+      const t = da / (da - db);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+/** The cells: each the part of the sector nearer its place than any other. */
+function cells(seeds: { x: number; z: number }[]): { poly: XZ[]; neighbours: number[] }[] {
+  return seeds.map((s, i) => {
+    let poly: XZ[] = [[-HALF, -HALF], [HALF, -HALF], [HALF, HALF], [-HALF, HALF]];
+    seeds.forEach((t, j) => {
+      if (j === i) return;
+      const nx = t.x - s.x, nz = t.z - s.z;
+      poly = clip(poly, nx, nz, (nx * (s.x + t.x) + nz * (s.z + t.z)) / 2);
+    });
+    // a neighbour shares an edge: its middle is as near the other place as this one
+    const neighbours = new Set<number>();
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k], b = poly[(k + 1) % poly.length];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 50) continue;
+      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+      const own = Math.hypot(mx - s.x, mz - s.z);
+      seeds.forEach((t, j) => {
+        if (j !== i && Math.abs(Math.hypot(mx - t.x, mz - t.z) - own) < 1) neighbours.add(j);
+      });
+    }
+    return { poly, neighbours: [...neighbours].sort((a, b) => a - b) };
+  });
+}
+
+function hash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+const layouts = new WeakMap<World, ZoneLayout>();
+
+/** The sector's zones. Made once per world, from its terrain and on its own random stream. */
+export function zoneLayout(world: World): ZoneLayout {
+  const known = layouts.get(world);
+  if (known) return known;
+  const rand = rng(world.seed * 89 + 17);
+  const seeds: (Place & { name: string })[] = [];
+  const used = new Set<string>();
+  const names = [...(PLACE_NAMES[REGION.id] ?? PLACE_NAMES.europe)];
+  const roomAt = (x: number, z: number) => inside(x, z) && seeds.every((s) => Math.hypot(s.x - x, s.z - z) >= SPACING);
+  const heightName = (word: string, h: number) => {
+    let n = DATUM + Math.round(h);
+    while (used.has(`${word} ${n}`)) n++;
+    return `${word} ${n}`;
+  };
+  const bases = world.bases.map((b) => b.name);
+  const nameOf = (p: Place): string | null => {
+    if (p.kind === 'base') return bases.shift() ?? null;
+    if (p.kind === 'town' || p.kind === 'village') return names.shift() ?? null;
+    if (p.kind === 'crossroads') return 'CROSSROADS';
+    if (p.kind === 'crossing') return REGION.land === 'desert' ? 'WADI CROSSING' : 'RIVER CROSSING';
+    return heightName(p.kind === 'hill' ? 'HILL' : 'POINT', p.h ?? 0);
+  };
+  for (const p of places(world)) {
+    if (seeds.length >= MAX_ZONES) break;
+    // the bases always get their zone (they are far enough apart); the rest keep their distance
+    if (p.kind !== 'base' && !roomAt(p.x, p.z)) continue;
+    const name = nameOf(p);
+    if (!name || used.has(name)) continue;
+    used.add(name);
+    seeds.push({ ...p, name });
+  }
+  // open country nobody named: a spot height where the biggest gap is, until no gap is too big
+  while (seeds.length < MAX_ZONES) {
+    let best: { x: number; z: number; d: number } | null = null;
+    for (let t = 0; t < 400; t++) {
+      const x = (rand() - 0.5) * 2 * (HALF - EDGE), z = (rand() - 0.5) * 2 * (HALF - EDGE);
+      const d = Math.min(...seeds.map((s) => Math.hypot(s.x - x, s.z - z)), Infinity);
+      if (!best || d > best.d) best = { x, z, d };
+    }
+    if (!best || (seeds.length >= MIN_ZONES && best.d <= HOLE)) break;
+    const h = terrainHeight(world, best.x, best.z);
+    const name = heightName('POINT', Number.isFinite(h) ? h : 0);
+    used.add(name);
+    seeds.push({ x: best.x, z: best.z, kind: 'point', h, name });
+  }
+  const cut = cells(seeds);
+  const zones: Zone[] = seeds.map((s, i) => ({ id: i, name: s.name, kind: s.kind, x: s.x, z: s.z, poly: cut[i].poly, neighbours: cut[i].neighbours }));
+  const at = (x: number, z: number) => nearest(zones, x, z);
+  const hq = zones.reduce((a, b) => (b.z < a.z ? b : a)).id;
+  const layout: ZoneLayout = {
+    zones, home: at(world.home.x, world.home.z), hq,
+    forward: world.bases.filter((b) => b.forward).map((b) => at(b.x, b.z)),
+    key: hash(zones.map((z) => z.name).join('|')),
+  };
+  layouts.set(world, layout);
+  return layout;
+}
+
+function nearest(zones: { x: number; z: number }[], x: number, z: number): number {
+  let best = 0, bd = Infinity;
+  zones.forEach((s, i) => {
+    const d = (s.x - x) ** 2 + (s.z - z) ** 2;
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** The zone a point is in. */
+export function zoneAt(layout: ZoneLayout, x: number, z: number): number {
+  return nearest(layout.zones, x, z);
+}
+
+/** How far a point in a zone that is not ours is from our zones, metres (0 in ours). Never more than the truth. */
+export function distanceToOurs(map: WarMap, x: number, z: number): number {
+  const { layout, zones } = map;
+  const i = zoneAt(layout, x, z);
+  if (zones[i].owner === 'us') return 0;
+  const s = layout.zones[i];
+  let best = Infinity;
+  layout.zones.forEach((t, j) => {
+    if (zones[j].owner !== 'us') return;
+    // the distance to the border with t's cell is at least the distance to the line halfway between
+    const d = ((x - t.x) ** 2 + (z - t.z) ** 2 - (x - s.x) ** 2 - (z - s.z) ** 2) / (2 * Math.hypot(t.x - s.x, t.z - s.z));
+    best = Math.min(best, d);
+  });
+  return best;
+}
+
+/** Zones not ours with one of ours next door: where the fighting is. */
+export function frontZones(map: WarMap): number[] {
+  const { layout, zones } = map;
+  return layout.zones
+    .filter((z) => zones[z.id].owner !== 'us' && (zones[z.id].owner === 'contested' || z.neighbours.some((n) => zones[n].owner === 'us')))
+    .map((z) => z.id);
+}
+
+/**
+ * The enemy's ground: where its groups may stand and where its units move to. With zones, a
+ * zone that is not ours, `margin` clear of ours; with the straight line, north of it; in
+ * training, anywhere.
+ */
+export function enemySide(world: World, x: number, z: number, margin = NO_MANS_LAND): boolean {
+  if (world.war) return distanceToOurs(world.war, x, z) >= margin;
+  if (world.front !== undefined) return z <= world.front - margin;
+  return true;
+}
+
+/** How far the enemy's ground is from a point, roughly, metres: 0 on it. */
+export function reachToEnemy(world: World, x: number, z: number): number {
+  if (world.war) {
+    const { layout, zones } = world.war;
+    if (zones[zoneAt(layout, x, z)].owner !== 'us') return 0;
+    let best = Infinity;
+    for (const zone of layout.zones) {
+      if (zones[zone.id].owner === 'us') continue;
+      for (const [px, pz] of zone.poly) best = Math.min(best, Math.hypot(px - x, pz - z));
+      best = Math.min(best, Math.hypot(zone.x - x, zone.z - z));
+    }
+    return best === Infinity ? 0 : best;
+  }
+  if (world.front !== undefined) return Math.max(0, z - world.front);
+  return 0;
+}
+
+// ------------------------------------------------------------------------------ the war
+
+/** Where the line of the old front (km north of the start line) would put each side. Old saves start from here. */
+export function newWar(world: World, km = 0): War {
+  const layout = zoneLayout(world);
+  const line = frontZ(world, km);
+  const zones: ZoneState[] = layout.zones.map((z) => (z.z > line ? { owner: 'us', us: GARRISON, enemy: 0 } : { owner: 'enemy', us: 0, enemy: ENEMY_START }));
+  const forward = world.bases.filter((b) => b.forward);
+  layout.forward.forEach((id, i) => {
+    if (forward[i].z > line - BASE_AHEAD) zones[id] = { owner: 'us', us: GARRISON, enemy: 0 };
+  });
+  zones[layout.home] = { owner: 'us', us: GARRISON, enemy: 0 };
+  // the fighting: enemy zones next to ours, near the line
+  const border = layout.zones.filter((z) => zones[z.id].owner === 'enemy' && z.neighbours.some((n) => zones[n].owner === 'us'));
+  let fight = border.filter((z) => z.z > line - CONTESTED_BAND);
+  if (!fight.length && border.length) fight = [border.reduce((a, b) => (b.z > a.z ? b : a))];
+  for (const z of fight) if (z.id !== layout.hq) zones[z.id] = { owner: 'contested', us: CONTESTED_START, enemy: CONTESTED_START };
+  zones[layout.hq] = { owner: 'enemy', us: 0, enemy: ZONE_MAX };
+  return { key: layout.key, zones };
+}
+
+/** The war on the world: groups stand in the enemy's zones, forward bases in zones not ours are lost. Null: none. */
+export function applyWar(world: World, war: War | null) {
+  // a war for other zones (a lead on another version) is no war: the straight line stays
+  const layout = war ? zoneLayout(world) : null;
+  if (!war || !layout || war.zones.length !== layout.zones.length) {
+    world.war = undefined;
+    return;
+  }
+  world.war = { layout, zones: war.zones };
+  world.front = undefined;
+  const forward = world.bases.filter((b) => b.forward);
+  layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
+}
+
+/** A saved war fits this world's zones. */
+export function warFits(world: World, war: War | undefined): war is War {
+  return !!war && war.key === zoneLayout(world).key && war.zones.length === zoneLayout(world).zones.length;
+}
+
+/** Roughly where the old line would be, km north of the start line: kept on the front, so a new layout starts near it. */
+export function warKm(world: World, war: War): number {
+  const layout = zoneLayout(world);
+  const zs = layout.zones;
+  const fight = zs.filter((z) => war.zones[z.id].owner === 'contested');
+  let line: number;
+  if (fight.length) line = fight.reduce((a, z) => a + z.z, 0) / fight.length;
+  else {
+    const ours = zs.filter((z) => war.zones[z.id].owner === 'us').map((z) => z.z);
+    const theirs = zs.filter((z) => war.zones[z.id].owner !== 'us').map((z) => z.z);
+    line = ours.length && theirs.length ? (Math.min(...ours) + Math.max(...theirs)) / 2 : frontZ(world, 0);
+  }
+  const km = Math.round(((frontZ(world, 0) - line) / 1000) * 2) / 2;
+  return Math.max(FRONT_MIN, Math.min(FRONT_WIN - 1, km));
+}
+
+/** What happened in a mission, for the zones. */
+export interface Battle {
+  /** Enemy units destroyed, by anyone, where they were. */
+  kills: { kind: UnitKind; x: number; z: number }[];
+  /** Our losses, where they happened. */
+  losses: { loss: OurLoss; x: number; z: number }[];
+  /** The mission's objectives and whether they were destroyed. */
+  objectives: { x: number; z: number; done: boolean; primary: boolean }[];
+  /** The enemy's overall strength after the mission (front.ts): its zones hold a tenth of it. */
+  strength: number;
+}
+
+export interface Settlement {
+  /** Zone names: taken by us, lost to the enemy, now contested. */
+  taken: string[];
+  lost: string[];
+  contested: string[];
+  /** Forward bases lost (their zone the enemy's, or contested: under attack), and retaken. Their zones are not in the lists above. */
+  basesLost: string[];
+  basesAttacked: string[];
+  basesRetaken: string[];
+  /** The enemy HQ, or its last zone, fell: the region is won and the war starts again. */
+  won: boolean;
+  /** Both forward bases' zones fell to the enemy: HQ pulls the line back to the start. */
+  collapsed: boolean;
+}
+
+const tenth = (n: number) => Math.round(n * 10) / 10;
+
+/** Settle the borders after a mission. Changes the war; a won region or a collapse starts it again. */
+export function settleWar(world: World, war: War, b: Battle): Settlement {
+  const layout = zoneLayout(world);
+  const zs = war.zones;
+  const at = (x: number, z: number) => zoneAt(layout, x, z);
+  const hitEnemy = zs.map(() => 0), hitUs = zs.map(() => 0);
+  for (const k of b.kills) hitEnemy[at(k.x, k.z)] += (KILL_VALUE[k.kind] ?? 1) / POINTS_PER_STRENGTH;
+  for (const o of b.objectives) if (o.done) hitEnemy[at(o.x, o.z)] += o.primary ? PRIMARY_HIT : SECONDARY_HIT;
+  for (const l of b.losses) {
+    // lost in the enemy's ground: it came from the nearest zone of ours
+    let i = at(l.x, l.z);
+    if (zs[i].us <= 0) {
+      const ours = layout.zones.filter((z) => zs[z.id].owner === 'us');
+      if (ours.length) i = ours[nearest(ours, l.x, l.z)].id;
+    }
+    hitUs[i] += LOSS_VALUE[l.loss] / POINTS_PER_STRENGTH;
+  }
+  zs.forEach((s, i) => {
+    s.enemy = tenth(Math.max(0, s.enemy - hitEnemy[i]));
+    if (i !== layout.home) s.us = tenth(Math.max(0, s.us - hitUs[i]));
+  });
+
+  const before = zs.map((s) => ({ ...s }));
+  const out: Settlement = { taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false };
+  // the bases' zones are told as the bases, below
+  const note = (list: string[], i: number) => layout.zones[i].kind !== 'base' && list.push(layout.zones[i].name);
+  // the strongest zone next door on a side; the enemy HQ holds its own ground but sends nobody
+  const strongest = (i: number, side: Owner) =>
+    Math.max(0, ...layout.zones[i].neighbours.filter((n) => before[n].owner === side && n !== layout.hq).map((n) => (side === 'us' ? before[n].us : before[n].enemy)));
+  zs.forEach((s, i) => {
+    if (i === layout.home) return;
+    const was = before[i];
+    if (was.owner === 'enemy') {
+      const a = strongest(i, 'us');
+      if (a <= 0) return;
+      if (a >= TAKE * was.enemy) {
+        Object.assign(s, { owner: 'us', us: a, enemy: 0 });
+        note(out.taken, i);
+      } else if (a >= CONTEST * was.enemy) {
+        Object.assign(s, { owner: 'contested', us: a });
+        note(out.contested, i);
+      }
+    } else if (was.owner === 'us') {
+      const e = strongest(i, 'enemy');
+      if (e <= 0) return;
+      if (e >= TAKE * was.us) {
+        Object.assign(s, { owner: 'enemy', us: 0, enemy: e });
+        note(out.lost, i);
+      } else if (e >= CONTEST * was.us) {
+        Object.assign(s, { owner: 'contested', enemy: e });
+        note(out.contested, i);
+      }
+    } else if (was.us > 0 && was.us >= TAKE * was.enemy) {
+      // won inside: the troops next door move up to hold it
+      Object.assign(s, { owner: 'us', us: Math.max(was.us, strongest(i, 'us')), enemy: 0 });
+      note(out.taken, i);
+    } else if (was.enemy > 0 && was.enemy >= TAKE * was.us) {
+      Object.assign(s, { owner: 'enemy', us: 0, enemy: Math.max(was.enemy, strongest(i, 'enemy')) });
+      note(out.lost, i);
+    }
+  });
+
+  // between missions: zones not fought over this time regrow; the enemy's shrink to what it can hold
+  const cap = Math.min(ZONE_MAX, Math.ceil(b.strength / 10));
+  zs.forEach((s, i) => {
+    if (s.owner !== before[i].owner || hitEnemy[i] > 0 || hitUs[i] > 0) return;
+    if (s.owner === 'us') s.us = Math.min(GARRISON, s.us + 1);
+    else if (s.owner === 'enemy' && i !== layout.hq) s.enemy = s.enemy < cap ? Math.min(cap, s.enemy + 1) : Math.max(cap, s.enemy - 1);
+  });
+
+  const forward = world.bases.filter((b) => b.forward);
+  layout.forward.forEach((id, i) => {
+    const had = before[id].owner === 'us', has = zs[id].owner === 'us';
+    if (had && !has) (zs[id].owner === 'contested' ? out.basesAttacked : out.basesLost).push(forward[i].name);
+    if (!had && has) out.basesRetaken.push(forward[i].name);
+  });
+  out.won = zs[layout.hq].owner === 'us' || zs.every((s) => s.owner === 'us');
+  // contested is not fallen: the front collapses when the enemy holds both
+  out.collapsed = !out.won && layout.forward.length > 0 && layout.forward.every((id) => zs[id].owner === 'enemy');
+  if (out.won || out.collapsed) {
+    war.zones = newWar(world, 0).zones;
+    if (out.collapsed) war.collapsed = (war.collapsed ?? 0) + 1;
+  }
+  return out;
+}
+
+/** Zones held, contested and the total, for the orders. */
+export function warCount(war: War): { ours: number; contested: number; all: number } {
+  return { ours: war.zones.filter((z) => z.owner === 'us').length, contested: war.zones.filter((z) => z.owner === 'contested').length, all: war.zones.length };
+}
+
+/** The debrief's lines on the zones. */
+export function warNews(s: Settlement): string[] {
+  const list = (names: string[]) => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+  const out: string[] = [];
+  if (s.won) return ['The enemy HQ has {green:fallen}. The region is won.'];
+  if (s.taken.length) out.push(`We have taken {green:${list(s.taken)}}.`);
+  if (s.contested.length) out.push(`{blue:${list(s.contested)}} ${s.contested.length > 1 ? 'are' : 'is'} contested.`);
+  if (s.lost.length) out.push(`The enemy has taken {red:${list(s.lost)}}.`);
+  if (!out.length) out.push('The front has {blue:held} where it was.');
+  for (const b of s.basesLost) out.push(`{red:${b}} is overrun.`);
+  for (const b of s.basesAttacked) out.push(`{red:${b}} is under attack: no landing there.`);
+  for (const b of s.basesRetaken) out.push(`{green:${b}} is ours again.`);
+  if (s.collapsed) out.push('{red:The front has collapsed.} HQ has pulled the line back to the start.');
+  return out;
+}
+
+/** The orders' short form: "6/16 ZONES HELD". */
+export function warTag(war: War): string {
+  const n = warCount(war);
+  return `${n.ours}/${n.all} ZONES HELD`;
+}

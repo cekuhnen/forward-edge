@@ -41,6 +41,7 @@ import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
 import { frameOf } from './airframe';
 import { lineOfSight } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
+import { raidHeading } from './raid';
 import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
@@ -810,14 +811,15 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const other = onScout || onWing || onMate !== null;
   const seen = st.seen || other;
   // near one of our bases the prey is under its air defence: the Hind turns back
-  const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(prey[0] - b.x, prey[2] - b.z) < BASE_COVER);
+  // (a raider came for the base: the cover doesn't turn it back)
+  const covered = a.raidX === undefined && world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(prey[0] - b.x, prey[2] - b.z) < BASE_COVER);
   a.modeTime += dt;
   a.gunCool -= dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
     a.modeTime = 0;
-  } else if ((a.mode === 'wait' || a.mode === 'return') && seen && !covered) {
+  } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid') && seen && !covered) {
     if (a.mode === 'wait' && !other) {
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
@@ -839,9 +841,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   let wantY = terrainHeight(world, u.x, u.z) + 15;
   if (a.mode !== 'wait') {
     speed = HIND_SPEED;
-    if (a.mode === 'attack' || a.mode === 'return') {
+    if (a.mode === 'attack' || a.mode === 'return' || a.mode === 'raid') {
       const lead = add(prey, [preyV[0], 0, preyV[2]], preyDist / 400);
-      const want = a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));
+      const want = a.mode === 'raid' ? raidHeading(u, dt) : a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));
       let diff = want - u.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);

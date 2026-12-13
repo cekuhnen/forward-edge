@@ -50,7 +50,8 @@ export interface Targeting {
   /** Other enemy units in sight (Easy flight only). */
   marks: TargetMark[];
   /** Stored targets on screen, where last seen, with their numbers 1 to 4. */
-  stored: (TargetMark & { n: number })[];
+  /** Stale: it moved while you were on the ground, so this is only where it was last seen. */
+  stored: (TargetMark & { n: number; stale?: boolean })[];
   /** The lock's stored number, or 0. */
   lockSlot: number;
   /** Hellfires in flight: "HF 6S +1", or "LASE 2 3S" when the next one needs the laser. */

@@ -236,7 +236,8 @@ function classicBox(g: Gfx, m: TargetMark, color: string) {
 /** Stored target numbers beside where each was last seen, and the Hellfire readout. */
 function drawHellfireMarks(g: Gfx, s: CockpitState, cy: number, color: string) {
   const t = s.targeting;
-  for (const m of t.stored) hudText(g, String(m.n), m.x + Math.max(4, m.r) + 2, m.y - Math.max(4, m.r) - 6, color, 'small');
+  // a stale one (it moved while you were on the ground) has a question mark: last seen there
+  for (const m of t.stored) hudText(g, m.stale ? `${m.n}?` : String(m.n), m.x + Math.max(4, m.r) + 2, m.y - Math.max(4, m.r) - 6, color, 'small');
   // the ground team's laser spot: a small cross with an L
   if (t.teamMark) {
     const m = t.teamMark, k = Math.max(3, m.r * 0.7);

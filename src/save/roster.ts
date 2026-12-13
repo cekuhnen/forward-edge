@@ -3,6 +3,7 @@
 
 import type { Medal } from '../sim/career';
 import type { Front } from '../sim/front';
+import type { War } from '../sim/war';
 import type { PilotStatus } from '../sim/fate';
 import type { RegionId } from '../sim/region';
 import type { EnemyLine } from '../sim/mission';
@@ -26,6 +27,8 @@ export interface Pilot {
   tours?: Partial<Record<RegionId, number>>;
   /** Where the front line stands in each region (front.ts). Missing in saves before the front moved. */
   fronts?: Partial<Record<RegionId, Front>>;
+  /** The war's zones in each region (war.ts). Missing in saves before zones: made from the front. */
+  wars?: Partial<Record<RegionId, War>>;
   status: PilotStatus;
 }
 

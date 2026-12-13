@@ -31,6 +31,8 @@ export const FRIENDLY_PENALTY = 300;
 export const HELP_COST = { lase: 50, scoutLaunch: 100, scoutMove: 50, wingman: 200 };
 /** A standoff strike's primary achieved without the umbrella ever seeing you. */
 export const UNSEEN_BONUS = 400;
+/** A Hind raid on one of our bases beaten before the base fell (raid.ts, PLAN.md 18.1). */
+export const QUICK_BONUS = 300;
 /** Share of the target value the wingman's kills give you. */
 export const WING_SHARE = 0.5;
 
@@ -85,12 +87,14 @@ export interface Outcome {
   help?: HelpUsed;
   /** A standoff strike flown unseen (counted only with the primary). */
   unseen?: boolean;
+  /** A Hind raid on one of our bases beaten (raid.ts): the QUICK REACTION bonus. */
+  quick?: boolean;
 }
 
 export interface Score {
-  /** Objective points, the UNSEEN bonus included. */
+  /** Objective points, the UNSEEN and QUICK REACTION bonuses included. */
   objectives: number;
-  /** The UNSEEN bonus, already in objectives. */
+  /** The UNSEEN and QUICK REACTION bonuses, already in objectives. */
   bonus: number;
   targets: number;
   /** Points off for help asked for (already taken off targets). */
@@ -109,7 +113,7 @@ export function timeFactor(seconds: number): number {
 }
 
 export function scoreMission(o: Outcome): Score {
-  const bonus = o.primary && o.unseen ? UNSEEN_BONUS : 0;
+  const bonus = (o.primary && o.unseen ? UNSEEN_BONUS : 0) + (o.quick ? QUICK_BONUS : 0);
   const objectives = (o.primary ? 1000 : 0) + (o.secondary ? 600 : 0) + bonus;
   const help = o.help ? helpCost(o.help) : 0;
   const wing = Math.round((o.wingKills ?? []).reduce((s, k) => s + TARGET_VALUE[k], 0) * WING_SHARE);

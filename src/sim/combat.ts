@@ -54,6 +54,7 @@ import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import { stepConvoy, type Convoy } from './onpad';
 import { createArtillery, stepArtillery, type Artillery } from './artillery';
 import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
@@ -123,6 +124,8 @@ export interface Missile {
   age?: number;
   /** Fired by the wingman: its kills are its own, and our Hellfire readout leaves it out. */
   by?: 'wing';
+  /** Fired at a stale stored target: it flies to where that was last seen, not to the unit. */
+  blind?: boolean;
 }
 
 export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth';
@@ -171,6 +174,8 @@ export interface CombatInput {
 export interface StoredTarget {
   id: number;
   p: Vec3;
+  /** It moved while you were on the ground (onpad.ts): only where it was last seen is known. */
+  stale?: boolean;
 }
 
 export interface Combat {
@@ -262,6 +267,10 @@ export interface Combat {
   help: Help;
   /** Co-op with another player (coop.ts); null alone. */
   coop: Coop | null;
+  /** A reinforcement convoy on its way (onpad.ts). */
+  convoy: Convoy | null;
+  /** Goes up when units are added or brought back, so the drawing rebuilds them. */
+  unitsVersion: number;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -501,6 +510,8 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     wing: null,
     help: { lase: 0, scoutLaunch: 0, scoutMove: 0 },
     coop: null,
+    convoy: null,
+    unitsVersion: 0,
   };
 }
 
@@ -641,7 +652,13 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   c.react.shooter = eye;
   const guest = c.coop?.role === 'guest';
   // a co-op guest's units move as the host says (net/), smoke and all
-  if (!guest) stepReactions(c, world, dt);
+  if (!guest) {
+    stepReactions(c, world, dt);
+    if (stepConvoy(c, world, dt) > 0) {
+      c.alert = 'HQ: ENEMY REINFORCEMENTS HAVE ARRIVED';
+      c.alertAt = c.time;
+    }
+  }
 
   // line of sight, a few units per step
   for (let k = 0; k < 3 && c.units.length; k++) {
@@ -899,6 +916,8 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   }
   const target = hellfireTarget(c, h, ripple);
   if (target === null) return false;
+  // a stored target that moved while you were on the ground: only where it was is known
+  const blind = target !== c.lock && !teamOn(c, target) && !!c.stored.find((e) => e.id === target)?.stale;
   const eye = eyePos(h);
   const nose = viewAxes(h, 0);
   if (launchMasked(world, eye, nose)) {
@@ -913,7 +932,7 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
   c.missiles.push({
     kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0,
-    target, aim: knownPos(c, target), laser: realistic, spotAt: target === c.lock ? c.time : -99,
+    target, aim: knownPos(c, target), laser: realistic, spotAt: target === c.lock ? c.time : -99, blind,
     // at the team's target, or the other player's, and not our own lock: their laser code
     code: target === c.lock ? 'own' : teamOn(c, target) ? 'team' : mateSpot(c)?.id === target ? 'mate' : 'own',
     ...clearHeight(world, p, knownPos(c, target)),
@@ -926,14 +945,18 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
     // the seeker sees their spot only from near their own line to the target
     if (realistic && c.team && !teamAngleOk(c.team, unitCentre(c.units[target]), eye)) note(c, 'POOR ANGLE FOR TEAM LASER');
     else note(c, 'HELLFIRE ON TEAM LASER');
-  } else if (slot >= 0) note(c, `HELLFIRE ON TARGET ${slot + 1}`);
+  } else if (slot >= 0) note(c, blind ? `HELLFIRE ON LAST KNOWN ${slot + 1}` : `HELLFIRE ON TARGET ${slot + 1}`);
   return true;
 }
 
 /** Stored targets: the dead drop out, the ones in sight are seen where they are now. */
 function keepStored(c: Combat) {
   c.stored = c.stored.filter((e) => c.units[e.id].alive);
-  for (const e of c.stored) if (c.los[e.id]) e.p = unitCentre(c.units[e.id]);
+  for (const e of c.stored) {
+    if (!c.los[e.id]) continue;
+    e.p = unitCentre(c.units[e.id]);
+    e.stale = false;
+  }
 }
 
 /** T stores the lock or clears it again; Shift+T clears them all. */
@@ -1165,7 +1188,7 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   let tc: Vec3 | null = null;
   if (!m.laser) {
     // fire and forget: it keeps its target, or flies to where it was if something else got it
-    if (own && own.alive) m.aim = unitCentre(own);
+    if (own && own.alive && !m.blind) m.aim = unitCentre(own);
     tc = m.aim ?? null;
   } else {
     // the spot of its own code: our laser on the lock, or the ground team's

@@ -18,7 +18,8 @@ import { Game, type FlightReport } from './game';
 import type { PadMode } from './gamepad';
 import { hush } from './voice';
 import { KeysScreen } from './keysScreen';
-import { applyFront, newFront, type Front } from '../sim/front';
+import { applyFront, frontStrength, newFront, type Front } from '../sim/front';
+import { applyWar, newWar, warFits, type War } from '../sim/war';
 import { drawPadPointer } from '../ui/widgets';
 import { H, W } from '../ui/gfx';
 import { drawTurnCard, needsTurn, touchOnly } from './orientation';
@@ -33,6 +34,7 @@ import { generateMission } from '../sim/mission';
 import { loadSettings, type Settings } from './settings';
 import { setRegion, type RegionId } from '../sim/region';
 import { applyRegionPalette } from '../render/palette';
+import { FullscreenButton } from './fullscreen';
 
 /** One sector per region; missions vary the enemy, not the ground. Training flies over Europe. */
 const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991, seasia: 1966, camerica: 1983 };
@@ -56,6 +58,8 @@ export interface Screen {
   padMode?(): PadMode;
   /** Where the on-screen touch controls are up (touch.ts); nowhere when left out. */
   touchMode?(): TouchMode;
+  /** The full-screen button is up in the corner (fullscreen.ts); not when left out. */
+  fullscreenButton?(): boolean;
 }
 
 /** Shared services handed to every screen. */
@@ -75,6 +79,7 @@ export class App {
   private last = 0;
   /** A colour over the new screen that clears in `total` seconds (the intro's white flash). */
   private fade: { color: string; left: number; total: number } | null = null;
+  private fullscreen: FullscreenButton;
   /** Time the turn-sideways card has been up, for its little animation. */
   private turnClock = 0;
   /** The mission being prepared or flown. */
@@ -101,6 +106,7 @@ export class App {
     if (new URLSearchParams(location.search).get('sector') === '1') setSectorScale(1);
     const world = buildWorld(settings);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
+    this.fullscreen = new FullscreenButton(root, (x, y) => display.toLogical(x, y));
     this.roster = loadRoster(localStorage);
     this.screen = new IntroScreen(this);
   }
@@ -127,6 +133,18 @@ export class App {
     const s = this.ctx.settings;
     if (!p || s.training) return null;
     return ((p.fronts ??= {})[regionFor(s)] ??= newFront());
+  }
+
+  /** The pilot's war in the region flown now (war.ts); null in training. Made from the front on first use, and again when the zones changed (another terrain). */
+  get war(): War | null {
+    const p = this.pilot;
+    const f = this.front;
+    if (!p || !f) return null;
+    const wars = (p.wars ??= {});
+    const id = regionFor(this.ctx.settings);
+    const w = wars[id];
+    if (warFits(this.ctx.world, w)) return w;
+    return (wars[id] = newWar(this.ctx.world, f.km));
   }
 
   /** The flight in progress, for the browser console. */
@@ -167,13 +185,16 @@ export class App {
     // in co-op the lead chooses: the wingman waits in the room for the orders
     if (co && (co.role === 'guest' || co.state !== 'ready')) return this.coopRoom();
     const seed = Math.floor(Math.random() * 1e6);
-    // the enemy keeps north of the pilot's front, and forward bases past it are overrun
+    // the enemy keeps to its zones of the pilot's war, and forward bases in zones not ours are overrun
     const frontKm = this.front?.km ?? null;
-    applyFront(this.ctx.world, frontKm);
+    const strength = this.front ? frontStrength(this.front) : null;
+    const war = this.war;
+    applyFront(this.ctx.world, frontKm, strength);
+    applyWar(this.ctx.world, war);
     const groups = createCombat(this.ctx.world, seed).groups;
     this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: this.ctx.settings.timeOfDay, weather: this.ctx.settings.weather });
     const s = this.ctx.settings;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm });
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null });
     this.briefing();
   }
 
@@ -205,7 +226,9 @@ export class App {
       s.terrain = m.terrain;
       this.rebuildWorld();
     }
-    applyFront(this.ctx.world, m.frontKm);
+    applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
+    // an older lead sends no zones: the straight line then
+    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war } : null);
     this.mission = m.mission;
     this.briefing();
   }
@@ -266,6 +289,7 @@ export class App {
         this.turnClock += dt;
       } else this.screen.update(dt);
       this.stepCoop();
+      this.fullscreen.shown = !upright && !!this.screen.fullscreenButton?.();
       input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
       if (this.fade) {
@@ -278,7 +302,8 @@ export class App {
         if (f.left <= 0) this.fade = null;
       }
       if (upright) drawTurnCard(this.ctx.display.gfx, this.turnClock);
-      else if (input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
+      else this.fullscreen.draw(this.ctx.display.gfx, input.mouse);
+      if (!upright && input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);

@@ -320,13 +320,15 @@ export interface LandedInfo {
   inspect: boolean;
   systems: number[];
   note: string;
+  /** What HQ heard the enemy doing while you were on the ground (onpad.ts), or ''. */
+  intel?: string;
   fuel: number;
   stores: { sidewinder: number; rockets: number; hellfire: number; cannon: number; chaff: number; flares: number };
   elapsed: number;
 }
 
-/** After shutting down: inspect, take off, rearm and refuel, repair, or leave the aircraft.
- * `act` takes the key the choice stands for (Digit1 to Digit5). */
+/** After shutting down: inspect, take off, hot rearm, rearm and refuel, repair, or leave the aircraft.
+ * `act` takes the key the choice stands for: the row's number (Digit1 to Digit6). */
 export function drawLanded(g: Gfx, l: LandedInfo, hits: Hits, act: (code: string) => void) {
   if (l.inspect) return drawDamage(g, l, hits, () => act('Digit1'));
   paperPage(g);
@@ -334,18 +336,22 @@ export function drawLanded(g: Gfx, l: LandedInfo, hits: Hits, act: (code: string
   const t = Math.floor(l.elapsed);
   g.text(`MISSION TIME ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   FUEL ${l.fuel} GAL`, W - 12, 19, PAPER.text, 'small', 'right');
   g.text('WHAT NEXT, PILOT?', 12, 18, PAPER.ink, 'bold');
-  const rows: [Icon, string, string, string, boolean][] = [
-    ['inspect', 'Digit1', '1  Inspect the aircraft', 'Walk round your machine and look for damage.', true],
-    ['takeoff', 'Digit4', '2  Take off again', 'Back into the air, as you are.', true],
-    ['rearm', 'Digit2', '3  Rearm and refuel', 'Six minutes. Damage stays as it is.', l.serviceable],
-    ['repair', 'Digit3', '4  Rearm, refuel and repair', 'Twenty minutes. {red:The enemy has time to reinforce.}', l.serviceable && l.damaged],
-    ['walk', 'Digit5', '5  Leave the aircraft', l.serviceable ? 'Call it a day and end the mission here.' : 'End the mission. {red:Away from a friendly base you risk capture.}', true],
+  // every minute on the ground the enemy uses (onpad.ts)
+  const rows: [Icon, string, string, boolean][] = [
+    // one line each: the rows are close together
+    ['inspect', '1  Inspect the aircraft', 'Look round your machine for damage.', true],
+    ['takeoff', '2  Take off again', 'Back into the air, as you are.', true],
+    ['rearm', '3  Hot rearm: 3 minutes', 'Half the missiles and rockets.', l.serviceable],
+    ['rearm', '4  Rearm and refuel: 6 minutes', 'Full load. {red:The enemy moves meanwhile.}', l.serviceable],
+    ['repair', '5  Rearm and repair: 20 minutes', '{red:The enemy has time to reinforce.}', l.serviceable && l.damaged],
+    ['walk', '6  Leave the aircraft', l.serviceable ? 'End the mission here.' : 'End the mission. {red:You risk capture.}', true],
   ];
-  rows.forEach(([icon, code, title, text, on], i) => {
-    choiceRow(g, hits, { x: 4, y: 28 + i * 31, w: W - 8, h: 30 }, (b) => drawIcon(g, b, icon), title, text, () => act(code), { disabled: !on, picW: 32 });
+  rows.forEach(([icon, title, text, on], i) => {
+    choiceRow(g, hits, { x: 4, y: 28 + i * 26, w: W - 8, h: 25 }, (b) => drawIcon(g, b, icon), title, text, () => act(`Digit${i + 1}`), { disabled: !on, picW: 28 });
   });
   const msg = l.note || (l.refused ? 'THE GROUND CREW WILL NOT SERVE YOU' : !l.serviceable ? 'NO GROUND CREW OUT HERE' : '');
-  if (msg) g.text(msg, W / 2, 186, l.refused ? PAPER.red : PAPER.blue, 'bold', 'center');
+  if (msg) g.text(msg, W / 2, 184, l.refused ? PAPER.red : PAPER.blue, 'bold', 'center');
+  if (l.intel) g.text(l.intel, W / 2, 192, PAPER.red, 'bold', 'center');
 }
 
 /** Where each system sits on the underside drawing, in its square units (port is on our right). */

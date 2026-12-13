@@ -188,6 +188,11 @@ export class IntroScreen extends Menu {
   private readonly cues: [number, () => void][] = [];
   private cued = 0;
 
+  /** The first screen everyone sees: the full-screen button is in its corner (fullscreen.ts). */
+  fullscreenButton() {
+    return true;
+  }
+
   constructor(app: App) {
     super(app);
     const sound = app.ctx.sound;

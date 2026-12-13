@@ -5,6 +5,7 @@
 import { PAL } from '../render/palette';
 import { CELL, HALF, SECTOR, gridRef, type World } from '../sim/terrain';
 import { Gfx, H, W } from './gfx';
+import { drawZones } from './zonemap';
 import { drawBaseLabels, drawCross, drawHeliSprite, drawMapShots, type MapShot, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
 
 /** One cell is 18 by 15 logical pixels, which is square on the 4:3 screen. */
@@ -182,6 +183,8 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   const v = sectorView();
   g.rect(0, 0, W, H, PAL.black);
   drawTerrainMap(g, p.world, v, PAL.grass, true);
+  // the war's zones over the ground (war.ts), under the grid
+  if (p.world.war) drawZones(g, v, p.world.war);
   // thin cell lines
   for (let i = 1; i < 12; i++) {
     const [gx] = toScreen(v, -HALF + i * CELL, 0);

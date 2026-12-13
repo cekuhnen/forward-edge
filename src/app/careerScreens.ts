@@ -22,7 +22,8 @@ import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
 import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
-import { moveFront, moveNews, type FrontMove } from '../sim/front';
+import { frontStrength, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
+import { settleWar, warKm, warNews, type Settlement } from '../sim/war';
 import { saveSettings } from './settings';
 
 const P = PAPER;
@@ -335,8 +336,9 @@ export class RealityScreen extends Menu {
 export class DebriefScreen extends Menu {
   private score: Score;
   private change: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
-  /** How the front moved (not in training or an aborted flight). */
+  /** How the front moved (not in training or an aborted flight): the straight line, or the zones. */
   private moved: FrontMove | null = null;
+  private settled: { zones: Settlement; strength: number; change: number } | null = null;
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -355,13 +357,31 @@ export class DebriefScreen extends Menu {
     });
     if (lost) p.status = r.status;
     const front = app.front;
-    if (scored && front) {
-      this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary);
-      // breaking the enemy line in a region: an Air Medal
-      if (this.moved.broke) {
-        p.medals.am = (p.medals.am ?? 0) + 1;
-        this.change.medals.splice(this.change.medals.indexOf('ph') >= 0 ? this.change.medals.indexOf('ph') : this.change.medals.length, 0, 'am');
+    const war = app.war;
+    // breaking the enemy line in a region: an Air Medal
+    const airMedal = () => {
+      p.medals.am = (p.medals.am ?? 0) + 1;
+      this.change.medals.splice(this.change.medals.indexOf('ph') >= 0 ? this.change.medals.indexOf('ph') : this.change.medals.length, 0, 'am');
+    };
+    if (scored && front && war) {
+      // the zones (war.ts): kills and losses where they happened, then the borders settle
+      const world = app.ctx.world;
+      const m = app.mission;
+      const s0 = wearDown(front, { destroyed: r.destroyed, losses: r.losses });
+      const zones = settleWar(world, war, {
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front),
+        objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
+      });
+      if (zones.won) {
+        front.won++;
+        front.strength = START_STRENGTH;
+        airMedal();
       }
+      front.km = warKm(world, war);
+      this.settled = { zones, strength: frontStrength(front), change: zones.won ? 0 : frontStrength(front) - s0 };
+    } else if (scored && front) {
+      this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary, { destroyed: r.destroyed, losses: r.losses });
+      if (this.moved.broke) airMedal();
     }
     // the board shows the decorations the pilot holds after this mission
     const top = app.roster.top.find((t) => t.name === p.name && t.points === this.score.total && t.medals === '');
@@ -401,7 +421,9 @@ export class DebriefScreen extends Menu {
       : r.wounded ? ' {red:You were wounded.}' : '';
     const t = this.change.tour;
     const tour = t ? ` This completes your {green:${ORDINAL[t - 1] ?? `${t}th`} tour} in ${REGIONS[regionFor(this.app.ctx.settings)].place}.` : '';
-    const front = this.moved ? ' ' + moveNews(this.moved).join(' ') : '';
+    const st = this.settled;
+    const front = this.moved ? ' ' + moveNews(this.moved).join(' ')
+      : st ? ' ' + [...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
     return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}`;
   }
 

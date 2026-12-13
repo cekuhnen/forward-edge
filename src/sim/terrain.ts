@@ -8,6 +8,7 @@
 // 12 x 12 grid cells of 2.4 km (setSectorScale(1) gives the old 14.4 km, 1.2 km cells).
 
 import type { SmokeCloud } from './smoke';
+import type { WarMap } from './war';
 import { REGION } from './region';
 import { DEG, clamp, rng } from './math';
 import { addScenery, nearStrip, type Scenery } from './scenery';
@@ -102,6 +103,10 @@ export interface World {
   seed: number;
   /** The front line as a z (front.ts): enemy groups keep north of it. Left out in training. */
   front?: number;
+  /** The enemy's strength on this front, 0 to 100 (front.ts): how many groups it fields. Left out in training. */
+  enemyStrength?: number;
+  /** The war's zones and who holds them (war.ts); replaces `front`. Left out in training and without a war. */
+  war?: WarMap;
   /** Smoke clouds on the battlefield now (smoke.ts); lineOfSight looks through them. Reset each flight. */
   smoke?: SmokeCloud[];
   hills: Hill[];

@@ -26,7 +26,8 @@ import { area, button, radioStack } from '../ui/widgets';
 import type { App } from './app';
 import { cycle, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
-import { frontTag } from '../sim/front';
+import { frontStrength, frontTag, START_STRENGTH } from '../sim/front';
+import { newWar, warCount, warTag } from '../sim/war';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { HELP_COST } from '../sim/scoring';
 import { saveSettings } from './settings';
@@ -255,7 +256,10 @@ export class BriefingScreen extends Menu {
     g.text('AREA:', x, 40, P.ink, 'bold');
     g.text(m.region, x + 40, 40, P.blue, 'bold');
     const f = this.app.front;
-    if (f) g.text(frontTag(f), W - x, 40, f.km < 0 ? P.red : P.blue, 'bold', 'right');
+    const war = this.app.war;
+    // the zones we hold, red when fewer than at the start of the offensive; the straight line without zones
+    if (war) g.text(warTag(war), W - x, 40, warCount(war).ours < warCount(newWar(world, 0)).ours ? P.red : P.blue, 'bold', 'right');
+    else if (f) g.text(frontTag(f), W - x, 40, f.km < 0 ? P.red : P.blue, 'bold', 'right');
 
     let y = 53;
     const section = (title: string, body: string) => {
@@ -292,7 +296,11 @@ export class BriefingScreen extends Menu {
     const order: UnitKind[] = ['hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
     const rough = (n: number) => (n === 1 ? 'One' : n <= 3 ? 'A few' : n <= 6 ? 'Several' : 'Many');
     let y = 31;
-    y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
+    // the enemy's strength on this front (front.ts): red when stronger than at the start of the offensive
+    const f = this.app.front;
+    const strength = f ? Math.round(frontStrength(f)) : null;
+    const at = strength === null ? '' : `, at {${strength > START_STRENGTH ? 'red' : 'blue'}:${strength}%} strength`;
+    y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector${at}:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
     for (const k of order) {
       const n = counts.get(k);
       if (!n) continue;

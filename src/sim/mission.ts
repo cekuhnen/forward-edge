@@ -9,6 +9,7 @@ import { gridRef, HALF, onLowland, terrainHeight, type World } from './terrain';
 import type { UnitGroup, UnitKind } from './units';
 import { lineOfSight } from './combat';
 import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
+import { frontZones, zoneAt } from './war';
 
 export type EnemyLine = 1 | 2 | 3;
 
@@ -118,7 +119,12 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const rand = rng(seed * 7 + 1);
   const home = world.home;
   const byDistance = [...groups].sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
-  const near = byDistance.slice(0, Math.min(3, byDistance.length));
+  // with zones (war.ts), the primary is where the fighting is: a contested zone, or an enemy one next to ours
+  const war = world.war;
+  const fight = war ? new Set(frontZones(war)) : null;
+  const atFront = fight ? byDistance.filter((g) => fight.has(zoneAt(war!.layout, g.x, g.z))) : [];
+  const pool = atFront.length ? atFront : byDistance;
+  const near = pool.slice(0, Math.min(3, pool.length));
   const primary = near[Math.floor(rand() * near.length)];
   // a different kind of target for the secondary when the sector has one
   const others = byDistance.filter((g) => g !== primary);
