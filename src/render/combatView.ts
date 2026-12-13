@@ -170,6 +170,17 @@ const OIL_FIRE = 5;
 const OIL_SPILL = 8;
 const OIL_SMOKE = 1.5;
 const SMOKE_OIL = new THREE.Color('#161412');
+/**
+ * An ammunition truck's load cooks off after it is hit: for about half a minute, pops at uneven
+ * intervals and now and then a big blast, each flinging burning fragments out in arcs and lighting
+ * the ground by night. One enemy supply truck in three carries ammunition (a look only: the sim
+ * knows a supply truck). How long it goes on, the fireball's size, small and big, and its fragments.
+ */
+const COOK_OFF = 30;
+const COOK_SMALL = 2.6;
+const COOK_BIG = 7;
+const COOK_SPARKS = 0.0045;
+const carriesAmmo = (u: Unit) => u.kind === 'truck' && u.enemy && u.id % 3 === 2;
 const PLUME_RISE = 60;
 const PLUME_HEIGHT = 220;
 const PLUME_WIDTH = 45;
@@ -308,6 +319,11 @@ export class CombatView {
   private fallFireOuter = new THREE.MeshBasicMaterial({ color: FIRE_OUTER, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   private fallFireCore = new THREE.MeshBasicMaterial({ color: FIRE_CORE, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   private fallFire!: Pool<THREE.Mesh>;
+  /** An ammunition truck's cook-off: its bursts to come, the fireballs and the burning fragments. */
+  private cookOffs: { x: number; y: number; z: number; at: number; big: boolean; seed: number }[] = [];
+  private cooked = new Set<number>();
+  private cookFire!: Pool<THREE.Mesh>;
+  private cookSparks!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
   /** Water thrown up where strikes land in a river. */
@@ -399,6 +415,9 @@ export class CombatView {
     this.fallFireOuter.userData.glow = this.fallFireCore.userData.glow = true;
     let core = false;
     this.fallFire = new Pool(this.group, () => new THREE.Mesh(ballGeo, (core = !core) ? this.fallFireOuter : this.fallFireCore));
+    let cookCore = false;
+    this.cookFire = new Pool(this.group, () => new THREE.Mesh(ballGeo, (cookCore = !cookCore) ? this.fallFireOuter : this.fallFireCore));
+    this.cookSparks = new Pool(this.group, () => new THREE.Mesh(ballGeo, this.fallFireCore));
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -590,6 +609,8 @@ export class CombatView {
     this.trailFrom.clear();
     this.wash.clear();
     this.splashes.clear();
+    this.cookOffs = [];
+    this.cooked.clear();
     this.gunBursts.clear();
     this.gunBurstsIr.clear();
   }
@@ -1067,6 +1088,57 @@ export class CombatView {
     }
     this.flamesOuter.end();
     this.flamesCore.end();
+
+    // ammunition trucks cooking off: bursts for half a minute after the hit, fragments flung out burning
+    for (const u of c.units) {
+      if (u.alive || !carriesAmmo(u) || this.cooked.has(u.id)) continue;
+      this.cooked.add(u.id);
+      // quick at first, slowing as the load burns down; the big ones early
+      for (let t = 0.7; t < COOK_OFF; t += 0.2 + Math.random() * 1.4 * (1 + t / 8)) {
+        const big = t < 14 && Math.random() < 0.18;
+        this.cookOffs.push({ x: u.x + (Math.random() - 0.5) * 3, y: u.y + 1.5, z: u.z + (Math.random() - 0.5) * 3, at: c.time + t, big, seed: Math.random() });
+      }
+    }
+    this.cookOffs = this.cookOffs.filter((b) => c.time - b.at < 2);
+    this.cookFire.begin();
+    this.cookSparks.begin();
+    for (const b of this.cookOffs) {
+      const age = c.time - b.at;
+      if (age < 0) continue;
+      const d = eye.distanceTo(tmp.set(b.x, b.y, b.z));
+      // the fireball: a flash swelling and gone in a moment
+      const dur = b.big ? 0.7 : 0.3;
+      if (age < dur) {
+        const f = age / dur;
+        const size = Math.max((b.big ? COOK_BIG : COOK_SMALL) * (0.5 + 0.7 * Math.sqrt(f)), d * (b.big ? 0.006 : 0.004)) * (1 - f * f * 0.6);
+        const outer = this.cookFire.next();
+        outer.position.set(b.x, b.y + size * 0.3, b.z);
+        outer.scale.setScalar(size);
+        outer.rotation.set(b.seed * 9, b.seed * 4 + age * 3, 0);
+        const heart = this.cookFire.next();
+        heart.position.copy(outer.position);
+        heart.scale.setScalar(size * 0.55);
+      }
+      // the ground lit round it, by night
+      if (night && age < 0.25) gf.flash(b.x, b.y + 2, b.z, (b.big ? 1 : 0.5) * (1 - age / 0.25), b.big ? 45 : 24, c.time);
+      // burning fragments flung out in arcs, falling back
+      const n = b.big ? 12 : 5;
+      const speed = b.big ? 32 : 20;
+      for (let k = 0; k < n; k++) {
+        const a = b.seed * 6.283 + k * 2.399;
+        const up = 0.5 + 0.8 * ((b.seed * 7 + k * 0.37) % 1);
+        const v = speed * (0.55 + 0.45 * ((b.seed * 13 + k * 0.61) % 1));
+        const x = b.x + Math.cos(a) * Math.cos(up) * v * age;
+        const z = b.z + Math.sin(a) * Math.cos(up) * v * age;
+        const y = b.y + Math.sin(up) * v * age - 4.9 * age * age;
+        if (age > 1.6 || (this.world && y < terrainHeight(this.world, x, z))) continue;
+        const m = this.cookSparks.next();
+        m.position.set(x, y, z);
+        m.scale.setScalar(Math.min(1.2, Math.max(0.35, eye.distanceTo(m.position) * COOK_SPARKS)) * (1 - age / 1.8));
+      }
+    }
+    this.cookFire.end();
+    this.cookSparks.end();
 
     // rotor wash: dust under every helicopter low over the ground, yours too
     const washers: WashSource[] = [];
