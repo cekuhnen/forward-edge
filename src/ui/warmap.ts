@@ -84,19 +84,20 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
     const parts: [string, string][] = s.owner === 'contested' ? [[fig(s.us), WAR_BLUE], [':', PAL.white], [fig(s.enemy), WAR_RED]]
       : s.owner === 'us' ? [[fig(s.us), WAR_BLUE]] : [[zone.id === layout.hq ? `HQ ${fig(s.enemy)}` : fig(s.enemy), WAR_RED]];
     const w = parts.reduce((a, [t]) => a + t.length * 4, 0) + 1;
-    g.rect(x - Math.ceil(w / 2) - 1, ty - 1, w + 1, 7, 'rgba(0,0,0,0.65)');
-    let cx = x - Math.ceil(w / 2) + 1;
+    const name = o.names?.includes(zone.id) ? shortName(zone.name) : null;
+    // the figures and the name under them kept inside the map together, one over the other
+    const half = Math.max(Math.ceil(w / 2) + 1, name ? name.length * 2 + 1 : 0);
+    const fx = Math.max(v.x + half, Math.min(v.x + v.w - half, x));
+    g.rect(fx - Math.ceil(w / 2) - 1, ty - 1, w + 1, 7, 'rgba(0,0,0,0.65)');
+    let cx = fx - Math.ceil(w / 2) + 1;
     for (const [t, c] of parts) {
       g.text(t, cx, ty, c, 'small');
       cx += t.length * 4;
     }
-    if (o.names?.includes(zone.id)) {
-      const name = shortName(zone.name);
-      // kept inside the map
-      const half = name.length * 2 + 1;
-      const nx = Math.max(v.x + half, Math.min(v.x + v.w - half, x));
-      g.rect(nx - half, ty + 6, half * 2, 7, 'rgba(0,0,0,0.65)');
-      g.text(name, nx, ty + 7, PAL.white, 'small', 'center');
+    if (name) {
+      const nh = name.length * 2 + 1;
+      g.rect(fx - nh, ty + 6, nh * 2, 7, 'rgba(0,0,0,0.65)');
+      g.text(name, fx, ty + 7, PAL.white, 'small', 'center');
     }
   }
   for (const m of o.marks ?? []) {

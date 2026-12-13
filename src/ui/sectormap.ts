@@ -6,7 +6,8 @@ import { PAL } from '../render/palette';
 import { CELL, HALF, SECTOR, gridRef, type World } from '../sim/terrain';
 import { Gfx, H, W } from './gfx';
 import { drawZones } from './zonemap';
-import { drawBaseLabels, drawCross, drawHeliSprite, drawMapShots, type MapShot, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
+import { drawBaseLabels, drawCross, drawHeliSprite, drawMapShots, type MapShot, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol, MapLabels, pointLabel, LABEL_OBJECTIVE, LABEL_TEAM, LABEL_FRONT, COST_TROOP } from './mapdraw';
+import { textWidth } from './font';
 
 /** One cell is 18 by 15 logical pixels, which is square on the 4:3 screen. */
 const CELL_W = 18;
@@ -55,7 +56,7 @@ const ARC_RADIUS = 4500;
  * The team as a friendly box, its laser as a red line, and at the objective the arc a
  * Hellfire riding its laser must come from (within 60 degrees of the team's own line).
  */
-export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number) {
+export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number, labels?: MapLabels) {
   if (t.hidden) return;
   const b = Math.atan2(t.x - t.over.x, -(t.z - t.over.z));
   if (!t.lost && t.arc !== false) {
@@ -85,8 +86,7 @@ export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number) {
     if (t.lost) g.line(bx, by, bx + 6, by + 4, c, 0.6);
     else g.rect(bx + 2, by + 1, 2, 2, c);
   }
-  g.rect(Math.round(x) - 13, Math.round(y) + 4, 26, 7, 'rgba(0,0,0,0.6)');
-  g.text(t.callsign, Math.round(x), Math.round(y) + 5, c, 'small', 'center');
+  pointLabel(g, labels, t.callsign, x, y, 4, c, LABEL_TEAM);
 }
 
 export interface PanelLine {
@@ -122,8 +122,8 @@ export interface SectorPage {
   ownShots?: MapShot[];
   /** In place of the troop legend (the replay's marks). */
   legend?: LegendItem[];
-  /** Drawn over the map before the helicopter (the replay's track and marks). */
-  overlay?: (g: Gfx, v: MapView) => void;
+  /** Drawn over the map before the helicopter (the replay's track and marks); its labels go in `labels`. */
+  overlay?: (g: Gfx, v: MapView, labels: MapLabels) => void;
 }
 
 export interface MapWing {
@@ -139,7 +139,7 @@ export interface LegendItem {
 }
 
 /** Objective markers: a flashing box with its name, white once achieved. */
-export function drawObjectives(g: Gfx, v: MapView, objectives: MapObjective[], clock: number) {
+export function drawObjectives(g: Gfx, v: MapView, objectives: MapObjective[], clock: number, labels?: MapLabels) {
   const blink = Math.floor(clock * 2) % 2 === 0;
   for (const o of objectives) {
     const [x, y] = toScreen(v, o.x, o.z);
@@ -149,8 +149,7 @@ export function drawObjectives(g: Gfx, v: MapView, objectives: MapObjective[], c
       g.frame(bx - 1, by - 1, 12, 10, PAL.black);
       g.frame(bx, by, 10, 8, c);
     }
-    g.rect(Math.round(x) - 7, Math.round(y) + 5, 14, 7, 'rgba(0,0,0,0.6)');
-    g.text(o.name, Math.round(x), Math.round(y) + 6, c, 'small', 'center');
+    pointLabel(g, labels, o.name, x, y, 5, c, LABEL_OBJECTIVE);
   }
 }
 
@@ -193,12 +192,18 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     g.rect(v.x, Math.round(gy), v.w, 1, 'rgba(0,0,40,0.28)');
   }
   drawGridBars(g, v);
-  drawBaseLabels(g, p.world, v);
-  if (p.world.front !== undefined) drawFront(g, v, p.world.front);
+  // every label is placed at the end, clear of the others and of the markers
+  const labels = new MapLabels(v);
+  drawBaseLabels(g, p.world, v, labels);
+  if (p.world.front !== undefined) drawFront(g, v, p.world.front, labels);
   drawTroops(g, v, p.troops, p.clock, 0.75);
-  drawObjectives(g, v, p.objectives, p.clock);
-  // over the objective labels: the team is often close to the primary
-  if (p.team) drawTeam(g, v, p.team, p.clock);
+  for (const t of p.troops) {
+    const [tx, ty] = toScreen(v, t.x, t.z);
+    labels.mark(tx, ty, t.symbols.length * 4.5 + 1, 5, COST_TROOP);
+  }
+  drawObjectives(g, v, p.objectives, p.clock, labels);
+  if (p.team) drawTeam(g, v, p.team, p.clock, labels);
+  if (p.markHome) labels.mark(...toScreen(v, p.world.home.x, p.world.home.z), 10, 10);
   const blink = Math.floor(p.clock * 3) % 2 === 0;
   if (p.markHome && blink) {
     const [hx, hy] = toScreen(v, p.world.home.x, p.world.home.z);
@@ -210,7 +215,8 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     drawCross(g, ix + 0.5, iy + 0.5, 4, PAL.black);
     drawCross(g, ix, iy, 4, PAL.red);
   }
-  p.overlay?.(g, v);
+  p.overlay?.(g, v, labels);
+  labels.draw(g);
   if (p.wing) {
     const [wx, wy] = toScreen(v, p.wing.x, p.wing.z);
     if (p.wing.lost) drawCross(g, wx, wy, 3, '#70b0ff');
@@ -273,7 +279,7 @@ function drawPanel(g: Gfx, p: SectorPage) {
 }
 
 /** The front line (front.ts): a red dashed line across the map, the enemy north of it. */
-export function drawFront(g: Gfx, v: MapView, z: number) {
+export function drawFront(g: Gfx, v: MapView, z: number, labels?: MapLabels) {
   const [, y] = toScreen(v, 0, z);
   if (y < v.y || y > v.y + v.h) return;
   const ctx = g.ctx;
@@ -282,7 +288,13 @@ export function drawFront(g: Gfx, v: MapView, z: number) {
   g.line(v.x, y + 0.6, v.x + v.w, y + 0.6, 'rgba(0,0,0,0.6)', 1);
   g.line(v.x, y, v.x + v.w, y, '#ff4040', 1);
   ctx.restore();
-  g.text('FRONT', v.x + 2, y - 6, '#ff6060', 'small');
+  // over the line at the left, or wherever along it is free
+  const w = textWidth('FRONT', 'small') + 2;
+  const over = Math.round(y - 8), under = Math.round(y + 2);
+  const xs = [v.x + 1, v.x + v.w - w - 1, Math.round(v.x + v.w / 2 - w / 2), Math.round(v.x + v.w / 4 - w / 2), Math.round(v.x + (v.w * 3) / 4 - w / 2)];
+  const spots = [...xs.map((x): [number, number] => [x, over]), ...xs.map((x): [number, number] => [x, under])];
+  if (labels) labels.ask('FRONT', '#ff6060', spots, LABEL_FRONT);
+  else g.text('FRONT', v.x + 2, y - 6, '#ff6060', 'small');
 }
 
 /** The usual top lines for an objective pair. */

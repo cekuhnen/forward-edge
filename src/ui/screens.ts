@@ -32,10 +32,10 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
     // enemy helicopters HQ reports (flash traffic)
-    overlay: route || search || air.length ? (gg, v) => {
+    overlay: route || search || air.length ? (gg, v, labels) => {
       if (route) drawRoute(gg, v, route);
-      if (search) drawSearch(gg, v, search);
-      drawEnemyAir(gg, v, air, clock);
+      if (search) drawSearch(gg, v, search, labels);
+      drawEnemyAir(gg, v, air, clock, labels);
     } : undefined,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },

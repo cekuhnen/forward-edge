@@ -3,6 +3,7 @@ import { PAL } from '../render/palette';
 import { woodsOf, type World, type XZ } from '../sim/terrain';
 import type { Unit, UnitKind } from '../sim/units';
 import type { Gfx } from './gfx';
+import { textWidth } from './font';
 
 export interface MapView {
   /** Screen rectangle. */
@@ -167,15 +168,121 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
   });
 }
 
-/** Forward bases named by their last word (ALPHA, BRAVO) under the pad. */
-export function drawBaseLabels(g: Gfx, world: World, v: MapView) {
+/** Forward bases named by their last word (ALPHA, BRAVO) under the pad, or beside it when that spot is taken. */
+export function drawBaseLabels(g: Gfx, world: World, v: MapView, labels?: MapLabels) {
   for (const b of world.bases) {
     if (!b.forward) continue;
     const [x, y] = toScreen(v, b.x, b.z);
-    const name = b.name.split(' ').pop() ?? '';
-    g.rect(Math.round(x) - name.length * 2 - 1, Math.round(y) + 4, name.length * 4 + 2, 7, 'rgba(0,0,0,0.6)');
-    g.text(name, Math.round(x), Math.round(y) + 5, PAL.white, 'small', 'center');
+    pointLabel(g, labels, b.name.split(' ').pop() ?? '', x, y, 4, PAL.white, LABEL_BASE);
   }
+}
+
+// ---------------------------------------------------------------- labels
+
+interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A label waiting to be placed: its text, colour and the spots it may take, best first (top-left corners). */
+interface LabelAsk {
+  text: string;
+  color: string;
+  w: number;
+  spots: [number, number][];
+  rank: number;
+  order: number;
+}
+
+/** How hard a label holds its first spot: objectives first, then the team, the enemy's helicopters, bases, the front. */
+export const LABEL_OBJECTIVE = 0;
+export const LABEL_TEAM = 1;
+export const LABEL_AIR = 2;
+export const LABEL_BASE = 3;
+export const LABEL_FRONT = 4;
+
+/** A label's height with its dark backing. */
+const LABEL_H = 7;
+/** What overlapping costs: another label most, a marker less, a troop symbol least. */
+const COST_LABEL = 4;
+const COST_MARK = 2;
+export const COST_TROOP = 0.6;
+
+/**
+ * The labels of one map page, kept off each other and off the markers. Markers are noted
+ * as they are drawn and labels asked for; `draw` then places the labels in rank order,
+ * each in whichever of its spots overlaps least (the earlier spot on a tie), and draws
+ * them all over the markers.
+ */
+export class MapLabels {
+  private marks: (LabelBox & { cost: number })[] = [];
+  private asks: LabelAsk[] = [];
+
+  constructor(private v: MapView) {}
+
+  /** Keep labels off a marker centred on (x, y). */
+  mark(x: number, y: number, w: number, h: number, cost = COST_MARK) {
+    this.marks.push({ x: x - w / 2, y: y - h / 2, w, h, cost });
+  }
+
+  ask(text: string, color: string, spots: [number, number][], rank: number) {
+    this.asks.push({ text, color, w: textWidth(text, 'small') + 2, spots, rank, order: this.asks.length });
+  }
+
+  /** Where each label goes, in the order asked: the top-left of its backing. */
+  place(): [number, number][] {
+    const v = this.v;
+    const taken = [...this.marks];
+    const out: [number, number][] = [];
+    for (const a of [...this.asks].sort((p, q) => p.rank - q.rank || p.order - q.order)) {
+      let best = a.spots[0], least = Infinity;
+      a.spots.forEach(([x, y], i) => {
+        // a little for each step down the list, so a free first spot always wins
+        let cost = i * 0.25;
+        cost += 50 * (Math.max(0, v.x - x) + Math.max(0, x + a.w - v.x - v.w) + Math.max(0, v.y - y) + Math.max(0, y + LABEL_H - v.y - v.h));
+        for (const t of taken) {
+          const ox = Math.min(x + a.w, t.x + t.w) - Math.max(x, t.x);
+          const oy = Math.min(y + LABEL_H, t.y + t.h) - Math.max(y, t.y);
+          if (ox > 0 && oy > 0) cost += ox * oy * t.cost;
+        }
+        if (cost < least) [least, best] = [cost, [x, y]];
+      });
+      taken.push({ x: best[0], y: best[1], w: a.w, h: LABEL_H, cost: COST_LABEL });
+      out[a.order] = best;
+    }
+    return out;
+  }
+
+  /** Place and draw every label asked for, then start afresh. */
+  draw(g: Gfx) {
+    this.place().forEach(([x, y], i) => drawLabel(g, this.asks[i].text, x, y, this.asks[i].w, this.asks[i].color));
+    this.asks = [];
+  }
+}
+
+function drawLabel(g: Gfx, text: string, x: number, y: number, w: number, color: string) {
+  g.rect(x, y, w, LABEL_H, 'rgba(0,0,0,0.6)');
+  g.text(text, x + w / 2, y + 1, color, 'small', 'center');
+}
+
+/** The spots round a marker `r` pixels out from its centre: under it, over it, right, left, then the corners. */
+export function spotsAround(text: string, x: number, y: number, r: number): [number, number][] {
+  const w = textWidth(text, 'small') + 2;
+  const cx = Math.round(x - w / 2), mx = Math.round(y - LABEL_H / 2);
+  const below = Math.round(y + r), above = Math.round(y - r - LABEL_H);
+  const right = Math.round(x + r + 1), left = Math.round(x - r - 1 - w);
+  return [[cx, below], [cx, above], [right, mx], [left, mx], [right, below], [right, above], [left, below], [left, above]];
+}
+
+/** A label for a marker at (x, y): placed with the others when `labels` is given, otherwise straight under it. */
+export function pointLabel(g: Gfx, labels: MapLabels | undefined, text: string, x: number, y: number, r: number, color: string, rank: number) {
+  const spots = spotsAround(text, x, y, r);
+  if (labels) {
+    labels.ask(text, color, spots, rank);
+    labels.mark(x, y, r * 2, r * 2);
+  } else drawLabel(g, text, spots[0][0], spots[0][1], textWidth(text, 'small') + 2, color);
 }
 
 /**
@@ -319,7 +426,7 @@ export function airFrom(units: Unit[], ids: number[]): MapAir[] {
 const AIR_MERGE = 10;
 
 /** HQ's enemy helicopters: the sprite in the enemy's gold over a dark shadow, its type under it; a pair flying together as one, "2 HIPS". */
-export function drawEnemyAir(g: Gfx, v: MapView, air: MapAir[], clock: number) {
+export function drawEnemyAir(g: Gfx, v: MapView, air: MapAir[], clock: number, labels?: MapLabels) {
   const marks: { x: number; y: number; heading: number; kind: MapAir['kind']; n: number }[] = [];
   for (const a of air) {
     const [x, y] = toScreen(v, a.x, a.z);
@@ -335,7 +442,7 @@ export function drawEnemyAir(g: Gfx, v: MapView, air: MapAir[], clock: number) {
     drawHeliSprite(g, m.x + 0.6, m.y + 0.6, m.heading, PAL.black, len, clock);
     drawHeliSprite(g, m.x, m.y, m.heading, TROOP_GOLD, len, clock);
     const name = m.kind === 'hip' ? 'HIP' : 'HIND';
-    g.text(m.n > 1 ? `${m.n} ${name}S` : name, Math.round(m.x), Math.round(m.y) + 5, TROOP_GOLD, 'small', 'center');
+    pointLabel(g, labels, m.n > 1 ? `${m.n} ${name}S` : name, m.x, m.y, 5, TROOP_GOLD, LABEL_AIR);
   }
 }
 
@@ -350,7 +457,7 @@ export interface MapSearch {
 const SEARCH_AMBER = '#ffb020';
 
 /** Search and destroy: the circle, amber and dashed over a dark one, lightly filled, with RAIDERS and its age. */
-export function drawSearch(g: Gfx, v: MapView, s: MapSearch) {
+export function drawSearch(g: Gfx, v: MapView, s: MapSearch, labels?: MapLabels) {
   const [x, y] = toScreen(v, s.x, s.z);
   const r = s.r / v.scale;
   const ctx = g.ctx;
@@ -359,7 +466,12 @@ export function drawSearch(g: Gfx, v: MapView, s: MapSearch) {
   ctx.setLineDash([3, 2]);
   g.circle(x, y, r, undefined, SEARCH_AMBER, 1);
   ctx.restore();
-  g.text(`RAIDERS ${Math.floor(s.age)}S`, x, y - r / PIXEL_ASPECT - 6, SEARCH_AMBER, 'small', 'center');
+  // over the circle, or under it when something is there
+  const text = `RAIDERS ${Math.floor(s.age)}S`;
+  const w = textWidth(text, 'small') + 2;
+  const above: [number, number] = [Math.round(x - w / 2), Math.round(y - r / PIXEL_ASPECT - 7)];
+  if (labels) labels.ask(text, SEARCH_AMBER, [above, [above[0], Math.round(y + r / PIXEL_ASPECT + 1)]], LABEL_AIR);
+  else drawLabel(g, text, above[0], above[1], w, SEARCH_AMBER);
 }
 
 /** One symbol about 5 pixels across, centred on (x, y). */

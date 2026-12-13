@@ -102,14 +102,21 @@ export class ChoiceScreen extends Menu {
     // the missions, one card each
     const x = 174, w = W - x - 4;
     let cy = 21;
+    // (coloured words draw a little wider than wrapping counts: a margin)
+    const tw = w - 24;
+    const sizes = offers.map((o) => ({
+      titleH: g.rich(o.title, 0, -100, tw, P.ink, PAPER_COLORS, 'bold'),
+      stakeH: g.rich(o.stake, 0, -100, tw, P.ink, PAPER_COLORS, 'small', 7),
+    }));
+    // the stake starts at 15 + titleH, with a few pixels under it before the edge; when
+    // three long cards would run into the key line, only the chosen one keeps its stake
+    const full = sizes.reduce((a, s) => a + 15 + s.titleH + s.stakeH + 4 + 3, 0);
+    const tight = full > H - 12 - cy;
     offers.forEach((o, i) => {
       const on = i === this.pick;
-      // (coloured words draw a little wider than wrapping counts: a margin)
-      const tw = w - 24;
-      const titleH = g.rich(o.title, 0, -100, tw, P.ink, PAPER_COLORS, 'bold');
-      const stakeH = g.rich(o.stake, 0, -100, tw, P.ink, PAPER_COLORS, 'small', 7);
-      // the stake starts at 15 + titleH; a few pixels under it before the edge
-      const h = 15 + titleH + stakeH + 4;
+      const { titleH, stakeH } = sizes[i];
+      const stake = on || !tight;
+      const h = 15 + titleH + (stake ? stakeH + 4 : 1);
       const box = { x, y: cy, w, h };
       g.rect(box.x, box.y, box.w, box.h, on ? '#e8ecff' : P.bg);
       g.frame(box.x, box.y, box.w, box.h, on ? P.blue : '#c0c0c0', on ? 1.5 : 1);
@@ -117,7 +124,7 @@ export class ChoiceScreen extends Menu {
       g.text(String(i + 1), x + 8, cy + 5, P.bg, 'small', 'center');
       g.text(KIND_NAME[o.kind], x + 16, cy + 5, on ? P.blue : P.text, 'small');
       g.rich(o.title, x + 16, cy + 13, tw, on ? P.ink : P.text, PAPER_COLORS, 'bold');
-      g.rich(o.stake, x + 16, cy + 15 + titleH, tw, P.text, PAPER_COLORS, 'small', 7);
+      if (stake) g.rich(o.stake, x + 16, cy + 15 + titleH, tw, P.text, PAPER_COLORS, 'small', 7);
       this.hits.add(box, () => (on ? this.fly() : (this.pick = i)));
       cy += h + 3;
     });
