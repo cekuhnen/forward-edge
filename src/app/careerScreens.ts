@@ -296,7 +296,7 @@ export class RealityScreen extends Menu {
       {
         title: 'ENEMY REACTIONS', options: ['Smoke & scatter', 'None'], sel: s.enemyReactions ? 0 : 1, set: (i) => (s.enemyReactions = i === 0),
         notes: [
-          'Hit, armour {red:pops smoke} to blind you, the rest {red:scatter}, guns {red:search your way}. Spotted: {red:shells, then a Hind}.',
+          'Hit, armour {red:may pop smoke} to blind you, the rest {red:scatter}, guns {red:search your way}. Spotted: {red:shells, then a Hind}.',
           'Targets stay where they are and never hide in smoke.',
         ],
       },

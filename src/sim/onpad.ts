@@ -177,6 +177,7 @@ function settle(c: Combat, world: World) {
   c.alerted = [];
   world.smoke = [];
   c.react.smoke = [];
+  if (c.react.pendingSmoke) c.react.pendingSmoke = [];
 }
 
 /** Survivors of the groups you hit drive off to new cover, out of sight of where they last saw you. */

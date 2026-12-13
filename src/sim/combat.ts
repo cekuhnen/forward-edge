@@ -1187,7 +1187,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     if (hit) {
       blast(c, 'spark', hit.p);
       damage(c, hit.u, 'round', 1);
-      if (hit.u.enemy) alarmGroup(c, world, hit.u.group);
+      if (hit.u.enemy) alarmGroup(c, world, hit.u.group, hit.p);
       continue;
     }
     // the canopy stops a round or a missile as the ground does

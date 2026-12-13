@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, eyePos, lineOfSight, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { alarmAt, alarmGroup, inSearchCone, SEARCH_TIME } from './react';
+import { alarmAt, alarmGroup, inSearchCone, SEARCH_TIME, SMOKE_DELAY } from './react';
 import { SMOKE_GROW, SMOKE_LIFE, smokeBlocks, smokeDensity, stepSmoke, type SmokeCloud } from './smoke';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
@@ -66,10 +66,15 @@ describe('smoke clouds', () => {
 });
 
 describe('enemy reactions', () => {
-  it('a burst near a group makes its tanks pop smoke toward the shooter; a group far off stays calm', () => {
+  it('a burst near a group makes its tanks pop smoke toward the shooter after a moment; a group far off stays calm', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['tank', 0, -1500, 0], ['tank', 30, -1500, 0], ['tank', 0, -3000, 1]]);
+    c.rand = () => 0; // smoke for sure, from two
     alarmAt(c, world, [0, 0, -1520]);
+    expect(world.smoke ?? []).toHaveLength(0); // the crews are still reacting
+    run(c, h, world, SMOKE_DELAY[0] - 0.1);
+    expect(world.smoke ?? []).toHaveLength(0);
+    run(c, h, world, SMOKE_DELAY[1] - SMOKE_DELAY[0] + 0.2);
     expect(world.smoke).toHaveLength(2);
     // in front of the tanks, toward the helicopter (south, +z)
     for (const s of world.smoke!) expect(s.z).toBeGreaterThan(-1500);
@@ -81,11 +86,51 @@ describe('enemy reactions', () => {
     expect(lineOfSight(world, eyePos(h), [c.units[0].x, c.units[0].y + 1.4, c.units[0].z])).toBe(false);
   });
 
+  it('only the one or two vehicles nearest the hit smoke, not the whole group', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -1500], ['tank', 60, -1500], ['bmp', 120, -1500], ['bmp', 180, -1500], ['truck', 200, -1520]]);
+    c.rand = () => 0;
+    alarmGroup(c, world, 0, [190, 0, -1500]);
+    run(c, h, world, SMOKE_DELAY[1] + 0.2);
+    expect(world.smoke).toHaveLength(2);
+    expect([...c.react.salvosUsed.keys()].sort()).toEqual([2, 3]);
+  });
+
+  it('sometimes they do not smoke at all', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -1500]]);
+    c.rand = () => 0.99;
+    alarmGroup(c, world, 0);
+    run(c, h, world, SMOKE_DELAY[1] + 0.2);
+    expect(world.smoke ?? []).toHaveLength(0);
+  });
+
+  it('a vehicle killed before its crew reacts fires no smoke', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -1500]]);
+    c.rand = () => 0;
+    alarmGroup(c, world, 0);
+    c.units[0].alive = false;
+    run(c, h, world, SMOKE_DELAY[1] + 0.2);
+    expect(world.smoke ?? []).toHaveLength(0);
+  });
+
+  it('trucks carry no smoke', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -1500], ['truck', 20, -1500]]);
+    c.rand = () => 0;
+    alarmGroup(c, world, 0);
+    run(c, h, world, SMOKE_DELAY[1] + 0.2);
+    expect(world.smoke ?? []).toHaveLength(0);
+  });
+
   it('each vehicle has two salvos, and one alarm fires one', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['tank', 0, -1500]]);
+    c.rand = () => 0;
     alarmGroup(c, world, 0);
     alarmGroup(c, world, 0); // still alarmed: no second salvo yet
+    run(c, h, world, SMOKE_DELAY[1] + 0.2);
     expect(world.smoke).toHaveLength(1);
     run(c, h, world, SEARCH_TIME + 1);
     alarmGroup(c, world, 0);

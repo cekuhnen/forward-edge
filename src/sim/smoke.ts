@@ -1,6 +1,6 @@
 // Smoke screens: what a tank or an APC fires from its grenade launchers when the vehicle
 // next to it is hit. A cloud stands on the ground, grows for a few seconds, drifts with the
-// wind and thins away after about half a minute. While it is thick it blocks every line of
+// wind and thins away after about twenty seconds. While it is thick it blocks every line of
 // sight through it: your TADS and laser, the ground team's and the scout's eyes, and the
 // enemy's own eyes and guns.
 //
@@ -25,7 +25,7 @@ export const SMOKE_RADIUS = 24;
 export const SMOKE_HEIGHT = 18;
 /** Seconds to grow to full size, to live, and to thin away at the end. */
 export const SMOKE_GROW = 3;
-export const SMOKE_LIFE = 35;
+export const SMOKE_LIFE = 20;
 export const SMOKE_FADE = 5;
 /** Thick enough to see nothing through. */
 const OPAQUE = 0.5;

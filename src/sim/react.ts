@@ -4,9 +4,12 @@
 // warning receivers, so crews react to a hit or a missile bursting near them, not to the laser.
 //
 // When a unit of a group is hit, or a missile or rocket bursts within ALARM_RANGE of one:
-// - Smoke: each tank and BMP fires a salvo (two each) that makes a cloud about 40 m in front of
-//   it, toward where they think the shot came from (smoke.ts). Thick smoke blocks every line of
-//   sight, so your lock on a target behind it is lost and a Realistic Hellfire loses the spot.
+// - Smoke, sometimes: by SMOKE_CHANCE (higher for the better-drilled enemy lines) one or two of
+//   the group's tanks and BMPs, the ones nearest the hit, fire a salvo (two each) after a crew
+//   reaction of SMOKE_DELAY. It makes a cloud about 25 m in front of the vehicle, toward where they
+//   think the shot came from (smoke.ts): a screen for that vehicle, not a wall for the group.
+//   Thick smoke blocks every line of sight, so your lock on a target behind it is lost and a
+//   Realistic Hellfire loses the spot. Trucks and the rest carry no launchers.
 // - Scatter: vehicles and infantry drive to cover nearby, out of sight of where they think the
 //   shot came from (behind a rise, in a wood) or else away from it; they wait there, then go back.
 // - Search: the group's air defence looks hard toward where the shot came from for SEARCH_TIME:
@@ -29,6 +32,7 @@
 import { lineOfSight, type Combat } from './combat';
 import { stepSmoke, type SmokeCloud } from './smoke';
 import { onLowland, terrainHeight, type World } from './terrain';
+import type { EnemyLine } from './mission';
 import type { Unit, UnitKind } from './units';
 import type { Vec3 } from './vec';
 
@@ -65,7 +69,13 @@ export const SEARCH_TIME = 30;
 /** Their guess of the shooter's position is off by about this much, metres. */
 const GUESS_ERROR = 250;
 /** Smoke is fired this far in front of the vehicle, toward the shooter. */
-const SMOKE_AHEAD = 40;
+const SMOKE_AHEAD = 25;
+/** Chance a group's alarm has any of its vehicles pop smoke, by enemy line. */
+export const SMOKE_CHANCE: Record<EnemyLine, number> = { 1: 0.3, 2: 0.4, 3: 0.55 };
+/** Chance two vehicles smoke rather than one, when two can. */
+const SMOKE_TWO = 0.35;
+/** Seconds from the alarm until the salvo goes off: the crew reacting. */
+export const SMOKE_DELAY: [number, number] = [2, 4];
 /** Salvos of smoke each vehicle that carries launchers has. */
 const SALVOS = 2;
 const CARRIES_SMOKE: ReadonlySet<UnitKind> = new Set(['tank', 'bmp']);
@@ -113,8 +123,10 @@ export function createReactions() {
     jamFixAt: new Map<number, number>(),
     /** Units driving to cover, waiting there or driving back, by unit id. */
     moves: new Map<number, UnitMove>(),
-    /** Smoke salvos fired, by unit id. */
+    /** Smoke salvos fired or about to be, by unit id. */
     salvosUsed: new Map<number, number>(),
+    /** Salvos the crews are about to fire: unit id, combat time it goes off, toward where. */
+    pendingSmoke: [] as { id: number; at: number; from: Vec3 }[],
     /** The helicopter's eye, kept up to date each step: what the enemy guesses from. */
     shooter: [0, 0, 0] as Vec3,
     wind: [0, 0] as [number, number],
@@ -134,11 +146,11 @@ export function alarmAt(c: Combat, world: World, at: Vec3) {
     if (!u.alive || !u.enemy || u.air || u.post) continue;
     if (Math.hypot(u.x - at[0], u.z - at[2]) < ALARM_RANGE) hit.add(u.group);
   }
-  for (const g of hit) alarmGroup(c, world, g);
+  for (const g of hit) alarmGroup(c, world, g, at);
 }
 
-/** A unit of this group was hit: smoke, scatter, search. */
-export function alarmGroup(c: Combat, world: World, group: number) {
+/** A unit of this group was hit, or a burst near it at `at`: smoke (sometimes), scatter, search. */
+export function alarmGroup(c: Combat, world: World, group: number, at?: Vec3) {
   const r = c.react;
   if (!r.on) return;
   const now = c.time;
@@ -153,20 +165,22 @@ export function alarmGroup(c: Combat, world: World, group: number) {
   r.groups.set(group, { until: now + SEARCH_TIME, from });
   c.alerted[group] = Math.max(c.alerted[group] ?? -99, now + SEARCH_TIME);
 
-  let smoked = false;
-  let moved = false;
-  for (const u of c.units) {
-    if (u.group !== group || !u.alive || !u.enemy || u.air || u.post) continue;
-    const used = r.salvosUsed.get(u.id) ?? 0;
-    if (CARRIES_SMOKE.has(u.kind) && used < SALVOS) {
-      r.salvosUsed.set(u.id, used + 1);
-      smoked = true;
-      const dx = from[0] - u.x, dz = from[2] - u.z;
-      const d = Math.hypot(dx, dz) || 1;
-      const sx = u.x + (dx / d) * SMOKE_AHEAD, sz = u.z + (dz / d) * SMOKE_AHEAD;
-      world.smoke = world.smoke ?? [];
-      world.smoke.push({ x: sx, y: terrainHeight(world, sx, sz), z: sz, age: 0 });
+  // smoke, sometimes: the one or two launcher vehicles nearest the hit, after the crew reacts
+  const members = c.units.filter((u) => u.group === group && u.alive && u.enemy && !u.air && !u.post);
+  if (c.rand() < SMOKE_CHANCE[c.line]) {
+    const centre = at ?? [members.reduce((s, u) => s + u.x, 0) / (members.length || 1), 0, members.reduce((s, u) => s + u.z, 0) / (members.length || 1)];
+    const can = members
+      .filter((u) => CARRIES_SMOKE.has(u.kind) && (r.salvosUsed.get(u.id) ?? 0) < SALVOS)
+      .sort((a, b) => Math.hypot(a.x - centre[0], a.z - centre[2]) - Math.hypot(b.x - centre[0], b.z - centre[2]));
+    const n = Math.min(can.length, c.rand() < SMOKE_TWO ? 2 : 1);
+    for (const u of can.slice(0, n)) {
+      r.salvosUsed.set(u.id, (r.salvosUsed.get(u.id) ?? 0) + 1);
+      r.pendingSmoke.push({ id: u.id, at: now + SMOKE_DELAY[0] + c.rand() * (SMOKE_DELAY[1] - SMOKE_DELAY[0]), from });
     }
+  }
+
+  let moved = false;
+  for (const u of members) {
     if (MOVES[u.kind] && !r.moves.has(u.id)) {
       const to = pickCover(c, world, u, from);
       if (to) {
@@ -175,10 +189,44 @@ export function alarmGroup(c: Combat, world: World, group: number) {
       }
     }
   }
-  if ((smoked || moved) && now - r.calledAt > 8 && now - c.alertAt > 2) {
-    r.calledAt = now;
-    c.alert = smoked ? "THEY'RE POPPING SMOKE" : "THEY'RE MOVING";
-    c.alertAt = now;
+  if (moved) call(c, "THEY'RE MOVING");
+}
+
+/** A smoke or moving radio call, unless one went out lately. */
+function call(c: Combat, text: string) {
+  const r = c.react;
+  if (c.time - r.calledAt > 8 && c.time - c.alertAt > 2) {
+    r.calledAt = c.time;
+    c.alert = text;
+    c.alertAt = c.time;
+  }
+}
+
+/** Fire the salvos whose crews have reacted; a vehicle killed meanwhile fires none. */
+function fireSmoke(c: Combat, world: World) {
+  const r = c.react;
+  if (!r.pendingSmoke.length) return;
+  const wait: typeof r.pendingSmoke = [];
+  let fired = false;
+  for (const p of r.pendingSmoke) {
+    if (p.at > c.time) {
+      wait.push(p);
+      continue;
+    }
+    const u = c.units[p.id];
+    if (!u?.alive) continue;
+    const dx = p.from[0] - u.x, dz = p.from[2] - u.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const sx = u.x + (dx / d) * SMOKE_AHEAD, sz = u.z + (dz / d) * SMOKE_AHEAD;
+    world.smoke = world.smoke ?? [];
+    world.smoke.push({ x: sx, y: terrainHeight(world, sx, sz), z: sz, age: 0 });
+    fired = true;
+  }
+  r.pendingSmoke = wait;
+  if (fired) {
+    // the smoke call outranks a "moving" call just made
+    if (c.alert === "THEY'RE MOVING") r.calledAt = -99;
+    call(c, "THEY'RE POPPING SMOKE");
   }
 }
 
@@ -217,6 +265,7 @@ export function pickCover(c: Combat, world: World, u: Unit, from: Vec3): [number
 /** Smoke drifts and thins; units drive to cover, wait, and drive back; alarms run out. */
 export function stepReactions(c: Combat, world: World, dt: number) {
   const r = c.react;
+  fireSmoke(c, world);
   if (world.smoke?.length) world.smoke = stepSmoke(world.smoke, r.wind[0], r.wind[1], dt);
   r.smoke = world.smoke ?? [];
   for (const [g, gr] of r.groups) if (gr.until <= c.time) r.groups.delete(g);

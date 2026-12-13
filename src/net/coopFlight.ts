@@ -133,7 +133,7 @@ export class CoopFlight {
           const u = this.c.units[id];
           if (!u?.alive) continue;
           damage(this.c, u, kind, f, 'mate');
-          if (u.enemy) alarmGroup(this.c, this.world, u.group);
+          if (u.enemy) alarmGroup(this.c, this.world, u.group, [u.x, u.y, u.z]);
           if (!u.alive) this.killCall(u);
         }
       }
