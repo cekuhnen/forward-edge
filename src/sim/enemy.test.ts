@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
-import { applyDamage, createDamage, engineWorks, hitHeli, SYS } from './damage';
+import { applyDamage, createDamage, DAMAGED_ENGINE_POWER, engineWorks, hitHeli, SYS } from './damage';
 import { createThreatStates, decoyMissiles, SKILL, heliCentre, stepEnemies, visualRange, type EnemyMissile } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { rng } from './math';
@@ -408,14 +408,19 @@ describe('damage', () => {
     expect(h.engOn).toEqual([false, false]);
   });
 
-  it('a damaged engine shuts down', () => {
+  it('a damaged engine runs at reduced power; a destroyed one shuts down', () => {
     const d = createDamage();
     d.systems[SYS.portEngine] = 1;
-    expect(engineWorks(d, 0)).toBe(false);
-    expect(engineWorks(d, 1)).toBe(true);
+    expect(engineWorks(d, 0)).toBe(true);
     const h = createFlyingHeli(0, 0, 0, 100);
     applyDamage(d, h, 0, DT);
+    expect(h.engOn).toEqual([true, true]);
+    expect(h.engCap).toEqual([DAMAGED_ENGINE_POWER, 1]);
+    d.systems[SYS.portEngine] = 2;
+    expect(engineWorks(d, 0)).toBe(false);
+    applyDamage(d, h, 0, DT);
     expect(h.engOn).toEqual([false, true]);
+    expect(h.engCap).toEqual([0, 1]);
   });
 
   it('losing the main rotor in the air is fatal', () => {

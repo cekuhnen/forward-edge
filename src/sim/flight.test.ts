@@ -567,3 +567,46 @@ describe('slow banked turn (realistic)', () => {
     expect(Math.abs(Math.atan2(ur, uf))).toBeLessThan(15 * DEG);
   });
 });
+
+describe('engine out or damaged', () => {
+  const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'tap' };
+  /** Fully loaded, flying, with engine 2 off or held to `cap` of its power. */
+  const crippled = (kt: number, cap: number) => {
+    const h = createFlyingHeli(0, 0, 0, 300 * FT, kt);
+    if (cap === 0) h.engOn[1] = false;
+    else h.engCap[1] = cap;
+    return h;
+  };
+  const climbAt = (h: Heli, s: FlightSettings, lever: number, pitchDeg = 0) => {
+    run(h, 20, hold(pitchDeg, 0, lever), env(), s);
+    return h.vy / FPM;
+  };
+  const topSpeed = (h: Heli) => {
+    // nose hard down at the hover lever: the speed it settles at
+    run(h, 90, (x) => ({ ...hold(-25, 0)(x), collective: 0.81 - x.lever }), env(), EASY);
+    return airspeedKt(h, env());
+  };
+
+  it('easy: on one engine more lever is always more climb, and full lever still climbs', () => {
+    const rates = [0.85, 0.9, 0.95, 1].map((l) => climbAt(crippled(0, 0), EASY, l));
+    for (let i = 1; i < rates.length; i++) expect(rates[i]).toBeGreaterThanOrEqual(rates[i - 1] - 1);
+    expect(rates[3]).toBeGreaterThan(1000);
+    // but not as hard as on two
+    expect(rates[3]).toBeLessThan(climbAt(createFlyingHeli(0, 0, 0, 300 * FT), EASY, 1) - 500);
+  });
+
+  it('easy: on one engine the craft flies slower, on a damaged one a little slower', () => {
+    const two = topSpeed(createFlyingHeli(0, 0, 0, 300 * FT, 60));
+    const damaged = topSpeed(crippled(60, 0.5));
+    const one = topSpeed(crippled(60, 0));
+    expect(damaged).toBeLessThan(two - 5);
+    expect(one).toBeLessThan(damaged - 5);
+    expect(one).toBeGreaterThan(two * 0.6);
+  });
+
+  it('realistic: a damaged engine still helps, so at cruise speed the craft climbs better than on one', () => {
+    const damaged = climbAt(crippled(60, 0.5), REAL, 1, -60 / 12.5);
+    const one = climbAt(crippled(60, 0), REAL, 1, -60 / 12.5);
+    expect(damaged).toBeGreaterThan(one + 200);
+  });
+});

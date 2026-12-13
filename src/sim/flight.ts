@@ -82,6 +82,8 @@ export interface Heli {
   coll: number; // collective actually applied (lags the lever)
   engOn: [boolean, boolean];
   eng: [number, number]; // engine spool 0..1
+  /** Most each engine can give, 0..1: a damaged engine still runs, at reduced power (damage.ts). */
+  engCap: [number, number];
   rotorEngaged: boolean;
   rotor: number; // rotor speed, 1 = normal
   fuel: [number, number]; // gallons, forward and aft tank
@@ -132,6 +134,13 @@ export const WEATHERVANE = 2.5;
 export const EASY_MAX_CLIMB = 2500 * FPM;
 export const EASY_MAX_SINK = 2000 * FPM;
 export const EASY_CLIMB_TAU = 0.6;
+/**
+ * Easy mode: the rotor keeps its speed whenever the engines give at least this much power, so a
+ * lone engine never makes more lever mean less lift. Losing power costs speed and climb instead.
+ */
+export const EASY_ROTOR_DEMAND = 0.3;
+/** Engine power with both engines running flat out (0.55 each). */
+export const FULL_POWER = 1.1;
 /** Skids on the ground: the most they can slow the craft, m/s², while its weight rests on them. */
 export const SKID_GRIP = G;
 /** Share of the weight the rotor carries before the skids' grip starts to fade: light on the skids, the wind can push. */
@@ -154,7 +163,7 @@ export function createHeli(x: number, z: number, heading: number, y = 0, frame?:
     x, y, z, vx: 0, vy: 0, vz: 0,
     heading, pitch: 0, roll: 0, pitchRate: 0, rollRate: 0, pedal: 0, yawRate: 0,
     lever: 0, coll: 0,
-    engOn: [false, false], eng: [0, 0], rotorEngaged: false, rotor: 0,
+    engOn: [false, false], eng: [0, 0], engCap: [1, 1], rotorEngaged: false, rotor: 0,
     fuel: [156, 218], dryLb: 20231 - 374 * FUEL_LB_PER_GAL,
     onGround: true, crashed: false, crashReason: '', crashSpeed: 0, lastLanding: null, time: 0,
     thrustRatio: 0, agl: 0,
@@ -180,6 +189,29 @@ export function createFlyingHeli(x: number, z: number, heading: number, altitude
   h.vx = Math.sin(heading) * speedKt * KT;
   h.vz = -Math.cos(heading) * speedKt * KT;
   return h;
+}
+
+/**
+ * Power the engines give the rotor: 0.55 an engine at full spool, scaled by what damage leaves
+ * it; a lone engine runs a fifth over its rating (contingency power). A one-engine airframe keeps
+ * its engine as both halves, so the worse half's limit holds for the whole engine.
+ */
+export function enginePower(h: Heli): number {
+  const single = frameOf(h.frame).engines === 1;
+  const cap = (i: 0 | 1) => (single ? Math.min(h.engCap[0], h.engCap[1]) : h.engCap[i]);
+  const running = (h.engOn[0] ? h.eng[0] * cap(0) : 0) + (h.engOn[1] ? h.eng[1] * cap(1) : 0);
+  const oneEngine = h.engOn[0] !== h.engOn[1];
+  return 0.55 * running + (oneEngine ? 0.11 * running : 0);
+}
+
+/** Share of full engine power available, 0..1. */
+export function powerShare(h: Heli): number {
+  return clamp(enginePower(h) / FULL_POWER, 0, 1);
+}
+
+/** Easy mode: the climb rate at full lever, lower with less engine power. */
+export function easyMaxClimb(h: Heli): number {
+  return EASY_MAX_CLIMB * powerShare(h);
 }
 
 export const massKg = (h: Heli) => (h.dryLb + (h.fuel[0] + h.fuel[1]) * FUEL_LB_PER_GAL) * LB;
@@ -322,10 +354,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   const inflow = Math.max(0, -ay) + 0.2 * vh;
 
   if (h.rotorEngaged) {
-    const running = (h.engOn[0] ? h.eng[0] : 0) + (h.engOn[1] ? h.eng[1] : 0);
-    const oneEngine = h.engOn[0] !== h.engOn[1];
-    const power = 0.55 * running + (oneEngine ? 0.11 * running : 0);
-    const demand = 0.15 + 0.85 * h.coll;
+    const power = enginePower(h);
+    // Realistic: more pitch on the blades asks more of the engines, and short of power the rotor
+    // droops. Easy: the rotor holds its speed on any real power (EASY_ROTOR_DEMAND)
+    const lever = 0.15 + 0.85 * h.coll;
+    const demand = s.realisticFlight ? lever : Math.min(lever, EASY_ROTOR_DEMAND);
     const target = Math.min(1, Math.cbrt(Math.max(0, power / demand)));
     h.rotor = lag(h.rotor, target, target < h.rotor ? 2.0 : 2.5, dt);
   } else {
@@ -352,14 +385,15 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // a second. Pitch and bank never change the height; they only move the craft around.
     const available = THRUST * EASY_LIFT * h.rotor * h.rotor * stall;
     const hoverColl = weight / (THRUST * EASY_LIFT);
-    const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl); // full lever = maximum climb
-    const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, EASY_MAX_CLIMB);
+    const perLever = easyMaxClimb(h) / Math.max(0.05, 1 - hoverColl); // full lever = maximum climb
+    const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, easyMaxClimb(h));
     thrust = clamp(mass * (G + (targetVy - h.vy) / EASY_CLIMB_TAU), 0, available);
   } else {
     thrust *= EASY_LIFT;
   }
 
   // --- forces ---------------------------------------------------------------
+  const easyPush = !s.realisticFlight && enginePower(h) > 0 ? powerShare(h) : 1;
   let fx: number, fy: number, fz: number;
   if (s.realisticFlight) {
     fx = thrust * ux;
@@ -368,10 +402,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // inflow: climbing reduces lift, sinking adds; this is what settles the climb rate
     if (h.rotorEngaged) fy -= HEAVE_DAMPING * Math.min(thrust, weight) * ay;
   } else {
-    // easy flight: lift is independent of attitude; tilt only drives horizontal motion
-    fx = thrust * ux;
+    // easy flight: lift is independent of attitude; tilt only drives horizontal motion, and with
+    // an engine out or damaged it drives less of it, so the craft flies slower
+    fx = thrust * ux * easyPush;
     fy = thrust;
-    fz = thrust * uz;
+    fz = thrust * uz * easyPush;
   }
   h.thrustRatio = fy / weight;
   fy -= weight;
@@ -452,7 +487,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     const turnRate = (frame.easyTurn * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.tan(frame.easyBank);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
-      const side = Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
+      const side = Math.max(0, Math.cos(h.pitch)) * thrust * easyPush * (ux * rhx + uz * rhz);
       fx -= side * rhx;
       fz -= side * rhz;
       // the track over the ground comes round with the nose, ignoring the wind: turning downwind

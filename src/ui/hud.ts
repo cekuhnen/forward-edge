@@ -118,7 +118,9 @@ export function drawHud(g: Gfx, s: HudState) {
   hudText(g, `FUEL ${fuel}%`, 8, 173, fuel < 20 ? WARN : HUD, 'small');
   const warnings: string[] = [];
   if (!h.engOn[0]) warnings.push('ENG 1 OFF');
+  else if (h.engCap[0] < 1) warnings.push('ENG 1 LOW POWER');
   if (!h.engOn[1]) warnings.push('ENG 2 OFF');
+  else if (h.engCap[1] < 1) warnings.push('ENG 2 LOW POWER');
   if (!h.rotorEngaged) warnings.push('ROTOR OFF');
   warnings.forEach((w, i) => hudText(g, w, 8, 145 + i * 7, WARN, 'small'));
 

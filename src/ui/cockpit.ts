@@ -288,9 +288,10 @@ function drawBars(g: Gfx, h: Heli) {
   const [tp, ts] = torque(h);
   bar(g, 2, tp, PAL.yellow);
   bar(g, 3, ts, PAL.yellow);
-  bar(g, 4, h.eng[0] * 0.8, h.engOn[0] ? PAL.yellow : PAL.blue);
+  // a damaged engine shows how little it can give
+  bar(g, 4, h.eng[0] * h.engCap[0] * 0.8, h.engOn[0] ? PAL.yellow : PAL.blue);
   bar(g, 5, Math.min(1, h.rotor * 0.85), h.rotorEngaged ? PAL.green : PAL.red);
-  bar(g, 6, h.eng[1] * 0.8, h.engOn[1] ? PAL.yellow : PAL.blue);
+  bar(g, 6, h.eng[1] * h.engCap[1] * 0.8, h.engOn[1] ? PAL.yellow : PAL.blue);
 }
 
 function lamp(g: Gfx, p: { x: number; y: number }, letter: string, on: boolean, jam: boolean) {

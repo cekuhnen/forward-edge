@@ -5,7 +5,7 @@
 // same controls as the pilot, so it flies in Easy and Realistic alike.
 
 import { DEG, FPM, G, KT, clamp } from './math';
-import { EASY_LIFT, EASY_MAX_CLIMB, massKg, thrustMax, type FlightSettings, type Heli } from './flight';
+import { EASY_LIFT, easyMaxClimb, massKg, thrustMax, type FlightSettings, type Heli } from './flight';
 import { frameOf } from './airframe';
 
 export interface HoverHold {
@@ -94,7 +94,7 @@ export function collectiveForClimb(vyWant: number, state: { trimLever: number },
   }
   // Easy: the lever sets the climb rate, so go straight to the lever for the wanted climb
   const hoverColl = (massKg(h) * G) / (thrustMax(h) * EASY_LIFT);
-  const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl);
+  const perLever = easyMaxClimb(h) / Math.max(0.05, 1 - hoverColl);
   const lever = clamp(hoverColl + vyWant / perLever, 0, 1);
   return clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
 }

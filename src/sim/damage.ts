@@ -1,8 +1,9 @@
 // Damage to the helicopter: fourteen systems, each OK, damaged or destroyed, shown on the
 // lamp strip in the order R O A G F W W E E F A L L R.
 //
-// Gun hits are often absorbed; a missile hit damages two or three systems. After about four
-// damaging hits the airframe loses all power and only autorotation saves it.
+// Gun hits are often absorbed; a missile hit damages two or three systems. A damaged engine
+// runs on at reduced power; a destroyed one stops. After about four damaging hits the airframe
+// loses all power and only autorotation saves it.
 
 import type { Heli } from './flight';
 
@@ -31,6 +32,8 @@ export interface Damage {
 }
 
 export const POWER_LOSS_HITS = 4;
+/** Most a damaged (not destroyed) engine can give, as a share of its full power. */
+export const DAMAGED_ENGINE_POWER = 0.5;
 /** Chance a gun hit does no harm. */
 export const ABSORB = 0.5;
 
@@ -65,9 +68,15 @@ export function hitHeli(d: Damage, kind: 'gun' | 'mg' | 'missile', rand: () => n
   return hurt;
 }
 
-/** Can this engine run? A damaged engine shuts down until repaired. */
+/** Can this engine run? A destroyed engine stops until repaired; a damaged one runs weakly. */
 export function engineWorks(d: Damage, i: 0 | 1): boolean {
-  return !d.powerLost && d.systems[i === 0 ? SYS.portEngine : SYS.stbdEngine] === 0;
+  return !d.powerLost && d.systems[i === 0 ? SYS.portEngine : SYS.stbdEngine] < 2;
+}
+
+/** Most this engine can give, 0..1: full when working, DAMAGED_ENGINE_POWER when damaged, 0 when it cannot run. */
+export function engineCap(d: Damage, i: 0 | 1): number {
+  if (!engineWorks(d, i)) return 0;
+  return d.systems[i === 0 ? SYS.portEngine : SYS.stbdEngine] === 1 ? DAMAGED_ENGINE_POWER : 1;
 }
 
 /**
@@ -75,7 +84,10 @@ export function engineWorks(d: Damage, i: 0 | 1): boolean {
  * rotor wobbles and a destroyed one spins the craft. Returns a crash reason, or null.
  */
 export function applyDamage(d: Damage, h: Heli, time: number, dt: number): string | null {
-  for (const i of [0, 1] as const) if (!engineWorks(d, i)) h.engOn[i] = false;
+  for (const i of [0, 1] as const) {
+    h.engCap[i] = engineCap(d, i);
+    if (!engineWorks(d, i)) h.engOn[i] = false;
+  }
   const tanks: [number, number][] = [[SYS.fwdFuel, 0], [SYS.aftFuel, 1]];
   for (const [sys, tank] of tanks) {
     if (d.systems[sys] === 1) h.fuel[tank] = Math.max(0, h.fuel[tank] - 0.6 * dt);
