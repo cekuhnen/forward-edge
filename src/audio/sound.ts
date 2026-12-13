@@ -19,8 +19,9 @@
 //   few variants so a burst does not sound like one sample repeated.
 // - Rockets and missiles: an ignition bang, then a crackling roar that falls in pitch and fades
 //   as the round accelerates away (Doppler). Hydras go in pairs, one from each pod.
-// - Outdoor echo: guns and bangs roll back off the hills and tree lines, a shared convolution
-//   reverb with a few early slaps and a long dull tail. At range the echo outlasts the report.
+// - Outdoor echo: no room reverb, just a few separate, dull echoes off tree lines and hills a
+//   third of a second and more after the report (a shared convolution). At range the echoes
+//   fall off more slowly than the report, so they make up more of what you hear.
 // - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
 //   report reaches you.
 //
@@ -41,7 +42,7 @@ const KT = 0.514444;
 const SOUND_SPEED = 340;
 
 /** How much of each sound goes to the outdoor echo. */
-const ECHO: Partial<Record<CombatSound, number>> = { cannon: 0.55, rocket: 0.5, hellfire: 0.5, impact: 0.55, explosion: 0.65, enemyGun: 0.5, mg: 0.5, launch: 0.45 };
+const ECHO: Partial<Record<CombatSound, number>> = { cannon: 0.55, rocket: 0.5, hellfire: 0.5, impact: 0.55, explosion: 0.65, enemyGun: 0.5, mg: 0.5, launch: 0.45, cookoff: 0.55 };
 
 /** Render one rotor revolution: `blades` pulses, each a filtered noise burst plus a low thump.
  *  `balance` scales each blade, so a slightly uneven set gives the once-a-revolution beat of a real rotor. */
@@ -128,11 +129,11 @@ function cannonRound(ctx: BaseAudioContext, seed: number, bodyHz: number, clackA
   return render(ctx, 0.32, seed, (t, n) => {
     const nWave = t < 0.0012 ? 1 - (2 * t) / 0.0012 : 0;
     const crack = crackLp(n, 5500) * 2.4 * Math.exp(-t / 0.005);
-    const boom = (body(n, bodyHz, 1.1) * 5 + bodyLp(n, 400) * 4) * Math.min(1, t / 0.0015) * Math.exp(-t / 0.055);
+    const boom = (body(n, bodyHz, 0.7) * 6 + bodyLp(n, 400) * 4) * Math.min(1, t / 0.0015) * Math.exp(-t / 0.03);
     phase += (2 * Math.PI * (46 + 75 * Math.exp(-t / 0.014))) / sr;
-    const thump = Math.sin(phase) * Math.exp(-t / 0.05) * 1.1;
+    const thump = Math.sin(phase) * Math.exp(-t / 0.032) * 1.1;
     const u = t - clackAt;
-    const clack = u > 0 ? (clackLp(n, 7000) * 0.7 + (Math.sin(2 * Math.PI * 1870 * u) + 0.7 * Math.sin(2 * Math.PI * 2930 * u) + 0.45 * Math.sin(2 * Math.PI * 4410 * u)) * 0.22) * Math.exp(-u / 0.006) : 0;
+    const clack = u > 0 ? (clackLp(n, 7000) * 0.7 + (Math.sin(2 * Math.PI * 1870 * u) + 0.7 * Math.sin(2 * Math.PI * 2930 * u) + 0.45 * Math.sin(2 * Math.PI * 4410 * u)) * 0.08) * Math.exp(-u / 0.0035) : 0;
     return nWave * 1.3 + crack + boom + thump + clack;
   });
 }
@@ -187,35 +188,47 @@ function motor(ctx: BaseAudioContext, o: Motor, starts: number[], seed: number):
   });
 }
 
-/** Stereo impulse response of open country: a few early slaps off the ground and tree lines, then a
- *  long rolling tail that loses its highs as it goes (the far echoes have come a long way through the air). */
+/** Stereo impulse response of open country. Nothing is near enough to make a room's dense reverb:
+ *  the report comes back as a few separate echoes off tree lines and hills 60 to 600 m away (there
+ *  and back, so a third of a second to three and a half seconds later), each smeared and duller the
+ *  farther it went, then a faint low rumble from far ridges. Scaled to unit energy. */
 export function outdoorIR(ctx: BaseAudioContext, seconds: number, seed: number): AudioBuffer {
   const sr = ctx.sampleRate;
   const n = Math.round(seconds * sr);
   const buf = ctx.createBuffer(2, n, sr);
-  let energy = 0;
+  // add a burst of filtered noise into d, scaled to the given energy
+  const burst = (d: Float32Array, rand: () => number, at: number, len: number, hz: number, energy: number, shape: (u: number) => number) => {
+    const lp = onePole(sr);
+    const lp2 = onePole(sr);
+    const a = Math.round(at * sr);
+    const m = Math.min(n - a, Math.round(len * sr));
+    const tmp = new Float32Array(Math.max(0, m));
+    let e = 0;
+    for (let i = 0; i < m; i++) {
+      tmp[i] = lp2(lp((rand() * 2 - 1) * shape(i / m), hz), hz);
+      e += tmp[i] * tmp[i];
+    }
+    const k = Math.sqrt(energy / Math.max(1e-12, e));
+    for (let i = 0; i < m; i++) d[a + i] += tmp[i] * k;
+  };
+  const smear = (u: number) => Math.sin(Math.PI * u) ** 2;
+  let total = 0;
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     const rand = rng(seed + ch * 101);
-    const lp = onePole(sr);
-    const lp2 = onePole(sr);
-    const swells = Array.from({ length: 6 }, () => ({ at: 0.2 + rand() * 1.3, w: 0.08 + rand() * 0.25, a: 0.3 + rand() * 0.5 }));
-    const slaps = [0.07, 0.13, 0.22, 0.34].map((at, i) => ({ at: at * (0.85 + rand() * 0.3), a: 3 / (1 + i * 0.7) }));
-    for (let i = 0; i < n; i++) {
-      const t = i / sr;
-      let env = Math.min(1, t / 0.08) * Math.exp(-t / 0.55);
-      for (const sw of swells) env += sw.a * Math.exp(-(((t - sw.at) / sw.w) ** 2)) * Math.exp(-t / 0.9);
-      for (const sl of slaps) {
-        const u = t - sl.at;
-        if (u >= 0 && u < 0.04) env += sl.a * Math.exp(-u / 0.007);
-      }
-      env *= Math.min(1, (seconds - t) / 0.1);
-      const hz = Math.max(250, 3200 / (1 + t * 3));
-      d[i] = lp2(lp((rand() * 2 - 1) * env, hz), hz);
-      energy += d[i] * d[i];
+    // reflectors: range in metres and strength; each ear hears them a little differently
+    for (const [range0, strength] of [[60, 0.5], [110, 1], [190, 0.6], [280, 0.45], [420, 0.35], [600, 0.3]]) {
+      const range = range0 * (0.9 + rand() * 0.2);
+      const delay = (2 * range) / SOUND_SPEED;
+      if (delay > seconds - 0.2) continue;
+      const amp = (strength * (0.6 + rand() * 0.6)) / (range / 100);
+      burst(d, rand, delay, 0.015 + (range / SOUND_SPEED) * 0.05, 2500 / (1 + range / 150), amp * amp, smear);
     }
+    // far ridges: a faint low roll that swells after a second and dies away
+    burst(d, rand, 0.9, seconds - 0.9, 300, 0.08, (u) => Math.min(1, u * 6) * Math.exp(-u * 3));
+    for (const x of d) total += x * x;
   }
-  const k = 1 / Math.sqrt(energy / 2);
+  const k = 1 / Math.sqrt(total / 2);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     for (let i = 0; i < n; i++) d[i] *= k;
@@ -259,6 +272,19 @@ export function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioB
     });
   };
   const impact = bang(0.8, 24, 700);
+  // ammunition cooking off: a sharp pop, then a crackle of smaller rounds going off in the fire
+  const cookoff = [41, 42, 43].map((seed) => {
+    const lp = onePole(sr);
+    const crackLp = onePole(sr);
+    const pops = rng(seed + 100);
+    const at = Array.from({ length: 7 }, () => 0.06 + pops() * 0.6);
+    return render(ctx, 0.8, seed, (t, n) => {
+      const pop = lp(n, 1500 * (1 - 0.5 * t)) * 5 * Math.min(1, t / 0.003) * Math.exp(-t / 0.07);
+      let crackle = 0;
+      for (const a of at) if (t >= a && t < a + 0.03) crackle += Math.exp(-(t - a) / 0.006);
+      return pop + crackLp(n, 4000) * 2.2 * crackle;
+    });
+  });
   // a hit on our own airframe: a hard metallic crack
   const hitLp = onePole(sr);
   const hit = render(ctx, 0.35, 26, (t, n) => (hitLp(n, 5000) * 3 + Math.sin(2 * Math.PI * 180 * t) * 0.8) * Math.exp(-t / 0.06));
@@ -284,6 +310,7 @@ export function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioB
     hellfire: [hellfire],
     impact: [impact],
     explosion: [bang(1.8, 25, 420)],
+    cookoff,
     enemyGun: [enemyGun],
     mg: [mg],
     launch: [launch],
@@ -444,7 +471,7 @@ export class Sound {
     this.sfxBuffers = weaponBuffers(ctx);
     this.echo = ctx.createConvolver();
     this.echo.normalize = false;
-    this.echo.buffer = outdoorIR(ctx, 2.6, 5);
+    this.echo.buffer = outdoorIR(ctx, 4, 5);
     this.echo.connect(this.master);
 
     // missile warning: a 1 kHz tone gated on and off four times a second
@@ -595,7 +622,7 @@ export class Sound {
     const wet = ECHO[kind];
     if (wet) {
       const e = ctx.createGain();
-      e.gain.value = wet * (near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 1500)));
+      e.gain.value = wet * (near ? 0.15 : Math.min(0.45, 0.45 / (1 + distance / 1500)));
       out.connect(e);
       e.connect(this.echo);
     }

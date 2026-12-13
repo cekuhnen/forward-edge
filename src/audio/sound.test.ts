@@ -73,13 +73,25 @@ describe('weapon sounds', () => {
 });
 
 describe('outdoor echo', () => {
-  it('is stereo, carries unit energy, and its tail is duller than its start', () => {
-    const ir = outdoorIR(fakeCtx(), 2.6, 5);
+  const ir = outdoorIR(fakeCtx(), 4, 5);
+
+  it('is stereo and carries unit energy', () => {
     expect(ir.numberOfChannels).toBe(2);
     let e = 0;
     for (let ch = 0; ch < 2; ch++) for (const x of ir.getChannelData(ch)) e += x * x;
     expect(e / 2).toBeCloseTo(1, 3);
-    const d = ir.getChannelData(0);
-    expect(window(d, 1.5, 2).hz).toBeLessThan(window(d, 0, 0.3).hz);
+  });
+
+  it('is open country, not a hall: nothing comes back at once, and the echoes are a few short bursts', () => {
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      expect(window(d, 0, 0.3).rms).toBe(0);
+      const sq = Array.from(d, (x) => x * x).sort((a, b) => b - a);
+      const total = sq.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      let i = 0;
+      while (acc < 0.9 * total) acc += sq[i++];
+      expect(i / d.length).toBeLessThan(0.15);
+    }
   });
 });
