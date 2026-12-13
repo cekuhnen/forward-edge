@@ -131,11 +131,18 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, shell: 0.01, earth: 0.008, pall: 0.012, rocket: 0.012, hellfire: 0.012, flash: 0.012 };
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
 const DRY_ONLY = new Set<BlastKind>(['dust', 'earth', 'dud', 'pall']);
+/** How the infrared camera sees each burst: fire white-hot, thrown-up earth and dust warm; the rest not at all. */
+const IR_HEAT: Partial<Record<BlastKind, 'hot' | 'warm'>> = {
+  spark: 'hot', rocket: 'hot', hellfire: 'hot', kill: 'hot', flash: 'hot', shell: 'hot', flare: 'hot',
+  dust: 'warm', dud: 'warm', earth: 'warm', pall: 'warm',
+};
+const IR_WHITE = new THREE.Color('#f4fff4');
+const IR_WARM = new THREE.Color('#7fa07f');
 /** Kinds that do not burn when destroyed: troops. */
 const NO_FIRE = new Set<UnitKind>(['infantry', 'gi']);
 /** Fire in a wreck: its outer flames and the yellow heart, and as the infrared camera sees it. */
@@ -256,12 +263,22 @@ export class CombatView {
   readonly group = new THREE.Group();
   /** Smoke, dust and fire, hidden on the infrared camera. */
   private effects = new THREE.Group();
+  /**
+   * Bursts as the infrared camera sees them, drawn alongside the ones seen by eye and shown only in
+   * the infrared look: the night-vision window and the target camera draw in it after the view by
+   * eye, in the same frame, so they need a picture of their own.
+   */
+  private ir = new THREE.Group();
+  private irBlasts: Pool<THREE.Mesh>;
+  /** The motor glows' materials and their colours by eye. */
+  private motorMats: [THREE.MeshBasicMaterial, THREE.Color][] = [];
   private look: Look = 'day';
 
   /** Lighting the world view is drawn in (WorldView.setLook). */
   setLook(look: Look) {
     this.look = look;
     this.effects.visible = look !== 'flir';
+    this.ir.visible = look === 'flir';
     this.headlights.group.visible = look === 'night';
     // wrecks burn by night, seen by eye and white-hot on the infrared camera
     this.fires.visible = look !== 'day';
@@ -271,6 +288,8 @@ export class CombatView {
     this.fireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
     this.fallFireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
     this.fallFireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
+    // rocket and missile motors burn white-hot on the infrared picture
+    for (const [m, c] of this.motorMats) m.color.copy(look === 'flir' ? FIRE_HOT : c);
     this.groundFlash.mesh.visible = look === 'night';
   }
   /** Fires in the wrecks, by night: tongues of flame, the outer ones orange, the hearts yellow. */
@@ -293,8 +312,9 @@ export class CombatView {
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
   /** Water thrown up where strikes land in a river. */
   private splashes: Splashes;
-  /** Our 30 mm rounds bursting where they strike: flash and fragments, white-hot on infrared. */
+  /** Our 30 mm rounds bursting where they strike: flash and fragments, by eye and on infrared. */
   private gunBursts = new GunBursts();
+  private gunBurstsIr = new GunBursts();
   /** Bursts that fell in water: their dust and earth are not drawn. */
   private wet = new WeakSet<object>();
   private world?: World;
@@ -359,7 +379,10 @@ export class CombatView {
     this.group.add(this.headlights.group);
     this.wash = new RotorWash(this.effects, world);
     this.splashes = new Splashes(this.effects);
-    this.group.add(this.gunBursts.group);
+    this.effects.add(this.gunBursts.group);
+    this.ir.add(this.gunBurstsIr.group);
+    this.ir.visible = false;
+    this.group.add(this.ir);
     this.world = world;
     this.groundFlash = new GroundFlashes(world);
     this.group.add(this.groundFlash.mesh);
@@ -414,10 +437,16 @@ export class CombatView {
     const glowing = (p: THREE.MeshBasicMaterialParameters) => {
       const m = new THREE.MeshBasicMaterial(p);
       m.userData.glow = true;
+      this.motorMats.push([m, m.color.clone()]);
       return () => new THREE.Mesh(blastGeo, m);
     };
     this.blasts = new Pool(this.effects, () => {
       const m = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
+      m.userData.glow = true;
+      return new THREE.Mesh(blastGeo, m);
+    });
+    this.irBlasts = new Pool(this.ir, () => {
+      const m = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false });
       m.userData.glow = true;
       return new THREE.Mesh(blastGeo, m);
     });
@@ -562,6 +591,7 @@ export class CombatView {
     this.wash.clear();
     this.splashes.clear();
     this.gunBursts.clear();
+    this.gunBurstsIr.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -793,6 +823,7 @@ export class CombatView {
     this.flames.end();
 
     this.blasts.begin();
+    this.irBlasts.begin();
     const col = new THREE.Color();
     const end = new THREE.Color();
     for (const b of both(c.blasts, gh?.blasts)) {
@@ -817,7 +848,10 @@ export class CombatView {
       if (DRY_ONLY.has(b.kind) && this.wet.has(b)) m.visible = false;
       if (b.kind === 'hedp') {
         m.visible = false;
-        if (isNew) this.gunBursts.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
+        if (isNew) {
+          this.gunBursts.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
+          this.gunBurstsIr.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
+        }
       }
       if (light && isNew && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
       // the shell hole smoulders after the burst is gone
@@ -842,10 +876,31 @@ export class CombatView {
         mat.color.copy(SMOKE_MOONLIT).lerp(SMOKE_MOTORLIT, Math.max(0, 1 - b.age / SMOKE_MOTORLIT_FOR));
         mat.opacity *= SMOKE_NIGHT_FADE;
       }
+      // the same burst on the infrared camera (only by night, when it is used): fire white-hot,
+      // the earth and dust it throws up warm for a while; smoke and chaff are cold and not seen
+      const heat = IR_HEAT[b.kind];
+      if (this.look !== 'day' && heat && m.visible) {
+        const hm = this.irBlasts.next();
+        hm.position.copy(m.position);
+        hm.rotation.copy(m.rotation);
+        hm.scale.copy(m.scale);
+        hm.renderOrder = m.renderOrder;
+        const hmat = hm.material as THREE.MeshBasicMaterial;
+        if (heat === 'hot') {
+          hmat.color.copy(IR_WHITE).lerp(IR_WARM, Math.min(1, t * 1.4));
+          hmat.opacity = s.opacity * (1 - t * t);
+        } else {
+          hmat.color.copy(IR_WARM);
+          hmat.opacity = 0.55 * (1 - t) ** 1.5;
+        }
+      }
     }
     this.blasts.end();
+    this.irBlasts.end();
     this.splashes.update(this.look, c.time, eye);
-    this.gunBursts.update(this.look, c.time, eye);
+    this.gunBursts.update(this.look === 'flir' ? 'night' : this.look, c.time, eye);
+    if (this.look !== 'day') this.gunBurstsIr.update('flir', c.time, eye);
+    else this.gunBurstsIr.clear();
 
     // wrecks keep smoking: a tall column from each, leaning and spreading with the wind, a
     // landmark from kilometres off; it climbs from the moment the vehicle is hit

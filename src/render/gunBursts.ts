@@ -18,18 +18,18 @@ const MAX_BURSTS = 90;
 /** Fragments thrown out by each burst, by look. */
 const FRAGS = { day: 4, night: 8, flir: 8 } as const;
 /** Seconds the flash lasts, the fragments fly, and the hot cloud hangs on the infrared camera. */
-const FLASH_LIFE = 0.11;
+const FLASH_LIFE = 0.16;
 const FRAG_LIFE = 0.38;
-const CLOUD_LIFE = 1.6;
+const CLOUD_LIFE = 2.2;
 const G = 9.8;
 /** Flash radius, metres, by look: small by day, bigger by night, biggest white-hot in infrared. */
-const FLASH_SIZE = { day: 1, night: 1.8, flir: 2.4 } as const;
+const FLASH_SIZE = { day: 1, night: 2.4, flir: 3.2 } as const;
 /**
  * The least radius per metre of distance, so a burst a kilometre off still winks: by day barely,
  * by night and in infrared a clear point of light.
  */
-const FLASH_MIN = { day: 0.0012, night: 0.0035, flir: 0.004 } as const;
-const FRAG_MIN = { day: 0.0008, night: 0.0022, flir: 0.0025 } as const;
+const FLASH_MIN = { day: 0.0012, night: 0.006, flir: 0.007 } as const;
+const FRAG_MIN = { day: 0.0008, night: 0.0025, flir: 0.003 } as const;
 /** A fragment's least width, metres, and its streak: seconds of its flight the eye holds, by look. */
 const FRAG_WIDTH = { day: 0.18, night: 0.3, flir: 0.3 } as const;
 const FRAG_STREAK = { day: 0.04, night: 0.08, flir: 0.07 } as const;
@@ -95,12 +95,12 @@ export class GunBursts {
       if (look === 'flir') {
         const t = age / CLOUD_LIFE;
         const m = next(false);
-        const r = Math.max(1.5 + 3.5 * Math.sqrt(t), dist * FLASH_MIN.flir * 0.8);
+        const r = Math.max(2 + 4 * Math.sqrt(t), dist * FLASH_MIN.flir * (1 + t));
         m.scale.set(r, r * 0.7, r);
         m.position.set(b.x, b.y + 0.6 + r * 0.5 + t * 2, b.z);
         m.rotation.set(b.seed * 5, b.seed * 9, 0);
         const mat = m.material as THREE.MeshBasicMaterial;
-        mat.color.copy(CLOUD).multiplyScalar(0.28 * (1 - t) ** 1.5);
+        mat.color.copy(CLOUD).multiplyScalar(0.42 * (1 - t) ** 1.5);
         mat.opacity = 1;
       }
       // the flash: up at once, gone in a tenth of a second
