@@ -11,7 +11,7 @@
 // the front.
 
 import { planGround, type GroundWant } from './troops';
-import type { UnitGroup } from './units';
+import { targetable, type UnitGroup } from './units';
 import { CONTEST, frontZones, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
 import type { World } from './terrain';
 
@@ -82,7 +82,9 @@ function theirStake(map: WarMap, from: number, to: number): string {
  * The missions offered on the war map for this seed and these groups, in order: our attack,
  * theirs to spoil, and one deep. Empty without the war.
  */
-export function warOffers(world: World, seed: number, groups: UnitGroup[]): Offer[] {
+export function warOffers(world: World, seed: number, all: UnitGroup[]): Offer[] {
+  // an ambush is nobody's target; the ground plan keeps clear of every group
+  const groups = all.filter(targetable);
   const map = world.war;
   if (!map) return [];
   const { layout } = map;
@@ -99,7 +101,7 @@ export function warOffers(world: World, seed: number, groups: UnitGroup[]): Offe
     const to = plan.ours.to;
     const name = shortName(layout.zones[to].name);
     const want: GroundWant = { task: 'attack', zone: to };
-    const ground = planGround(world, seed, groups, want);
+    const ground = planGround(world, seed, all, want);
     const g = ground ? null : groupIn(map, groups, to, used);
     if (ground) out.push({ kind: 'attack', zone: to, title: `SUPPORT THE ATTACK ON ${name}`, stake: ourStake(map, to), aim: { group: null, ground: want }, x: ground.x, z: ground.z });
     else if (g) out.push(strike('attack', g, `CLEAR ${name} FOR OUR ATTACK`, ourStake(map, to)));

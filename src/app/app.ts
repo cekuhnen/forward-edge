@@ -23,6 +23,7 @@ import { hush } from './voice';
 import { KeysScreen } from './keysScreen';
 import { applyFront, frontStrength, newFront, type Front } from '../sim/front';
 import { applyWar, ensurePlan, newWar, warFits, type War } from '../sim/war';
+import { seedOrbat } from '../sim/orbat';
 import { drawPadPointer } from '../ui/widgets';
 import { H, W } from '../ui/gfx';
 import { drawTurnCard, needsTurn, touchOnly } from './orientation';
@@ -201,6 +202,11 @@ export class App {
     const war = this.war;
     applyFront(this.ctx.world, frontKm, strength);
     applyWar(this.ctx.world, war);
+    // the enemy's groups are placed once and remembered from then on (orbat.ts)
+    if (war && !war.orbat) {
+      war.orbat = seedOrbat(this.ctx.world, seed);
+      applyWar(this.ctx.world, war);
+    }
     const groups = createCombat(this.ctx.world, seed).groups;
     const offers = war ? warOffers(this.ctx.world, seed, groups) : [];
     if (war && offers.length) return this.go(new ChoiceScreen(this, { seed, groups, offers }, war));
@@ -215,7 +221,7 @@ export class App {
     const war = this.war;
     const frontKm = this.front?.km ?? null;
     const strength = this.front ? frontStrength(this.front) : null;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null });
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null });
     this.briefing();
   }
 
@@ -249,7 +255,7 @@ export class App {
     }
     applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
     // an older lead sends no zones: the straight line then
-    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined } : null);
+    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined, orbat: m.orbat ?? undefined, habits: m.habits ?? undefined } : null);
     this.mission = m.mission;
     this.briefing();
   }

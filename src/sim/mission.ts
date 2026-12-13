@@ -6,7 +6,7 @@ import type { Combat } from './combat';
 import { rng } from './math';
 import { REGION } from './region';
 import { gridRef, HALF, onLowland, terrainHeight, type World } from './terrain';
-import type { UnitGroup, UnitKind } from './units';
+import { targetable, type UnitGroup, type UnitKind } from './units';
 import { lineOfSight } from './combat';
 import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
 import { frontZones, zoneAt } from './war';
@@ -129,7 +129,7 @@ function objective(g: UnitGroup, task?: string): Objective {
 export function generateMission(seed: number, world: World, groups: UnitGroup[], line: EnemyLine, opts: MissionOptions = {}): Mission {
   const rand = rng(seed * 7 + 1);
   const home = world.home;
-  const byDistance = [...groups].sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
+  const byDistance = groups.filter(targetable).sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
   // with zones (war.ts), the primary is where the fighting is: a contested zone, or an enemy one next to ours
   const war = world.war;
   const fight = war ? new Set(frontZones(war)) : null;

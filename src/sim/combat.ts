@@ -232,6 +232,8 @@ export interface Combat {
   destroyedAt: number;
   time: number;
   events: CombatEvent[];
+  /** Burnt-out wrecks from earlier flights in the war (orbat.ts): scenery only, not units. */
+  wrecks?: { kind: UnitKind; x: number; y: number; z: number; heading: number }[];
   rand: () => number;
   // ---- the enemy side
   threats: ThreatState[];
@@ -480,6 +482,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
   const c: Combat = {
     units,
     groups,
+    wrecks: (world.war?.orbat?.wrecks ?? []).map((w) => ({ ...w, y: terrainHeight(world, w.x, w.z) })),
     skill: BASE_SKILL,
     line: 3,
     night: false,
@@ -1304,6 +1307,11 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   if (c.coop?.role === 'guest' && by !== 'mate' && u.alive) c.coop.hits.push([u.id, kind, f]);
   u.hp -= DAMAGE[kind][UNIT_TYPES[u.kind].armor] * f;
   if (u.hp > 0 || !u.alive) return;
+  // your own kills: with what, and from how far (the enemy learns from it, learn.ts)
+  if (!by) {
+    u.downBy = kind;
+    u.downFrom = Math.hypot(u.x - c.react.shooter[0], u.z - c.react.shooter[2]);
+  }
   killUnit(c, u, by);
 }
 

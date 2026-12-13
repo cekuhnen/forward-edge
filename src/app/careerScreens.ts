@@ -23,7 +23,10 @@ import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
-import { settleWar, warKm, warNews, type Settlement } from '../sim/war';
+import { applyWar, settleWar, warKm, warNews, type Settlement } from '../sim/war';
+import { evolveOrbat } from '../sim/orbat';
+import { learn } from '../sim/learn';
+import { rng } from '../sim/math';
 import { saveSettings } from './settings';
 import { WarScreen } from './warScreens';
 
@@ -379,6 +382,9 @@ export class DebriefScreen extends Menu {
       const world = app.ctx.world;
       const m = app.mission;
       const s0 = wearDown(front, { destroyed: r.destroyed, losses: r.losses });
+      // the enemy's groups as the flight left them (orbat.ts); a co-op wingman flew the lead's
+      const own = app.coop?.role !== 'guest';
+      if (own && r.orbat) war.orbat = structuredClone(r.orbat);
       const zones = settleWar(world, war, {
         kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
@@ -389,6 +395,10 @@ export class DebriefScreen extends Menu {
         airMedal();
       }
       front.km = warKm(world, war);
+      // the enemy learns how you fight (learn.ts), and its groups follow the war till the next mission
+      if (own && r.style) war.habits = learn(war.habits, r.style);
+      applyWar(world, war);
+      evolveOrbat(world, war, frontStrength(front), rng((m?.seed ?? 1) * 31 + 7));
       this.settled = { zones, strength: frontStrength(front), change: zones.won ? 0 : frontStrength(front) - s0 };
     } else if (scored && front) {
       this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary, { destroyed: r.destroyed, losses: r.losses });

@@ -18,7 +18,7 @@ function inRotor(o: THREE.Object3D): boolean {
   return false;
 }
 
-function wreckify(g: THREE.Group, u: Unit) {
+function wreckify(g: THREE.Group, u: { kind: UnitKind }) {
   for (const f of flashesOf(g)) f.removeFromParent();
   g.userData.flashes = [];
   g.traverse((o) => {
@@ -145,6 +145,9 @@ export class CombatView {
   }
   private unitMeshes: THREE.Group[] = [];
   private wrecked: boolean[] = [];
+  /** Burnt-out wrecks from earlier flights (orbat.ts): scenery, built when the battle's list changes. */
+  private oldWrecks: THREE.Group[] = [];
+  private oldWrecksOf: Combat['wrecks'] = undefined;
   /** Where each turret points now (relative to the hull) and its guns' elevation, as they slew. */
   private aims: { az: number; el: number }[] = [];
   /** Combat time of the last sync, for the slewing. */
@@ -315,6 +318,20 @@ export class CombatView {
     return this.unitMeshes[i];
   }
 
+  /** The burnt-out wrecks left from earlier flights: dark shapes, no smoke. */
+  private setOldWrecks(list: Combat['wrecks']) {
+    for (const m of this.oldWrecks) this.group.remove(m);
+    this.oldWrecksOf = list;
+    this.oldWrecks = (list ?? []).map((w) => {
+      const g = unitModel(w.kind);
+      g.position.set(w.x, w.y, w.z);
+      g.rotation.y = -w.heading;
+      wreckify(g, w);
+      this.group.add(g);
+      return g;
+    });
+  }
+
   /** Replace all unit models (new flight). */
   setUnits(units: Unit[]) {
     for (const m of this.unitMeshes) this.group.remove(m);
@@ -342,6 +359,7 @@ export class CombatView {
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
     const dt = clamp(c.time - this.syncedAt, 0, 0.1);
     this.syncedAt = c.time;
+    if (c.wrecks !== this.oldWrecksOf) this.setOldWrecks(c.wrecks);
     this.syncScout(c);
     this.syncWing(c);
     this.syncMate(c);

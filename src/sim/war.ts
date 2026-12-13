@@ -25,6 +25,8 @@ import { rng } from './math';
 import { REGION, type RegionId } from './region';
 import { HALF, terrainHeight, type World, type XZ } from './terrain';
 import type { UnitKind } from './units';
+import { lessons, type Habits, type Lessons } from './learn';
+import type { Orbat } from './orbat';
 
 export type ZoneKind = 'base' | 'town' | 'village' | 'crossroads' | 'crossing' | 'hill' | 'point';
 
@@ -83,6 +85,10 @@ export interface War {
   collapsed?: number;
   /** The plans for the next turn, their massing already in the zones' strength. Missing in older saves: made on first use (ensurePlan). */
   plan?: WarPlan;
+  /** The enemy's groups between missions (orbat.ts, PLAN.md 17.6); made at the first mission, again after the war starts over. */
+  orbat?: Orbat;
+  /** How the pilot flies, as the enemy reads it (learn.ts); kept when the war starts over. */
+  habits?: Habits;
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
@@ -91,6 +97,10 @@ export interface WarMap {
   zones: ZoneState[];
   /** Next turn's plans: the enemy's massing zone and HQ's target get the first groups (units.ts). */
   plan?: WarPlan;
+  /** The enemy's groups as the last flight left them (orbat.ts): placed from this, not the seed. */
+  orbat?: Orbat;
+  /** What the enemy has learnt of the pilot (learn.ts): one more Hind for a pilot who kills from cover. */
+  lessons?: Lessons;
 }
 
 export const MIN_ZONES = 12;
@@ -426,7 +436,7 @@ export function applyWar(world: World, war: War | null) {
     world.war = undefined;
     return;
   }
-  world.war = { layout, zones: war.zones, plan: war.plan };
+  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits) };
   world.front = undefined;
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
@@ -716,6 +726,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   out.collapsed = !out.won && layout.forward.length > 0 && layout.forward.every((id) => zs[id].owner === 'enemy');
   if (out.won || out.collapsed) {
     war.zones = newWar(world, 0).zones;
+    // a new enemy line: its groups are placed afresh (what it learnt of you it keeps)
+    war.orbat = undefined;
     if (out.collapsed) war.collapsed = (war.collapsed ?? 0) + 1;
   }
   // and both sides plan the next turn

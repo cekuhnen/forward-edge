@@ -1,6 +1,7 @@
 // The screens around a flight: pilot roster, briefing (orders, intel, map), sick call,
 // pre-flight checklist, arming and transit. Career screens are in careerScreens.ts.
 
+import { intelHints } from '../sim/learn';
 import { PAL } from '../render/palette';
 import { NAME_LENGTH, newPilot, RANKS, SLOTS } from '../save/roster';
 import { medalLine } from '../sim/career';
@@ -17,7 +18,7 @@ import { threatOf, unitName, type UnitKind } from '../sim/units';
 import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
-import { textWidth } from '../ui/font';
+import { lineHeight, parseRich, textWidth, wrapRich } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
 import { drawRoute, troopsFrom, type MapTroop } from '../ui/mapdraw';
 import { drawSectorPage, objectiveLines } from '../ui/sectormap';
@@ -291,7 +292,7 @@ export class BriefingScreen extends Menu {
     g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
     const s = this.app.ctx.settings;
     const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
-    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy);
+    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy && !u.ambush);
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
@@ -303,9 +304,18 @@ export class BriefingScreen extends Menu {
     const strength = f ? Math.round(frontStrength(f)) : null;
     const at = strength === null ? '' : `, at {${strength > START_STRENGTH ? 'red' : 'blue'}:${strength}%} strength`;
     y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector${at}:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
-    for (const k of order) {
-      const n = counts.get(k);
-      if (!n) continue;
+    // what the enemy has learnt of how you fight (learn.ts), below the list
+    const learnt = this.app.ctx.world.war?.lessons;
+    const hints = learnt ? intelHints(learnt) : [];
+    const tall = (t: string) => wrapRich(parseRich(t, P.text, PAPER_COLORS), W - 20, 'body').length * lineHeight('body');
+    const below = tall('Overall, G-2 rates this mission moderate.') + 3 + hints.reduce((a, h) => a + tall(h), 0);
+    const kinds = order.filter((k) => counts.get(k));
+    // short of room: what cannot hurt you goes on one line
+    const harmless = kinds.filter((k) => k !== 'hind' && !threatOf(k, m.line));
+    const fold = y + kinds.length * 14 + below > H - 2 && harmless.length > 1;
+    for (const k of kinds) {
+      const n = counts.get(k)!;
+      if (fold && harmless.includes(k)) continue;
       const t = threatOf(k, m.line);
       const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
         : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
@@ -316,7 +326,13 @@ export class BriefingScreen extends Menu {
       g.text(`${REGION.kit[k]?.role ?? ROLE[k]} - ${threat}`, x + 8, y + 8, P.text, 'small');
       y += 14;
     }
-    g.rich(`Overall, G-2 rates this mission {blue:${sentence(riskName(risk))}}.`, x, y + 1, W - 20, P.text, PAPER_COLORS);
+    if (fold) {
+      g.text(harmless.map((k) => unitName(k)).join(', '), x + 8, y, P.ink, 'small');
+      g.text('NO THREAT TO AIRCRAFT', x + 8, y + 6, P.text, 'small');
+      y += 14;
+    }
+    y += g.rich(`Overall, G-2 rates this mission {blue:${sentence(riskName(risk))}}.`, x, y + 1, W - 20, P.text, PAPER_COLORS) + 2;
+    for (const hint of hints) y += g.rich(hint, x, y, W - 20, P.text, PAPER_COLORS);
   }
 
   private drawMap(g: Gfx) {

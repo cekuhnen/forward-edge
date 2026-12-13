@@ -50,6 +50,9 @@ import { enemyTurn, HOT_REARM_MINUTES, sightingsOf } from '../sim/onpad';
 import { baseOut, createRaid, raidPass, stepRaid, type Raid } from '../sim/raid';
 import { createDigIn, digInPass, stepDigIn, type DigIn } from '../sim/digin';
 import { flashKind, type FlashNews } from '../sim/flash';
+import { orbatAfter, type Orbat } from '../sim/orbat';
+import { enemySide } from '../sim/war';
+import { flightStyle, type FlightStyle } from '../sim/learn';
 import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp } from '../sim/math';
@@ -129,6 +132,9 @@ export interface FlightReport {
   /** The same with where each happened, for the war's zones (war.ts). */
   killsAt: { kind: UnitKind; x: number; z: number }[];
   lossesAt: { loss: OurLoss; x: number; z: number }[];
+  /** With the war: what the flight left of the enemy's groups (orbat.ts), and how you fought (learn.ts). */
+  orbat?: Orbat;
+  style?: FlightStyle;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -335,6 +341,16 @@ export class Game {
     return this.combat.units.filter((u) => !u.alive && u.enemy && !u.killer).map((u) => u.kind);
   }
 
+  /** With the war: what this flight left of the enemy's stored groups, and how you fought. */
+  private warMemory(): Pick<FlightReport, 'orbat' | 'style'> {
+    const war = this.world.war;
+    if (!war?.orbat || this.training) return {};
+    return {
+      orbat: orbatAfter(this.combat.units, this.combat.groups, war.orbat),
+      style: flightStyle(this.combat.units, this.log.track, (x, z) => enemySide(this.world, x, z), this.primaryDone),
+    };
+  }
+
   private report(): FlightReport {
     return {
       ending: this.ending,
@@ -354,6 +370,7 @@ export class Game {
       losses: this.losses().map((l) => l.loss),
       killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
       lossesAt: this.losses(),
+      ...this.warMemory(),
       elapsed: this.heli.time,
       hits: this.combat.damage.hits,
       friendlyKills: this.combat.friendlyKills,

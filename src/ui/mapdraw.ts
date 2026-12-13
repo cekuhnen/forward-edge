@@ -260,7 +260,7 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
   const groups = new Map<number, Unit[]>();
   for (const u of units) {
     // observation posts are hidden: intelligence does not know where they are
-    if (!u.alive || u.air || u.post || !SYMBOL_OF[u.kind]) continue;
+    if (!u.alive || u.air || u.post || u.ambush || !SYMBOL_OF[u.kind]) continue;
     // a base's own gun on its own; our troops (troops.ts) by position, as the enemy's groups
     if (!u.enemy && !u.troop) {
       out.push({ x: u.x, z: u.z, symbols: [SYMBOL_OF[u.kind]!], friendly: true });

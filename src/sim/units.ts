@@ -156,6 +156,11 @@ export interface Unit {
   convoy?: boolean;
   /** One of our own troops (troops.ts): a position, the battery, or a mission's column. */
   troop?: Troop;
+  /** How it was destroyed, when you did it (learn.ts): the weapon, and how far off you were, metres. */
+  downBy?: string;
+  downFrom?: number;
+  /** Lies in wait on your usual way in (orbat.ts): not on the maps, never a target in the orders. */
+  ambush?: boolean;
 }
 
 export interface UnitGroup {
@@ -166,14 +171,19 @@ export interface UnitGroup {
   label: string;
 }
 
+/** The label of a group lying in wait on your usual way in (orbat.ts, learn.ts); not the ground missions' AMBUSH, which is a target. */
+export const IN_WAIT = 'LYING IN WAIT';
+/** Groups the orders may name as targets: not an ambush, which nobody knows of. */
+export const targetable = (g: UnitGroup) => g.label !== IN_WAIT;
+
 /** Groups that set up in a camp in the woods where the region has them. */
-const CAMPED = ['INFANTRY', 'BUNKERS', 'SUPPLY'];
+export const CAMPED = ['INFANTRY', 'BUNKERS', 'SUPPLY'];
 
 /** The enemy groups come from the region (region.ts). */
 const themes = () => REGION.themes;
 
 /** Flat enough to park on: open country under the spot and close around it. */
-function flat(world: World, x: number, z: number, r: number): boolean {
+export function flat(world: World, x: number, z: number, r: number): boolean {
   for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
     if (!onLowland(world, x + dx, z + dz)) return false;
   }
@@ -185,6 +195,23 @@ export function zoneCap(s: ZoneState): number {
   return s.owner === 'us' ? 0 : s.enemy >= 4 ? 2 : s.enemy >= 1 ? 1 : 0;
 }
 
+/**
+ * A group's units around its place: a loose column or cluster facing one way, or close
+ * together under the trees in a camp. `rand` draws the facing, then each unit's spot.
+ */
+export function layoutGroup(kinds: UnitKind[], x: number, z: number, camp: boolean, rand: () => number): { kind: UnitKind; x: number; z: number; heading: number }[] {
+  const facing = rand() * Math.PI * 2;
+  return kinds.map((kind, i) => {
+    const a = facing + (i - kinds.length / 2) * 0.5 + (rand() - 0.5) * 0.4;
+    const r = camp ? 15 + rand() * (CAMP_SPREAD - 15) : 25 + rand() * 70;
+    return { kind, x: x + Math.sin(a) * r, z: z - Math.cos(a) * r, heading: facing + (rand() - 0.5) * 0.8 };
+  });
+}
+
+/**
+ * The sector's enemy (and our bases' Vulcans). With the war's stored order of battle
+ * (orbat.ts), its groups stand where they were left; otherwise they are placed from the seed.
+ */
 export function placeUnits(world: World, seed: number): { units: Unit[]; groups: UnitGroup[] } {
   const rand = rng(seed);
   const units: Unit[] = [];
@@ -237,7 +264,21 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) return false;
     return !groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k);
   };
-  while (groups.length < want && tries < 500 * k * k) {
+  // the war remembers its groups (orbat.ts): placed as they were left
+  const stored = war?.orbat;
+  if (stored) {
+    stored.groups.forEach((sg, gi) => {
+      groups.push({ id: gi, x: sg.x, z: sg.z, label: sg.label });
+      for (const su of sg.units) {
+        units.push({
+          id: units.length, kind: su.kind, x: su.x, y: terrainHeight(world, su.x, su.z), z: su.z, heading: su.heading, hp: UNIT_TYPES[su.kind].hp, alive: true, enemy: true, group: gi,
+          ...(sg.label === IN_WAIT ? { ambush: true } : {}),
+        });
+      }
+    });
+  }
+  // (a mission needs two targets: should the stored ones be fewer, the seed adds some for this flight)
+  while ((stored ? groups.filter(targetable).length < 2 : groups.length < want) && tries < 500 * k * k) {
     tries++;
     // jungle and highland: infantry, bunkers and supplies hide in a camp in the woods, if one is free
     const open = CAMPED.includes(themeOf(groups.length).label) ? camps.filter((c) => fits(c.x, c.z, groups.length < 2)) : [];
@@ -269,16 +310,9 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
     if (war) inZone[zoneAt(war.layout, x, z)]++;
-    const facing = rand() * Math.PI * 2;
-    theme.kinds.forEach((kind, i) => {
-      // loose column or cluster around the group centre
-      const a = facing + (i - theme.kinds.length / 2) * 0.5 + (rand() - 0.5) * 0.4;
-      // in a camp, close together under the edge of the trees
-      const r = camp ? 15 + rand() * (CAMP_SPREAD - 15) : 25 + rand() * 70;
-      const ux = x + Math.sin(a) * r;
-      const uz = z - Math.cos(a) * r;
-      units.push({ id: units.length, kind, x: ux, y: terrainHeight(world, ux, uz), z: uz, heading: facing + (rand() - 0.5) * 0.8, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: group.id });
-    });
+    for (const u of layoutGroup(theme.kinds, x, z, camp, rand)) {
+      units.push({ id: units.length, kind: u.kind, x: u.x, y: terrainHeight(world, u.x, u.z), z: u.z, heading: u.heading, hp: UNIT_TYPES[u.kind].hp, alive: true, enemy: true, group: group.id });
+    }
   }
   // Hinds wait in the open some way off far groups (two per six in Europe, one in the Middle East); if a group is too near our
   // bases for that, the next one takes its Hind
@@ -286,7 +320,8 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const order = [2, 4, 5, 3, 1, 0].flatMap((i) => Array.from({ length: k }, (_, n) => i + n * THEMES.length));
   for (const gi of order) {
     const g = groups[gi];
-    if (!g || hinds >= REGION.hinds * k + (strong ? 1 : 0)) continue;
+    // a pilot who kills from cover gets one more (learn.ts)
+    if (!g || hinds >= REGION.hinds * k + (strong ? 1 : 0) + (war?.lessons?.ridges ? 1 : 0)) continue;
     for (let k = 0; k < 20; k++) {
       const a = rand() * Math.PI * 2;
       const x = g.x + Math.sin(a) * 700, z = g.z - Math.cos(a) * 700;
