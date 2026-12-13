@@ -127,10 +127,11 @@ export class CoopScreen extends Menu {
       g.text(error, W / 2, y, P.red, 'bold', 'center');
       y += 12;
     }
-    const why = this.app.ctx.settings.training ? 'Co-op is flown on a combat duty: change DUTY first.' : !this.app.pilot || this.app.pilot.status !== 'active' ? 'Choose an active pilot first.' : '';
+    // the buttons sit at the foot of the page, under the small print and any warning
+    const why = this.app.ctx.settings.training ? 'Co-op needs a combat duty: change DUTY.' : !this.app.pilot || this.app.pilot.status !== 'active' ? 'Choose an active pilot first.' : '';
     if (why) g.rich(`{red:${why}}`, 14, y, W - 28, P.text, PAPER_COLORS);
-    button(g, this.hits, { x: 30, y: 150, w: 120, h: 22 }, 'HOST (H)', () => this.host(), { style: 'green', sub: 'OPEN A ROOM', disabled: !!why });
-    button(g, this.hits, { x: 170, y: 150, w: 120, h: 22 }, 'JOIN (J)', () => this.startJoin(), { style: 'cyan', sub: 'TYPE A CODE', disabled: !!why });
+    button(g, this.hits, { x: 30, y: 174, w: 120, h: 22 }, 'HOST (H)', () => this.host(), { style: 'green', sub: 'OPEN A ROOM', disabled: !!why });
+    button(g, this.hits, { x: 170, y: 174, w: 120, h: 22 }, 'JOIN (J)', () => this.startJoin(), { style: 'cyan', sub: 'TYPE A CODE', disabled: !!why });
   }
 
   private drawJoin(g: Gfx) {

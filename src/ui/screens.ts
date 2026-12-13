@@ -101,7 +101,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
     ['G', 'SPOTTER: LASE / LASER OFF', ['KeyG']],
     ['J', 'SCOUT: GO FORWARD / MOVE', ['KeyJ']],
-    ['.', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
+    ['PERIOD', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
   { title: 'CONTROLLER', keys: [
@@ -126,8 +126,11 @@ export const PAUSE_PAGES = KEY_PAGES.length + 2;
 /** The last page: the radio messages so far, and the spoken radio switch. */
 export const RADIO_PAGE = KEY_PAGES.length + 1;
 /** The card ends here, clear of the bottom of the screen. */
-const CARD_H = 156;
-const SETTINGS_Y = 125;
+// tall enough that thirteen key lines end clear of the settings under them
+const CARD_H = 166;
+const SETTINGS_Y = 135;
+/** The settings' right column, clear of the card's right edge. */
+const RIGHT_X = 182;
 
 export interface PauseInfo {
   realisticFlight: boolean;
@@ -165,7 +168,7 @@ function drawRadio(g: Gfx, p: PauseInfo) {
   const lines = p.radio ?? [];
   if (!lines.length) g.text('NOTHING ON THE RADIO YET', 160, 60, PAL.grey, 'small', 'center');
   // as many as fit, the latest last
-  const rows = 14;
+  const rows = 18;
   lines.slice(-rows).forEach((r, i) => {
     const y = 26 + i * 7;
     g.text(r.time, 30, y, PAL.darkRed, 'small');
@@ -174,26 +177,26 @@ function drawRadio(g: Gfx, p: PauseInfo) {
   });
   g.rect(28, SETTINGS_Y - 2 + 24, 264, 1, PAL.grey);
   g.text(p.canSpeak === false ? 'NO SPOKEN RADIO IN THIS BROWSER' : `R  SPOKEN RADIO: ${p.voice ? 'ON' : 'OFF'}`, 30, SETTINGS_Y + 25, PAL.blue);
-  g.text('P  CONTINUE', 200, SETTINGS_Y + 25, PAL.blue);
+  g.text('P  CONTINUE', RIGHT_X, SETTINGS_Y + 25, PAL.blue);
 }
 
 const SPOTTERS: [string, string[]][] = [
   ['GROUND TEAM', [
-    'On high ground near the primary. Map: blue box, green arc at the objective.',
-    '{red:G} they lase your lock, a stored target or the worst armour they see: 6-10 s to find it, 25 s of laser, 40 s moving. {red:G} again: off.',
-    'With no lock {red:SPACE} fires on their laser, held: one after another. Realistic: fire from inside the green arc.',
-    'Spotted, they are pinned: kill the two shooters within 40 s or they are lost. A Hind near makes them go quiet.',
+    'On high ground near the primary: a blue box on the map, a green arc at the objective.',
+    '{red:G} lases your lock, a stored target or the worst armour seen: 6-10 s to find, 25 s of laser, 40 s to move. {red:G} again: off.',
+    'No lock: {red:SPACE} fires on their laser; hold it for one after another. Realistic: fire from inside the arc.',
+    'Spotted, they are pinned: kill both shooters within 40 s or they are lost. A Hind near makes them go quiet.',
   ]],
   ['SCOUT HELICOPTER', [
-    'Waits at home. {red:J} sends it to a station facing you near the primary, about 2 minutes away. It stores up to 4 targets there.',
+    'Waits at home. {red:J} sends it to a station facing you near the primary, 2 minutes away. It stores 4 targets.',
     '{red:J} again: a new station facing you. {red:G} lases as the team does.',
-    'Spotted, it takes a hit and moves. A Hind hunts it: it runs to you, and you have about a minute to kill the Hind.',
+    'Spotted, it is hit and moves. A Hind hunting it runs it to you: a minute to kill the Hind.',
   ]],
   ['WINGMAN (TAKEN BEFORE THE FLIGHT)', [
-    '{red:.} then {red:1} follow, {red:2} hold in cover, {red:3} engage your lock or first stored target, {red:4} hunt, {red:5} go home.',
+    '{red:PERIOD} then {red:1} follow, {red:2} hold in cover, {red:3} engage your lock or first stored target, {red:4} hunt, {red:5} home.',
   ]],
   ['HELP COSTS POINTS', [
-    'Each laser call {red:-50}, sending the scout {red:-100} (moving it {red:-50}), the wingman {red:-200} and half points for its kills.',
+    'A laser call {red:-50}, the scout {red:-100} (moving it {red:-50}), the wingman {red:-200} and half points for its kills.',
   ]],
 ];
 
@@ -201,16 +204,17 @@ const SPOTTERS: [string, string[]][] = [
 function drawSpotters(g: Gfx) {
   g.text(`SPOTTERS  ${PAUSE_PAGES - 1}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
+  // small print six pixels a line, the full width of the card, so it all fits above the keys
   let y = 26;
   for (const [title, lines] of SPOTTERS) {
     g.text(title, 30, y, PAL.darkRed, 'small');
     y += 7;
-    for (const l of lines) y += g.rich(l, 34, y, 240, PAL.black, { red: PAL.darkRed }, 'small') + 1;
-    y += 1;
+    for (const l of lines) y += g.rich(l, 34, y, 248, PAL.black, { red: PAL.darkRed }, 'small', 6) + 1;
+    y += 2;
   }
-  g.rect(28, SETTINGS_Y - 2 + 24, 264, 1, PAL.grey);
-  g.text('S  NEXT PAGE', 30, SETTINGS_Y + 25, PAL.blue);
-  g.text('P  CONTINUE', 200, SETTINGS_Y + 25, PAL.blue);
+  // the keys up in the title row, so the text has the whole card
+  g.text('S  NEXT PAGE', 30, 14, PAL.blue, 'small');
+  g.text('P  CONTINUE', 292, 14, PAL.blue, 'small', 'right');
 }
 
 export function card(g: Gfx, x: number, y: number, w: number, h: number) {
@@ -223,9 +227,10 @@ export function card(g: Gfx, x: number, y: number, w: number, h: number) {
  */
 export function pauseTaps(page: number, canSpeak = true): { x: number; y: number; w: number; h: number; code: string }[] {
   const y = SETTINGS_Y;
-  const at = (col: 0 | 1, row: number, code: string) => ({ x: col ? 196 : 28, y: y + row * 8, w: col ? 96 : 168, h: 8, code });
+  const at = (col: 0 | 1, row: number, code: string) => ({ x: col ? RIGHT_X - 4 : 28, y: y + row * 8, w: col ? 292 - RIGHT_X + 4 : RIGHT_X - 4 - 28, h: 8, code });
   if (page === RADIO_PAGE) return [...(canSpeak ? [at(0, 3, 'KeyR')] : []), at(1, 3, 'KeyP')];
-  if (!KEY_PAGES[page]) return [at(0, 3, 'KeyS'), at(1, 3, 'KeyP')];
+  // the spotters page: its two keys in the title row
+  if (!KEY_PAGES[page]) return [{ x: 28, y: 10, w: 56, h: 10, code: 'KeyS' }, { x: 240, y: 10, w: 54, h: 10, code: 'KeyP' }];
   return [
     at(0, 0, 'KeyF'), at(0, 1, 'KeyG'), at(0, 2, 'KeyT'), at(0, 3, 'KeyK'),
     at(1, 0, 'KeyN'), at(1, 1, 'KeyP'), at(1, 2, 'KeyS'), at(1, 3, 'KeyB'),
@@ -255,8 +260,8 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   page.keys.forEach((l, i) => {
     const k = lineKeys(l, p.keys);
     // moved keys can make a long line: the small font keeps it clear of the description
-    g.text(k, 30, 26 + i * 8, PAL.darkRed, textWidth(k) > 76 ? 'small' : undefined);
-    g.text(l[1], 110, 26 + i * 8, PAL.black);
+    g.text(k, 30, 26 + i * 8, PAL.darkRed, textWidth(k) > 70 ? 'small' : undefined);
+    g.text(l[1], 104, 26 + i * 8, PAL.black);
   });
   if ((p.page ?? 0) !== PAD_PAGE) g.text('C  CHANGE KEYS', 292, 14, PAL.blue, 'small', 'right');
   const y = SETTINGS_Y;
@@ -265,10 +270,10 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text(`G  LANDING: ${p.realisticLanding ? 'REALISTIC' : 'EASY'}`, 30, y + 9, PAL.blue);
   g.text(`T  TAIL ROTOR: ${p.pedalMode === 'hold' ? 'HOLD KEY' : 'TAP KEY'}`, 30, y + 17, PAL.blue);
   g.text(`K  SIGHT: ${p.classicSight ? 'CLASSIC 1989' : 'MODERN'}`, 30, y + 25, PAL.blue);
-  g.text('N  ABORT MISSION', 200, y + 1, PAL.blue);
-  g.text('P  CONTINUE', 200, y + 9, PAL.blue);
-  g.text('S  NEXT PAGE', 200, y + 17, PAL.blue);
-  g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, 200, y + 25, PAL.blue);
+  g.text('N  ABORT MISSION', RIGHT_X, y + 1, PAL.blue);
+  g.text('P  CONTINUE', RIGHT_X, y + 9, PAL.blue);
+  g.text('S  NEXT PAGE', RIGHT_X, y + 17, PAL.blue);
+  g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, RIGHT_X, y + 25, PAL.blue);
 }
 
 export interface ResultInfo {

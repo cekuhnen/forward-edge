@@ -279,7 +279,7 @@ export class BriefingScreen extends Menu {
       groundOrder(m));
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
-    section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
+    section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))}\u00a0lb}.`);
     const open = world.bases.filter((b) => b.forward && b.friendly).map((b) => `{blue:${b.name.split(' ').pop()}}`);
     const rearm = open.length ? `Rearm at ${open.join(' or ')}.` : '{red:Forward bases overrun.}';
     section('DEPARTURE:', `Home base {blue:${gridRef(world.home.x, world.home.z)}}. ${rearm}`);
@@ -373,7 +373,7 @@ function groundOrder(m: Mission): string {
 }
 
 function weatherText(m: Mission, long = false): string {
-  const km = `${m.visibility / 1000} km`;
+  const km = `${m.visibility / 1000}\u00a0km`;
   const when = long ? (m.night ? 'A {red:night} mission, the sight on infrared.' : 'A {blue:day} mission.') : m.night ? '{red:Night}.' : '{blue:Day}.';
   const sky = {
     clear: 'Skies {blue:clear}.',
@@ -381,7 +381,7 @@ function weatherText(m: Mission, long = false): string {
     mist: long ? `{red:Mist}, only {red:${km}} to see. They see less of you too.` : `{red:Mist}, {red:${km}} to see.`,
     gusty: long ? '{red:Gusty}: expect turbulence low down.' : '{red:Gusty}.',
   }[m.sky];
-  return `${when} ${sky} Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}, {blue:${m.tempF} F}.`;
+  return `${when} ${sky} Wind {blue:${m.windKt}\u00a0kts} from {blue:${String(m.windFrom).padStart(3, '0')}}, {blue:${m.tempF}\u00a0F}.`;
 }
 
 // ------------------------------------------------------------------------------ sick call
@@ -530,13 +530,14 @@ export class ArmingScreen extends Menu {
     const bx = 114, bw = 202;
     g.rect(bx, 4, bw, 50, METAL.lo);
     g.rect(bx + 1, 5, bw - 2, 48, METAL.sky);
-    g.text('ARMING YOUR AH-64A', bx + bw / 2, 8, METAL.title, 'bold', 'center');
+    g.text('ARMING YOUR AH-64A', bx + bw / 2, 7, METAL.title, 'bold', 'center');
     const bars: [ArmRow, string, number, number][] = [
       ['rounds', '30MM ROUNDS', l.rounds, MAX_ROUNDS], ['fuel', 'FUEL', l.fuel, MAX_FUEL],
       ['chaff', 'CHAFF', l.chaff, MAX_CARTRIDGES], ['flares', 'FLARES', l.flares, MAX_CARTRIDGES],
     ];
     bars.forEach(([r, label, v, max], i) => {
-      const y = 19 + i * 8.5;
+      // two pixels between rows, so a label never sits on the next rail
+      const y = 17 + i * 9;
       const sel = focus === r;
       button(g, this.hits, { x: bx + 5, y, w: 24, h: 7 }, '-', () => { this.setRow(ARM_ROWS.indexOf(r)); this.change(r, -1); }, { style: 'green', font: 'big' });
       button(g, this.hits, { x: bx + bw - 29, y, w: 24, h: 7 }, '+', () => { this.setRow(ARM_ROWS.indexOf(r)); this.change(r, 1); }, { style: 'green', font: 'big' });
@@ -552,18 +553,19 @@ export class ArmingScreen extends Menu {
 
     // --- weapon tiles
     TILES.forEach((t, i) => {
-      const x = bx + 3 + (i % 2) * 101, y = 59 + Math.floor(i / 2) * 24;
+      const x = bx + 4 + (i % 2) * 100, y = 59 + Math.floor(i / 2) * 24;
       const fits = t.pod === null || this.station !== 'tips';
       // frame what hangs on the chosen station
       const loaded = this.station === 'tips' ? t.pod === null && l.sidewinders : l[this.station] === t.pod;
-      const icon = { x, y, w: 22, h: 20 }, name = { x: x + 25, y, w: 70, h: 20 };
-      const hover = this.hits.over({ x, y, w: 95, h: 20 });
+      // the name box wide enough for ten bold letters with a margin
+      const icon = { x, y, w: 19, h: 20 }, name = { x: x + 21, y, w: 75, h: 20 };
+      const hover = this.hits.over({ x, y, w: 96, h: 20 });
       inset(g, icon.x, icon.y, icon.w, icon.h, hover ? '#3048e0' : METAL.sky);
       drawWeaponIcon(g, icon, t.icon, !fits);
       inset(g, name.x, name.y, name.w, name.h);
-      t.lines.forEach((s, k) => g.text(s, name.x + name.w / 2, name.y + 2 + k * 9, fits ? '#ffffff' : '#606870', 'bold', 'center'));
-      if (loaded) g.frame(x - 2, y - 2, 99, 24, METAL.title);
-      area(this.hits, { x, y, w: 95, h: 20 }, () => this.load(t));
+      t.lines.forEach((s, k) => g.text(s, name.x + name.w / 2, name.y + 3 + k * 8, fits ? '#ffffff' : '#606870', 'big', 'center'));
+      if (loaded) g.frame(x - 2, y - 2, 100, 24, METAL.title);
+      area(this.hits, { x, y, w: 96, h: 20 }, () => this.load(t));
     });
 
     // --- readout
@@ -737,7 +739,7 @@ export class ChecklistScreen extends Menu {
     };
     item('DO YOU KNOW YOUR COUNTERSIGN?', `A base asks {blue:${m.password}}; you answer {blue:${m.countersign}}. Get it wrong and {red:our own guns open fire}.`);
     item('DO YOU KNOW YOUR TARGETS?', `Primary {blue:${m.primary.label}} at grid {blue:${m.primary.grid}}, secondary {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`);
-    item('REMEMBER THE TIME AND WEATHER', `${weatherText(m, true)} You can lift {blue:${num(maxWeight(m.tempF))} lb}.`);
+    item('REMEMBER THE TIME AND WEATHER', `${weatherText(m, true)} You can lift {blue:${num(maxWeight(m.tempF))}\u00a0lb}.`);
     button(g, this.hits, { x: 6, y: 172, w: 110, h: 22 }, 'YES,', () => this.app.arming(), { sub: 'CONTINUE' });
     button(g, this.hits, { x: 204, y: 172, w: 110, h: 22 }, 'NO, RETURN', () => this.app.briefing(), { sub: 'TO BRIEFING' });
   }

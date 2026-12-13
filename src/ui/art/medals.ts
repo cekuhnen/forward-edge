@@ -69,7 +69,9 @@ export function drawMedal(g: Gfx, b: Box, m: Medal) {
     stripes(g, rx, b.y, rw, rh, RIBBONS[m]);
     g.poly([[rx, b.y + rh], [rx + rw / 2, b.y + rh + 3], [rx + rw, b.y + rh]], RIBBONS[m][0][0]);
   }
-  const cx = b.x + b.w / 2, cy = b.y + rh + (b.h - rh) * 0.52, r = Math.min(b.w * 0.42, (b.h - rh) * 0.5);
+  const r = Math.min(b.w * 0.42, (b.h - rh) * 0.5);
+  // the pendant hangs from the ring, however tall the box
+  const cx = b.x + b.w / 2, cy = b.y + rh + Math.min((b.h - rh) * 0.52, 3 + r);
   g.rect(cx - 1, b.y + rh, 2, 4, GOLD); // ring
   switch (m) {
     case 'nds':

@@ -14,6 +14,7 @@ import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
 import { artImage, CEREMONY_HEIGHT, CEREMONY_IMAGE, CEREMONY_MEDAL, CEREMONY_RIBBON, SHOW_TEMPLATE } from '../ui/art/images';
 import { drawPortrait } from '../ui/art/portraits';
 import { Gfx, H, W } from '../ui/gfx';
+import { textWidth } from '../ui/font';
 import { PAPER, PAPER_COLORS, paperBar, paperPage, rule } from '../ui/theme';
 import { button, choiceRow, radioStack } from '../ui/widgets';
 import { regionFor, type App } from './app';
@@ -493,9 +494,20 @@ export class DebriefScreen extends Menu {
       g.rich('{red:A reprimand goes on your record.} Reprimands slow promotion.', 10, y, W - 20, P.text, PAPER_COLORS);
       y += 22;
     }
-    if (c.medals.length) {
+    if (c.medals.length && 184 - (y + 9) < 36) {
+      // no room for the case above the buttons: the ribbons in a row beside the heading
+      // (the ceremony that follows shows each medal in full)
+      const ly = Math.min(y, 175);
+      const title = c.medals.length > 1 ? 'MEDALS AWARDED:' : 'MEDAL AWARDED:';
+      g.text(title, 10, ly, P.blue, 'bold');
+      const rx = 10 + textWidth(title, 'bold') + 8;
+      c.medals.forEach((m, i) => {
+        g.rect(rx + i * 22 + 1, ly + 1, 18, 7, '#606068');
+        drawRibbon(g, { x: rx + i * 22, y: ly, w: 18, h: 7 }, m);
+      });
+    } else if (c.medals.length) {
       g.text(c.medals.length > 1 ? 'MEDALS AWARDED:' : 'MEDAL AWARDED:', W / 2, y, P.blue, 'bold', 'center');
-      const by = y + 9, bh = Math.max(36, 184 - by);
+      const by = y + 9, bh = 184 - by;
       g.rect(14, by + 2, W - 26, bh, '#606068');
       g.rect(12, by, W - 26, bh, P.ink);
       // side by side, centred
@@ -649,13 +661,13 @@ export class RecordScreen extends Menu {
       if (!MEDAL_ORDER.some((m) => p.medals[m])) g.text('NO DECORATIONS YET', 170, 134, '#808088', 'bold', 'center');
     }
     if (this.confirmClear) {
-      button(g, this.hits, { x: 4, y: 186, w: 120, h: 12 }, 'YES, CLEAR THEM', () => {
+      button(g, this.hits, { x: 4, y: 186, w: 130, h: 12 }, 'YES, CLEAR THEM', () => {
         app.roster.top = [];
         app.saveRoster();
         this.confirmClear = false;
       }, { style: 'red' });
-    } else button(g, this.hits, { x: 4, y: 186, w: 120, h: 12 }, 'CLEAR TOP SCORES', () => (this.confirmClear = true), { style: 'green' });
-    button(g, this.hits, { x: 132, y: 186, w: 84, h: 12 }, 'END GAME', () => app.title(), { style: 'yellow' });
+    } else button(g, this.hits, { x: 4, y: 186, w: 130, h: 12 }, 'CLEAR TOP SCORES', () => (this.confirmClear = true), { style: 'green' });
+    button(g, this.hits, { x: 140, y: 186, w: 76, h: 12 }, 'END GAME', () => app.title(), { style: 'yellow' });
     button(g, this.hits, { x: 224, y: 186, w: 92, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
   }
 }
