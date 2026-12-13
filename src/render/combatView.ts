@@ -16,6 +16,7 @@ import { Headlights } from './headlights';
 import { GroundFlashes } from './groundFlash';
 import { RotorWash, type WashSource } from './rotorWash';
 import { Splashes } from './splash';
+import { Searchlights } from './searchlights';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -268,6 +269,8 @@ export class CombatView {
   private fallFire!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
+  /** Searchlights at the enemy's dug-in positions, by night. */
+  private searchlights: Searchlights;
   /** Water thrown up where strikes land in a river. */
   private splashes: Splashes;
   /** Bursts that fell in water: their dust and earth are not drawn. */
@@ -334,6 +337,8 @@ export class CombatView {
     this.group.add(this.headlights.group);
     this.wash = new RotorWash(this.effects, world);
     this.splashes = new Splashes(this.effects);
+    this.searchlights = new Searchlights(world);
+    this.group.add(this.searchlights.group);
     this.world = world;
     this.groundFlash = new GroundFlashes(world);
     this.group.add(this.groundFlash.mesh);
@@ -534,6 +539,7 @@ export class CombatView {
     this.trail = [];
     this.trailFrom.clear();
     this.wash.clear();
+    this.searchlights.reset(units);
     this.splashes.clear();
   }
 
@@ -973,6 +979,7 @@ export class CombatView {
     // the enemy's helicopters while flying (one waiting on the ground has its rotors idling)
     for (const u of c.units) if (u.alive && u.air && u.air.mode !== 'wait') washers.push({ x: u.x, y: u.y, z: u.z, rotor: 1 });
     this.wash.update(washers, this.look, c.time, dt);
+    this.searchlights.update(c, this.own, eye, night, dt, gf);
 
     // the ground lit by this frame's gunfire
     if (night) this.groundFlash.draw(c.time);
