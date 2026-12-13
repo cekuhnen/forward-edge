@@ -2,7 +2,8 @@
  * Gunfire lighting the ground by night: every muzzle flash throws a brief warm pool of light on
  * the ground under it. The 23 mm flickers it on and off through a burst, each 57 mm shell and
  * tank round flares it once, the ground fight's rifles wink small pools along the line, and a
- * rocket or missile leaving its rail lights the ground for a moment. Fired from high up it
+ * rocket or missile leaving its rail lights the ground for a moment; a flare lights it white as
+ * it falls. Fired from high up it
  * barely reaches the ground, so a gun close to the ground lights it most.
  *
  * Drawn added to the ground, bright in the middle and fading to nothing at the edge; only in the
@@ -28,6 +29,8 @@ interface Pool {
   /** Combat time it lit, and seconds it takes to die away (0: this frame only). */
   at: number;
   life: number;
+  /** Its colour, if not the warm light of fire. */
+  colour?: THREE.Color;
 }
 
 /** How a flash's light reaches the ground from `h` metres up: full on the ground, a quarter at `r` up. */
@@ -56,20 +59,22 @@ export class GroundFlashes {
 
   /**
    * A flash at (x, y, z): `k` its strength, `r` how far its light spreads on the ground, `life`
-   * seconds it dies away over (0 for one frame, as a gun in a burst lights it frame by frame).
+   * seconds it dies away over (0 for one frame, as a gun in a burst lights it frame by frame),
+   * and its colour (the warm light of fire if not given).
    */
-  flash(x: number, y: number, z: number, k: number, r: number, now: number, life = 0) {
+  flash(x: number, y: number, z: number, k: number, r: number, now: number, life = 0, colour?: THREE.Color) {
     if (this.pools.length >= MAX_POOLS) return;
-    this.pools.push({ x, y, z, k, r, at: now, life });
+    this.pools.push({ x, y, z, k, r, at: now, life, colour });
   }
 
   /** Lay this frame's pools on the ground, and let the spent ones go. */
   draw(now: number) {
     let n = 0;
+    let light = FIRE;
     const put = (x: number, y: number, z: number, k: number) => {
       const i = n++ * 3;
       this.pos[i] = x; this.pos[i + 1] = y; this.pos[i + 2] = z;
-      this.col[i] = FIRE.r * k; this.col[i + 1] = FIRE.g * k; this.col[i + 2] = FIRE.b * k;
+      this.col[i] = light.r * k; this.col[i + 1] = light.g * k; this.col[i + 2] = light.b * k;
     };
     const ground = (x: number, z: number, y: number) => (this.world ? terrainHeight(this.world, x, z) : y) + 0.3;
     for (const p of this.pools) {
@@ -81,6 +86,7 @@ export class GroundFlashes {
       const r = p.r * (1 + Math.max(0, up) / (p.r * 2));
       const k = p.k * fade * fromHeight(up, p.r);
       if (k < 0.01) continue;
+      light = p.colour ?? FIRE;
       const ring = (a: number, f: number): [number, number, number] => {
         const x = p.x + Math.cos(a) * r * f, z = p.z + Math.sin(a) * r * f;
         return [x, ground(x, z, gy), z];

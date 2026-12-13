@@ -93,6 +93,13 @@ const HALO_THEIRS = new THREE.Color('#ff5a1e');
 const HALO_TROOPS = new THREE.Color('#ff3a1a');
 const HALO_ENEMY_TROOPS = new THREE.Color('#5aff3a');
 const HALO_HOT = new THREE.Color('#d8ffd8');
+/**
+ * A flare burning lights the ground white under it by night as it falls: its strength and how far
+ * its light reaches, metres (a magnesium flare lights a wide pool, even from well up).
+ */
+const FLARE_LIGHT = new THREE.Color('#fff2d8');
+const FLARE_K = 0.38;
+const FLARE_REACH = 60;
 /** A 57 mm shell is one big round, so its tracer is fatter. */
 const SHELL_SIZE = 0.003;
 /**
@@ -112,7 +119,7 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaf
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { smoke: 0.001, shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -777,6 +784,11 @@ export class CombatView {
         this.craters.push({ x: b.p[0], y: b.p[1] - 2, z: b.p[2], at: c.time - b.age, seed: Math.abs(b.p[0] * 0.13 + b.p[2] * 0.07) % 1 });
       }
       m.position.set(b.p[0], b.p[1] + s.rise * t + size * 0.4, b.p[2]);
+      // a flare lights the ground under it all the while it burns, flickering, dying as it burns out
+      if (b.kind === 'flare' && night) {
+        const flick = 0.8 + 0.2 * Math.sin(c.time * 31 + b.p[0]) * Math.sin(c.time * 17 + b.p[2]);
+        gf.flash(m.position.x, m.position.y, m.position.z, FLARE_K * flick * (1 - t * t), FLARE_REACH, c.time, 0, FLARE_LIGHT);
+      }
       m.rotation.set(b.p[0], b.p[2], t);
       const mat = m.material as THREE.MeshBasicMaterial;
       mat.color.copy(col.set(s.color).lerp(end.set(s.end), Math.min(1, t * 1.6)));
