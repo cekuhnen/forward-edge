@@ -175,7 +175,9 @@ export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean, ground?:
       const off = () => (c.rand() - 0.5) * 2 * EARTH_JITTER;
       c.blasts.push({ kind: 'earth', p: [p[0] + off(), p[1] + k * EARTH_STEP, p[2] + off()], age: 0, life: 3 - k * 0.3 });
     }
-    c.blasts.push({ kind: 'flash', p: [p[0], p[1] + 1.5, p[2]], age: 0, life: 0.25 });
+    // the fireball, and the dust and smoke left hanging over the spot
+    c.blasts.push({ kind: 'shell', p: [p[0], p[1] + 2, p[2]], age: 0, life: 0.7 });
+    c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: 8 });
     c.events.push({ sound: 'explosion', p });
   }
   if (h.crashed) return;

@@ -13,6 +13,7 @@ import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitMod
 import type { Look } from './world';
 import type { World } from '../sim/terrain';
 import { Headlights } from './headlights';
+import { GroundFlashes } from './groundFlash';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -81,7 +82,20 @@ const SMOKE_PUFFS: [number, number, number, number][] = [
   [0.25, 0.7, 0.2, 0.38], [-0.3, 0.65, -0.2, 0.36], [0.05, 0.95, 0, 0.3],
 ];
 
-const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak', 'earth']);
+const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
+/**
+ * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
+ * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
+ */
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { shell: 0.01, earth: 0.006, pall: 0.012 };
+/** How each burst lights the ground by night (groundFlash.ts): strength, radius in metres, seconds. */
+const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
+  shell: [1.3, 45, 0.6],
+  kill: [1, 35, 0.8],
+  rocket: [0.7, 22, 0.35],
+  hellfire: [0.9, 28, 0.5],
+  flash: [0.8, 25, 0.2],
+};
 /** Units whose turret turns to follow you, or to search where they were told to look. */
 const TURRETS = new Set<UnitKind>(['zsu', 's60', 'sa9']);
 /** How fast a turret slews, radians a second: onto you when tracking, and searching. */
@@ -106,7 +120,10 @@ const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number;
   flash: { color: '#ffffe0', end: '#ff9020', from: 3, to: 7, rise: 0, opacity: 1 },
   flak: { color: '#242220', end: '#4a4642', from: 3, to: 8, rise: 0.5, opacity: 0.9 },
   // an artillery shell bursting on the ground: a fountain of dark earth that settles to dust
-  earth: { color: '#3a2e22', end: '#7c6e5a', from: 2, to: 9, rise: 6, opacity: 0.95 },
+  earth: { color: '#3a2e22', end: '#7c6e5a', from: 2, to: 14, rise: 10, opacity: 0.95 },
+  // an artillery shell on the ground: a fireball, then a tall pall of dust and smoke over the spot
+  shell: { color: '#fff4c0', end: '#ff5a10', from: 6, to: 18, rise: 6, opacity: 1 },
+  pall: { color: '#4a423a', end: '#8a8478', from: 8, to: 30, rise: 26, opacity: 0.7 },
   flare: { color: '#ffffff', end: '#ffd060', from: 0.8, to: 0.5, rise: -14, opacity: 1 },
   chaff: { color: '#c8ccd0', end: '#9aa0a6', from: 2, to: 9, rise: -4, opacity: 0.35 },
 };
@@ -145,7 +162,12 @@ export class CombatView {
     this.look = look;
     this.effects.visible = look !== 'flir';
     this.headlights.group.visible = look === 'night';
+    this.groundFlash.mesh.visible = look === 'night';
   }
+  /** The ground lit by gunfire, by night. */
+  private groundFlash: GroundFlashes;
+  /** Rounds, missiles and the ground fight's shots already seen leave the gun (their flash is lit once). */
+  private fired = new WeakSet<object>();
   /** Lamps on the vehicles that are driving, by night. */
   private headlights: Headlights;
   private unitMeshes: THREE.Group[] = [];
@@ -185,6 +207,8 @@ export class CombatView {
     this.headlights = new Headlights(world);
     this.headlights.group.visible = false;
     this.group.add(this.headlights.group);
+    this.groundFlash = new GroundFlashes(world);
+    this.group.add(this.groundFlash.mesh);
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -353,6 +377,7 @@ export class CombatView {
     this.wrecked = units.map(() => false);
     this.aims = [];
     this.headlights.reset(units);
+    this.groundFlash.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -373,6 +398,19 @@ export class CombatView {
     this.syncWing(c);
     this.syncMate(c);
     this.headlights.update(c, this.look === 'night');
+    const night = this.look === 'night';
+    const gf = this.groundFlash;
+    // a shot first seen this frame left its gun since the last one: its flash lights the ground
+    const fresh = (o: object) => !this.fired.has(o) && !!this.fired.add(o);
+    for (const r of both(c.rounds, gh?.rounds)) {
+      // our chain gun (and the wingman's): back along its flight to about where it left the gun
+      if (fresh(r) && night) gf.flash(r.p[0] - r.v[0] * dt * 0.5, r.p[1] - r.v[1] * dt * 0.5, r.p[2] - r.v[2] * dt * 0.5, 0.35, 16, c.time, 0.05);
+    }
+    for (const ms of both<{ p: number[] }>(c.missiles, gh?.missiles)) if (fresh(ms) && night) gf.flash(ms.p[0], ms.p[1], ms.p[2], 0.9, 30, c.time, 0.35);
+    for (const ms of both<{ p: number[] }>(c.enemyMissiles, gh?.enemyMissiles)) if (fresh(ms) && night) gf.flash(ms.p[0], ms.p[1], ms.p[2], 0.9, 30, c.time, 0.35);
+    for (const sh of c.troops.shots) {
+      if (fresh(sh) && night) gf.flash(sh.p[0], sh.p[1], sh.p[2], sh.big ? 0.7 : 0.18, sh.big ? 24 : 8, c.time, sh.big ? 0.15 : 0.06);
+    }
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
       // ground units drive to cover and back when their group is hit (react.ts)
@@ -417,6 +455,11 @@ export class CombatView {
         for (const f of flashes) {
           if (u.kind === 's60') lightFlash(f, shell, 1 - since * 6);
           else lightFlash(f, firing && Math.random() < 0.55);
+        }
+        // the flash lights the ground round the gun: once and big for each 57 mm shell, flickering through a 23 mm burst
+        if (night && flashes.some((f) => f.visible)) {
+          if (u.kind === 's60') gf.flash(u.x, u.y + 2, u.z, 0.9 * (1 - since * 6), 28, c.time);
+          else gf.flash(u.x, u.y + 2, u.z, 0.3 + 0.25 * Math.random(), 20, c.time);
         }
       }
       if (!u.alive && !this.wrecked[i] && !u.air?.falling) {
@@ -529,8 +572,15 @@ export class CombatView {
       const s = BLAST_STYLE[b.kind];
       const t = b.age / b.life;
       const m = this.blasts.next();
-      const size = s.from + (s.to - s.from) * Math.sqrt(t);
+      let size = s.from + (s.to - s.from) * Math.sqrt(t);
+      const least = BLAST_MIN[b.kind];
+      if (least) size = Math.max(size, eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2])) * least * (1 - t * 0.5));
       m.scale.setScalar(size);
+      // the fireball shows over the earth it throws up (none of them hide what is drawn after)
+      m.renderOrder = b.kind === 'shell' ? 1 : 0;
+      // a burst lights the ground round it by night, once as it goes off
+      const light = BLAST_LIGHT[b.kind];
+      if (light && fresh(b) && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
       m.position.set(b.p[0], b.p[1] + s.rise * t + size * 0.4, b.p[2]);
       m.rotation.set(b.p[0], b.p[2], t);
       const mat = m.material as THREE.MeshBasicMaterial;
@@ -554,6 +604,10 @@ export class CombatView {
       }
     });
     this.burning.end();
+
+    // the ground lit by this frame's gunfire
+    if (night) this.groundFlash.draw(c.time);
+    else this.groundFlash.clear();
 
     // smoke screens: a heap of grey puffs per cloud, billowing out and thinning away
     this.smoke.begin();

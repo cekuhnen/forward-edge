@@ -582,7 +582,8 @@ function stepBattery(c: Combat, world: World, h: Heli) {
 function shellLands(c: Combat, world: World, [x, z]: XZ) {
   const y = terrainHeight(world, x, z);
   for (let k = 0; k < 3; k++) c.blasts.push({ kind: 'earth', p: [x + (c.rand() - 0.5) * 6, y + k * 4, z + (c.rand() - 0.5) * 6], age: 0, life: 3 - k * 0.3 });
-  blast(c, 'flash', [x, y + 1.5, z]);
+  blast(c, 'shell', [x, y + 2, z]);
+  blast(c, 'pall', [x, y + 4, z]);
   c.events.push({ sound: 'explosion', p: [x, y, z] });
   for (const u of c.units) {
     if (!u.alive || !u.enemy || u.air || Math.hypot(u.x - x, u.z - z) > SHELL_KILL) continue;
