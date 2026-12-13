@@ -370,7 +370,7 @@ export class WorldView {
     scene.add(this.lights.group);
     addSceneryMeshes(scene, world, ground);
     ground.build(scene);
-    this.combat = new CombatView(scene);
+    this.combat = new CombatView(scene, world);
     this.camera.layers.enable(EYE_LAYER);
   }
 

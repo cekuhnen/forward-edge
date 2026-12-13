@@ -11,6 +11,8 @@ import { searchPoint } from '../sim/react';
 import { paint } from './shapes';
 import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
 import type { Look } from './world';
+import type { World } from '../sim/terrain';
+import { Headlights } from './headlights';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -142,7 +144,10 @@ export class CombatView {
   setLook(look: Look) {
     this.look = look;
     this.effects.visible = look !== 'flir';
+    this.headlights.group.visible = look === 'night';
   }
+  /** Lamps on the vehicles that are driving, by night. */
+  private headlights: Headlights;
   private unitMeshes: THREE.Group[] = [];
   private wrecked: boolean[] = [];
   /** Burnt-out wrecks from earlier flights (orbat.ts): scenery, built when the battle's list changes. */
@@ -175,8 +180,11 @@ export class CombatView {
   private ourTracer = new THREE.MeshBasicMaterial({ color: '#ff4a2a' });
   private theirTracer = new THREE.MeshBasicMaterial({ color: '#7cff5a' });
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, world?: World) {
     scene.add(this.group);
+    this.headlights = new Headlights(world);
+    this.headlights.group.visible = false;
+    this.group.add(this.headlights.group);
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -344,6 +352,7 @@ export class CombatView {
     });
     this.wrecked = units.map(() => false);
     this.aims = [];
+    this.headlights.reset(units);
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -363,6 +372,7 @@ export class CombatView {
     this.syncScout(c);
     this.syncWing(c);
     this.syncMate(c);
+    this.headlights.update(c, this.look === 'night');
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
       // ground units drive to cover and back when their group is hit (react.ts)

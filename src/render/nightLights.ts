@@ -145,10 +145,16 @@ function baseLights(world: World, lights: Light[], big: Light[], beacons: Light[
 }
 
 /**
+ * The least size of a light on screen, buffer pixels: `small` for windows, `large` for lamps.
+ * Shared by every light material (vehicle headlights too); NightLights.setPixel sets them.
+ */
+export const LIGHT_PX = { small: { value: 1 }, large: { value: 1 } };
+
+/**
  * Points that are `metres` across up close and never less than the `minPx` uniform (buffer
  * pixels) far off.
  */
-function lightMaterial(metres: number, minPx: { value: number }): THREE.PointsMaterial {
+export function lightMaterial(metres: number, minPx: { value: number }): THREE.PointsMaterial {
   const m = new THREE.PointsMaterial({ size: metres, sizeAttenuation: true, vertexColors: true, fog: false, depthWrite: false });
   // keep the look tinting off it (world.ts); the lights show only by night anyway
   m.userData.glow = true;
@@ -180,8 +186,8 @@ const BLINK = 1.4;
 
 export class NightLights {
   readonly group = new THREE.Group();
-  private small = { value: 1 };
-  private large = { value: 1 };
+  private small = LIGHT_PX.small;
+  private large = LIGHT_PX.large;
 
   constructor(world: World) {
     const windowsLit: Light[] = [];
