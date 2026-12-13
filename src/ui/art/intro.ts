@@ -73,9 +73,10 @@ export function heliPoint(p: HeliPose, mx: number, my: number): [number, number]
 
 /** The chin gun turns about this point under the nose (metres). */
 export const GUN: [number, number] = [0, 0.7];
-/** Along the gun from the pivot, metres: receiver back and front, barrel to the muzzle brake, muzzle. */
-const RECEIVER: [number, number] = [-0.32, 0.16];
-const BRAKE = 1.3;
+/** Along the gun from the pivot, metres: the receiver's back and front, the recoil collar's end, the flash suppressor and the muzzle. */
+const RECEIVER: [number, number] = [-0.34, 0.2];
+const COLLAR = 0.4;
+const BRAKE = 1.28;
 const MUZZLE = 1.46;
 
 /** The gun's direction: x right, y up, z towards the viewer. */
@@ -264,6 +265,22 @@ function poly(c: Ctx, pts: [number, number][], fill: string | CanvasGradient, ed
   outline(c, edge);
 }
 
+/** A closed shape through `pts`, each corner rounded by its own radius: [x, y, radius]. */
+function rounded(c: Ctx, pts: [number, number, number][], fill: string | CanvasGradient, edge?: number) {
+  const n = pts.length;
+  c.beginPath();
+  c.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);
+  for (let i = 0; i < n; i++) {
+    const [x, y, r] = pts[i];
+    const [nx, ny] = pts[(i + 1) % n];
+    c.arcTo(x, y, nx, ny, r);
+  }
+  c.closePath();
+  c.fillStyle = fill;
+  c.fill();
+  outline(c, edge);
+}
+
 function disc(c: Ctx, x: number, y: number, r: number, fill: string | CanvasGradient, edge?: number) {
   c.beginPath();
   c.arc(x, y, r, 0, TAU);
@@ -330,20 +347,22 @@ function stabilator(c: Ctx) {
 }
 
 function engines(c: Ctx) {
-  // the deck the engines hang from, in shadow: it shows in the gap between each engine and the body
-  rrect(c, -0.8, 2.5, 0.8, 3.05, 0.05, C.bodyLo);
   // the fairing over the rotor drive, between the engines
   poly(c, [[-0.44, 2.95], [0.44, 2.95], [0.3, 3.4], [-0.3, 3.4]], bodyGrad(c, 2.95, 3.4), LINE);
   for (const s of [-1, 1]) {
-    // the nacelle, a pod apart from the body
-    rrect(c, s * 0.62, 2.36, s * 1.32, 3.22, 0.22, bodyGrad(c, 2.36, 3.22), LINE);
+    // the fairing that joins the nacelle to the body: its top slopes down from the nacelle to
+    // the cockpit side, the face below it in shadow
+    poly(c, [[s * 0.26, 3.02], [s * 0.5, 3.2], [s * 0.5, 2.46], [s * 0.26, 2.46]], vgrad(c, 2.46, 3.2, [[0, C.body], [1, C.bodyLo]]), LINE);
+    stroke(c, [[s * 0.36, 3.1], [s * 0.49, 3.19]], C.rim, 0.018);
+    // the nacelle, close against the body, its lower outer corner rounded off wide
+    rounded(c, [[s * 0.5, 3.22, 0.1], [s * 1.2, 3.22, 0.16], [s * 1.2, 2.36, 0.4], [s * 0.5, 2.36, 0.1]], bodyGrad(c, 2.36, 3.22), LINE);
     // a short antenna on top
-    stroke(c, [[s * 0.86, 3.22], [s * 0.86, 3.42]], C.metalLo, 0.025);
-    disc(c, s * 0.86, 3.43, 0.028, C.metalLo);
-    // the intake, low and to the inside: a thick lip round a dark mouth, the cone in the middle
-    // and no blades to see, the particle separator hides them
-    const x = s * 0.93;
-    const y = 2.7;
+    stroke(c, [[s * 0.78, 3.22], [s * 0.78, 3.42]], C.metalLo, 0.025);
+    disc(c, s * 0.78, 3.43, 0.028, C.metalLo);
+    // the intake in the middle of the nacelle's face: a thick lip round a dark mouth, the cone
+    // dead centre, and no blades to see, the particle separator hides them
+    const x = s * 0.85;
+    const y = 2.78;
     disc(c, x, y, 0.29, bodyGrad(c, y - 0.29, y + 0.29), LINE);
     disc(c, x, y, 0.215, '#050505', LINE);
     c.beginPath();
@@ -351,45 +370,52 @@ function engines(c: Ctx) {
     c.strokeStyle = '#17150f';
     c.lineWidth = 0.02;
     c.stroke();
-    disc(c, x, y, 0.09, vgrad(c, y - 0.09, y + 0.09, [[0, C.metalHi], [0.5, C.metal], [1, C.metalLo]]), LINE);
+    // the cone: mid grey all round so the whole of it shows against the dark, lit on top
+    disc(c, x, y, 0.095, '#4b4f53', LINE);
+    disc(c, x - s * 0.012, y + 0.022, 0.06, '#7d8287');
+    disc(c, x, y, 0.025, C.metalLo);
     // the sunset catching the lip and the top of the cowling
     c.beginPath();
     c.arc(x, y, 0.29, 0.25 * Math.PI, 0.75 * Math.PI);
     c.strokeStyle = C.rim;
     c.lineWidth = 0.025;
     c.stroke();
-    stroke(c, [[s * 0.75, 3.21], [s * 1.18, 3.21]], C.rim, 0.025);
+    stroke(c, [[s * 0.6, 3.21], [s * 1.08, 3.21]], C.rim, 0.025);
   }
 }
 
 function fuselage(c: Ctx) {
-  // the avionics bays: rounded shoulders either side of the lower cockpit, running back along
-  // the body (their doors are on the sides, out of sight), then the narrow body over them
+  // the avionics bays: rounded shoulders low either side of the nose, under the wing roots,
+  // running back along the body (their doors are on the sides, out of sight); then the body
   for (const s of [-1, 1]) {
     c.beginPath();
-    c.moveTo(s * 0.4, 0.98);
-    c.lineTo(s * 0.8, 0.98);
-    c.quadraticCurveTo(s * 1.0, 0.98, s * 1.0, 1.2);
-    c.lineTo(s * 1.0, 1.45);
-    c.quadraticCurveTo(s * 0.98, 1.9, s * 0.55, 1.98);
-    c.lineTo(s * 0.4, 1.98);
+    c.moveTo(s * 0.4, 0.9);
+    c.lineTo(s * 0.8, 0.9);
+    c.quadraticCurveTo(s * 1.0, 0.9, s * 1.0, 1.08);
+    c.lineTo(s * 1.0, 1.2);
+    c.quadraticCurveTo(s * 0.98, 1.55, s * 0.6, 1.6);
+    c.lineTo(s * 0.4, 1.6);
     c.closePath();
-    c.fillStyle = bodyGrad(c, 0.98, 1.98);
+    c.fillStyle = bodyGrad(c, 0.9, 1.6);
     c.fill();
     outline(c, LINE);
     c.beginPath();
-    c.moveTo(s * 0.98, 1.5);
-    c.quadraticCurveTo(s * 0.96, 1.88, s * 0.58, 1.955);
+    c.moveTo(s * 0.985, 1.24);
+    c.quadraticCurveTo(s * 0.96, 1.53, s * 0.62, 1.58);
     c.strokeStyle = C.rim;
     c.lineWidth = 0.022;
     c.stroke();
     // one fastener on the front of each
-    disc(c, s * 0.78, 1.28, 0.04, C.bodyLo);
-    disc(c, s * 0.78, 1.28, 0.016, C.metalHi);
+    disc(c, s * 0.78, 1.14, 0.04, C.bodyLo);
+    disc(c, s * 0.78, 1.14, 0.016, C.metalHi);
   }
-  rrect(c, -0.52, 0.84, 0.52, 3.3, 0.18, bodyGrad(c, 0.84, 3.3), LINE);
-  for (const s of [-1, 1]) stroke(c, [[s * 0.52, 1.0], [s * 0.52, 3.1]], C.edge, 0.02);
-  stroke(c, [[-0.5, 1.92], [0.5, 1.92]], 'rgba(10,12,8,0.6)', 0.018);
+  // the cockpit and nose: narrow at the canopy roof, widening steadily down to the gunner's
+  // sill, then the nose rounding under into the chin
+  rounded(c, [
+    [-0.37, 3.32, 0.06], [0.37, 3.32, 0.06], [0.6, 1.98, 0.3], [0.57, 0.84, 0.26],
+    [-0.57, 0.84, 0.26], [-0.6, 1.98, 0.3],
+  ], bodyGrad(c, 0.84, 3.32), LINE);
+  stroke(c, [[-0.3, 3.31], [0.3, 3.31]], C.rim, 0.02);
 }
 
 function wings(c: Ctx) {
@@ -499,15 +525,16 @@ function pane(c: Ctx, pts: [number, number][], top: number, bottom: number) {
 }
 
 function canopies(c: Ctx) {
-  // the pilot sits behind and higher, so his windscreen shows over the gunner's; each
-  // windscreen is one flat pane, with no post down the middle
-  poly(c, [[-0.45, 2.48], [0.45, 2.48], [0.34, 3.2], [-0.34, 3.2]], C.edge);
-  pane(c, [[-0.4, 2.54], [0.4, 2.54], [0.3, 3.14], [-0.3, 3.14]], 3.14, 2.54);
-  poly(c, [[-0.51, 1.97], [0.51, 1.97], [0.46, 2.47], [-0.46, 2.47]], C.edge);
-  pane(c, [[-0.46, 2.02], [0.46, 2.02], [0.42, 2.42], [-0.42, 2.42]], 2.42, 2.02);
+  // the pilot sits behind and higher, so his windscreen shows over the gunner's. Each windscreen
+  // is one flat pane with no post down the middle, and both frames follow the slope of the
+  // cockpit sides, wider at the foot
+  poly(c, [[-0.48, 2.48], [0.48, 2.48], [0.35, 3.2], [-0.35, 3.2]], C.edge);
+  pane(c, [[-0.43, 2.54], [0.43, 2.54], [0.31, 3.14], [-0.31, 3.14]], 3.14, 2.54);
+  poly(c, [[-0.56, 1.97], [0.56, 1.97], [0.48, 2.47], [-0.48, 2.47]], C.edge);
+  pane(c, [[-0.51, 2.02], [0.51, 2.02], [0.44, 2.42], [-0.44, 2.42]], 2.42, 2.02);
   // the upper wire cutter: a short blade on the canopy roof, above the pilot's windscreen
   poly(c, [[-0.04, 3.19], [0.04, 3.19], [0.014, 3.42], [-0.014, 3.42]], C.metalLo, LINE);
-  stroke(c, [[-0.34, 3.2], [0.34, 3.2]], C.rim, 0.022);
+  stroke(c, [[-0.35, 3.2], [0.35, 3.2]], C.rim, 0.022);
   stroke(c, [[-0.016, 3.22], [-0.006, 3.4]], C.rim, 0.012);
 }
 
@@ -566,43 +593,120 @@ function gunTube(c: Ctx, p: HeliPose, s0: number, s1: number, r: number, color: 
   c.stroke();
 }
 
+type V3 = [number, number, number];
+
+/** The gun's own axes: f along the barrel, u across it, v up from its top (x right, y up, z to us). */
+function gunAxes(p: HeliPose): { f: V3; u: V3; v: V3 } {
+  const { az, el } = p.gun;
+  return {
+    f: gunDir(p),
+    u: [Math.cos(az), 0, -Math.sin(az)],
+    v: [-Math.sin(el) * Math.sin(az), Math.cos(el), -Math.sin(el) * Math.cos(az)],
+  };
+}
+
+/** A point on the gun, `a` along it, `b` across and `h` up, as metres on the picture. */
+function gunPoint(p: HeliPose, a: number, b: number, h: number, recoils = true): [number, number] {
+  const { f, u, v } = gunAxes(p);
+  const k = a - (recoils ? p.gun.recoil : 0);
+  return [GUN[0] + f[0] * k + u[0] * b + v[0] * h, GUN[1] + f[1] * k + u[1] * b + v[1] * h];
+}
+
 /**
- * The M230 chain gun in its turret under the chin, drawn from its real shape turned in 3D: a
- * boxy receiver in the cradle, a long thin barrel and the muzzle brake. Pointed at the viewer
- * it is a set of rings; turned away the barrel shows its length.
+ * A box on the gun, `a0` to `a1` along it, `b0` to `b1` across and `h0` to `h1` up: only the
+ * faces turned to us, each in its own shade.
+ */
+function gunBox(c: Ctx, p: HeliPose, a0: number, a1: number, b0: number, b1: number, h0: number, h1: number) {
+  const { f, u, v } = gunAxes(p);
+  const faces: [number, [number, number, number][], string][] = [
+    [f[2], [[a1, b0, h0], [a1, b1, h0], [a1, b1, h1], [a1, b0, h1]], '#26292c'],
+    [-f[2], [[a0, b0, h0], [a0, b1, h0], [a0, b1, h1], [a0, b0, h1]], '#26292c'],
+    [u[2], [[a0, b1, h0], [a1, b1, h0], [a1, b1, h1], [a0, b1, h1]], C.metal],
+    [-u[2], [[a0, b0, h0], [a1, b0, h0], [a1, b0, h1], [a0, b0, h1]], C.metal],
+    [v[2], [[a0, b0, h1], [a1, b0, h1], [a1, b1, h1], [a0, b1, h1]], '#6a6f73'],
+    [-v[2], [[a0, b0, h0], [a1, b0, h0], [a1, b1, h0], [a0, b1, h0]], C.metalLo],
+  ];
+  for (const [facing, pts, col] of faces) {
+    if (facing > 1e-4) poly(c, pts.map(([a, b, hh]) => gunPoint(p, a, b, hh)), col, LINE);
+  }
+}
+
+/** The M230's receiver: a long box with a ridge down each flank and a sloped nose. */
+function receiver(c: Ctx, p: HeliPose) {
+  const [a0, a1] = RECEIVER;
+  const W = 0.065;
+  const H = 0.08;
+  gunBox(c, p, a0, a1 - 0.06, -W, W, -H, H);
+  // the nose, stepped down to the barrel
+  gunBox(c, p, a1 - 0.06, a1, -W * 0.8, W * 0.8, -H * 0.75, H * 0.55);
+  const { u } = gunAxes(p);
+  for (const side of [-1, 1]) {
+    if (side * u[2] <= 1e-4) continue;
+    stroke(c, [gunPoint(p, a0 + 0.03, side * W, 0.015), gunPoint(p, a1 - 0.08, side * W, 0.015)], '#55595c', 0.014);
+    stroke(c, [gunPoint(p, a0 + 0.03, side * W, -0.035), gunPoint(p, a1 - 0.08, side * W, -0.035)], C.metalLo, 0.01);
+  }
+}
+
+/**
+ * The M230 chain gun in its turret under the chin, built in 3D and turned with the turret: the
+ * turntable under the body, the yoke's two arms down to the trunnions, the long receiver with
+ * the feeder on its side where the ammunition chute comes in, the recoil collar, the long thin
+ * barrel and the slotted flash suppressor. Pointed at
+ * us it is the square end of the receiver behind the muzzle; turned away, the barrel's length.
  */
 function gun(c: Ctx, p: HeliPose) {
-  // the turret ring under the fuselage and the yoke the gun hangs from
+  const { f, u } = gunAxes(p);
+  // the turntable under the fuselage
   c.beginPath();
-  c.ellipse(GUN[0], GUN[1] + 0.11, 0.21, 0.06, 0, 0, TAU);
+  c.ellipse(GUN[0], GUN[1] + 0.1, 0.18, 0.04, 0, 0, TAU);
   c.fillStyle = C.metalLo;
   c.fill();
-  rrect(c, -0.11, GUN[1] - 0.04, 0.11, GUN[1] + 0.12, 0.03, vgrad(c, GUN[1] - 0.04, GUN[1] + 0.12, [[0, C.metal], [1, C.metalLo]]));
-  // the ammunition chute from the magazine, into the side of the receiver
-  const feed = alongGun(p, -0.05);
-  stroke(c, [[-0.28, 0.88], [feed[0] - 0.08, feed[1] + 0.02]], '#202219', 0.06);
-  const d = gunDir(p);
-  const towards = d[2] >= 0;
-  const receiver = () => {
-    gunRing(c, p, RECEIVER[0], 0.1, C.metalLo);
-    gunTube(c, p, RECEIVER[0], RECEIVER[1], 0.1, C.metal);
-    gunTube(c, p, RECEIVER[0], RECEIVER[1], 0.04, C.metalHi);
-    gunRing(c, p, RECEIVER[1], 0.1, vgrad(c, GUN[1] - 0.1, GUN[1] + 0.1, [[0, C.metalHi], [1, C.metal]]));
+  rrect(c, -0.17, GUN[1] + 0.1, 0.17, GUN[1] + 0.17, 0.03, vgrad(c, GUN[1] + 0.1, GUN[1] + 0.17, [[0, '#6a6f73'], [1, C.metal]]), LINE);
+  // the ammunition chute from the magazine, into the feeder on the receiver's left side
+  const feed = gunPoint(p, -0.17, -0.125, 0.01);
+  stroke(c, [[-0.3, 0.88], feed], '#202219', 0.06);
+  const feeder = () => gunBox(c, p, -0.3, -0.06, -0.125, -0.065, -0.05, 0.055);
+  // the yoke: an arm each side, from the turntable down to the trunnion
+  const arm = (side: number) => {
+    const t = gunPoint(p, 0, side * 0.1, 0, false);
+    poly(c, [[t[0] - 0.035, GUN[1] + 0.12], [t[0] + 0.035, GUN[1] + 0.12], [t[0] + 0.025, t[1]], [t[0] - 0.025, t[1]]], C.metal, LINE);
+    disc(c, t[0], t[1], 0.032, '#6a6f73', LINE);
   };
+  const near = u[2] >= 0 ? 1 : -1;
   const barrel = () => {
-    gunTube(c, p, RECEIVER[1], BRAKE, 0.032, C.metalLo);
-    gunTube(c, p, BRAKE, MUZZLE, 0.05, C.metal);
-    gunRing(c, p, MUZZLE, 0.05, C.metalHi);
-    gunRing(c, p, MUZZLE, 0.022, '#000');
+    const towards = f[2] >= 0;
+    const ring = (a: number, r: number, fill: string) => gunRing(c, p, a, r, fill);
+    const suppressor = () => {
+      gunTube(c, p, BRAKE, MUZZLE, 0.042, C.metal);
+      for (const a of [1.33, 1.39]) gunTube(c, p, a, a + 0.025, 0.043, '#101113');
+    };
+    if (towards) {
+      // seen from in front: the collar behind, then the barrel, the suppressor and the bore
+      gunTube(c, p, RECEIVER[1], COLLAR, 0.045, C.metal);
+      ring(COLLAR, 0.045, '#55595c');
+      gunTube(c, p, COLLAR, BRAKE, 0.026, C.metalLo);
+      stroke(c, [gunPoint(p, COLLAR, 0, 0.012), gunPoint(p, BRAKE, 0, 0.012)], '#55595c', 0.01);
+      suppressor();
+      ring(MUZZLE, 0.042, '#6a6f73');
+      ring(MUZZLE, 0.018, '#000');
+    } else {
+      // seen from behind: the suppressor's back end, then the barrel and the collar
+      ring(BRAKE, 0.042, C.metal);
+      suppressor();
+      gunTube(c, p, COLLAR, BRAKE, 0.026, C.metalLo);
+      stroke(c, [gunPoint(p, COLLAR, 0, 0.012), gunPoint(p, BRAKE, 0, 0.012)], '#55595c', 0.01);
+      gunTube(c, p, RECEIVER[1], COLLAR, 0.045, C.metal);
+    }
   };
-  // the nearer end goes on top
-  if (towards) {
-    receiver();
-    barrel();
-  } else {
-    barrel();
-    receiver();
-  }
+  // the far parts first: a barrel turned away goes behind everything, one turned to us in front
+  if (f[2] < 0) barrel();
+  arm(-near);
+  // the feeder is on the receiver's left: behind it when that side is turned away
+  if (u[2] > 0) feeder();
+  receiver(c, p);
+  if (u[2] <= 0) feeder();
+  arm(near);
+  if (f[2] >= 0) barrel();
 }
 
 function gear(c: Ctx) {
