@@ -299,6 +299,46 @@ export function drawRoute(g: Gfx, v: MapView, route: XZ[]) {
   ctx.restore();
 }
 
+/** An enemy helicopter HQ reports while its flash traffic is on: a raider, a Hip, an escort. */
+export interface MapAir {
+  x: number;
+  z: number;
+  heading: number;
+  kind: 'hind' | 'hip';
+}
+
+/** The helicopters among `ids` still flying or on the ground, for the map. Ordinary Hinds are never passed in: HQ doesn't know where they are. */
+export function airFrom(units: Unit[], ids: number[]): MapAir[] {
+  return ids
+    .map((id) => units[id])
+    .filter((u): u is Unit => !!u && u.alive && !!u.air)
+    .map((u) => ({ x: u.x, z: u.z, heading: u.heading, kind: u.kind === 'hip' ? 'hip' : 'hind' }));
+}
+
+/** Helicopters of one kind closer than this on the map, pixels, are drawn as one with a count. */
+const AIR_MERGE = 10;
+
+/** HQ's enemy helicopters: the sprite in the enemy's gold over a dark shadow, its type under it; a pair flying together as one, "2 HIPS". */
+export function drawEnemyAir(g: Gfx, v: MapView, air: MapAir[], clock: number) {
+  const marks: { x: number; y: number; heading: number; kind: MapAir['kind']; n: number }[] = [];
+  for (const a of air) {
+    const [x, y] = toScreen(v, a.x, a.z);
+    const near = marks.find((m) => m.kind === a.kind && Math.hypot(m.x - x, m.y - y) < AIR_MERGE);
+    if (near) {
+      near.x = (near.x * near.n + x) / (near.n + 1);
+      near.y = (near.y * near.n + y) / (near.n + 1);
+      near.n++;
+    } else marks.push({ x, y, heading: a.heading, kind: a.kind, n: 1 });
+  }
+  for (const m of marks) {
+    const len = m.kind === 'hip' ? 10 : 9;
+    drawHeliSprite(g, m.x + 0.6, m.y + 0.6, m.heading, PAL.black, len, clock);
+    drawHeliSprite(g, m.x, m.y, m.heading, TROOP_GOLD, len, clock);
+    const name = m.kind === 'hip' ? 'HIP' : 'HIND';
+    g.text(m.n > 1 ? `${m.n} ${name}S` : name, Math.round(m.x), Math.round(m.y) + 5, TROOP_GOLD, 'small', 'center');
+  }
+}
+
 /** HQ's latest circle round the raiders (search.ts): where they were, metres across, and seconds old. */
 export interface MapSearch {
   x: number;

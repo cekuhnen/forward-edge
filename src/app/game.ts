@@ -66,7 +66,7 @@ import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSecto
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { collectiveRate, mixAxis, WING_PAD_NAMES, type PadMode } from './gamepad';
-import { toWorld, troopsFrom } from '../ui/mapdraw';
+import { airFrom, toWorld, troopsFrom } from '../ui/mapdraw';
 
 const STEP = 1 / 60;
 /** Collective lever speed in full travel per second (held, Shift held) and the smallest step for a tap. */
@@ -342,6 +342,15 @@ export class Game {
 
   private save() {
     saveSettings(this.settings);
+  }
+
+  /** Enemy helicopters HQ reports while their flash traffic is on: the raid's Hinds, the Hips and their escort. */
+  private reportedAir(): number[] {
+    return [
+      ...(this.raid?.state === 'on' ? this.raid.ids : []),
+      ...(this.airmobile?.state === 'on' ? [...this.airmobile.hips.map((f) => f.id), this.airmobile.escort] : []),
+      ...(this.supply?.state === 'on' && this.supply.carrier === 'hips' ? this.supply.ids : []),
+    ];
   }
 
   /** Units you destroyed so far, enemy only (the wingman's are its own). */
@@ -1442,7 +1451,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search));
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()));
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
