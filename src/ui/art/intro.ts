@@ -105,7 +105,7 @@ export function caseChute(p: HeliPose): [number, number] {
 }
 
 /** Heights of the Hellfires' centres on each launcher, upper row and lower row, metres. */
-const ROWS = [1.15, 0.82] as const;
+const ROWS = [1.38, 1.06] as const;
 
 /** The lower inner Hellfire of the left (-1) or right (+1) launcher, logical pixels. */
 export function hellfireRail(p: HeliPose, side: -1 | 1): [number, number] {
@@ -308,15 +308,15 @@ function rotor(c: Ctx, angle: number) {
   c.ellipse(0, HUB, R, 0.09, 0, 0, TAU);
   c.fill();
   // four blades, each with two fading copies behind it for the blur of their turn
+  // four broad blades, seen nearly edge-on so they taper from a thick root to a thin tip, each
+  // with two fading copies behind it for the blur of their turn
   for (let k = 0; k < 4; k++) {
     for (let ghost = 2; ghost >= 0; ghost--) {
       const a = angle + (k * Math.PI) / 2 - ghost * 0.14;
-      c.strokeStyle = ghost ? `rgba(22,22,20,${0.32 / ghost})` : '#1a1b18';
-      c.lineWidth = 0.07;
-      c.beginPath();
-      c.moveTo(0, HUB);
-      c.lineTo(Math.cos(a) * R, HUB + Math.sin(a) * 0.09);
-      c.stroke();
+      const tx = Math.cos(a) * R;
+      const ty = HUB + Math.sin(a) * 0.09;
+      const root = 0.06 * (0.4 + 0.6 * Math.abs(Math.cos(a)));
+      poly(c, [[0, HUB - root], [tx, ty - 0.022], [tx, ty + 0.022], [0, HUB + root]], ghost ? `rgba(22,22,20,${0.32 / ghost})` : '#1a1b18');
     }
   }
   // mast, swashplate and hub, all dark metal; each blade's grip and pitch link turn with it,
@@ -340,10 +340,38 @@ function rotor(c: Ctx, angle: number) {
   stroke(c, [[-0.2, 3.955], [0.2, 3.955]], C.rim, 0.018);
 }
 
-/** The horizontal stabilator at the tail, 3.4 m across, seen past the body under the engines. */
+/**
+ * The tail, far behind: the top of the fin over the mast fairing, the gearbox on it and the tail
+ * rotor on the fin's left (our right). The rotor turns in a plane we look along, so its blades
+ * show edge-on as thin bars up and down from the hub, the two pairs set at an angle like scissors.
+ */
+function tail(c: Ctx, angle: number) {
+  const HX = 0.7;
+  const HY = 3.62;
+  const R = 1.4;
+  poly(c, [[-0.02, 2.9], [0.12, 2.9], [0.13, 3.74], [0.01, 3.74]], C.bodyLo, LINE);
+  rrect(c, 0.04, 3.53, 0.46, 3.7, 0.05, vgrad(c, 3.53, 3.7, [[0, C.body], [1, C.bodyLo]]), LINE);
+  stroke(c, [[0.08, 3.69], [0.42, 3.69]], 'rgba(255,172,96,0.45)', 0.012);
+  // the blur of the whole turn, then the four blades; the lower half is lost behind the engine
+  // and the tail boom
+  c.save();
+  c.beginPath();
+  c.rect(HX - 0.1, 2.7, 0.2, 3);
+  c.clip();
+  stroke(c, [[HX, HY - R], [HX, HY + R]], 'rgba(22,22,20,0.22)', 0.05);
+  for (const a of [angle, angle + 0.96, angle + Math.PI, angle + Math.PI + 0.96]) {
+    stroke(c, [[HX, HY], [HX, HY + Math.sin(a) * R]], '#1a1b18', 0.045);
+  }
+  c.restore();
+  rrect(c, 0.44, HY - 0.05, HX + 0.04, HY + 0.05, 0.02, C.metalLo, LINE);
+  disc(c, HX, HY, 0.07, C.metal, LINE);
+  disc(c, HX, HY, 0.03, C.metalLo);
+}
+
+/** The horizontal stabilator at the tail, 3.4 m across, seen past the body just under the engines. */
 function stabilator(c: Ctx) {
-  rrect(c, -1.7, 2.19, 1.7, 2.27, 0.03, C.bodyLo, LINE);
-  stroke(c, [[-1.66, 2.265], [1.66, 2.265]], 'rgba(255,172,96,0.45)', 0.014);
+  rrect(c, -1.7, 2.3, 1.7, 2.38, 0.03, C.bodyLo, LINE);
+  stroke(c, [[-1.66, 2.375], [1.66, 2.375]], 'rgba(255,172,96,0.45)', 0.014);
 }
 
 function engines(c: Ctx) {
@@ -392,16 +420,16 @@ function fuselage(c: Ctx) {
     c.moveTo(s * 0.4, 0.9);
     c.lineTo(s * 0.8, 0.9);
     c.quadraticCurveTo(s * 1.0, 0.9, s * 1.0, 1.08);
-    c.lineTo(s * 1.0, 1.2);
-    c.quadraticCurveTo(s * 0.98, 1.55, s * 0.6, 1.6);
-    c.lineTo(s * 0.4, 1.6);
+    c.lineTo(s * 1.0, 1.26);
+    c.quadraticCurveTo(s * 0.98, 1.66, s * 0.6, 1.72);
+    c.lineTo(s * 0.4, 1.72);
     c.closePath();
-    c.fillStyle = bodyGrad(c, 0.9, 1.6);
+    c.fillStyle = bodyGrad(c, 0.9, 1.72);
     c.fill();
     outline(c, LINE);
     c.beginPath();
-    c.moveTo(s * 0.985, 1.24);
-    c.quadraticCurveTo(s * 0.96, 1.53, s * 0.62, 1.58);
+    c.moveTo(s * 0.985, 1.3);
+    c.quadraticCurveTo(s * 0.96, 1.64, s * 0.62, 1.7);
     c.strokeStyle = C.rim;
     c.lineWidth = 0.022;
     c.stroke();
@@ -421,11 +449,11 @@ function fuselage(c: Ctx) {
 function wings(c: Ctx) {
   for (const s of [-1, 1]) {
     // from inside the body, behind the bay's shoulder, out to the tip
-    poly(c, [[s * 0.5, 1.74], [s * 2.58, 1.77], [s * 2.58, 1.9], [s * 0.5, 1.96]], bodyGrad(c, 1.74, 1.96), LINE);
-    stroke(c, [[s * 0.55, 1.955], [s * 2.56, 1.9]], C.rim, 0.02);
+    poly(c, [[s * 0.5, 1.88], [s * 2.58, 1.91], [s * 2.58, 2.04], [s * 0.5, 2.1]], bodyGrad(c, 1.88, 2.1), LINE);
+    stroke(c, [[s * 0.55, 2.095], [s * 2.56, 2.04]], C.rim, 0.02);
     // the tip cap and its position light: green on the aircraft's right (our left), red on its left
-    rrect(c, s * 2.55, 1.76, s * 2.66, 1.92, 0.04, C.bodyLo, LINE);
-    disc(c, s * 2.62, 1.84, 0.032, s < 0 ? '#5cd68a' : '#ff5a4a');
+    rrect(c, s * 2.55, 1.9, s * 2.66, 2.06, 0.04, C.bodyLo, LINE);
+    disc(c, s * 2.62, 1.98, 0.032, s < 0 ? '#5cd68a' : '#ff5a4a');
   }
 }
 
@@ -435,9 +463,9 @@ function wings(c: Ctx) {
  * the store hung under it (drawn after, over its foot).
  */
 function pylon(c: Ctx, x: number, bottom: number) {
-  const left: [number, number][] = [[x - 0.12, 1.8], [x - 0.07, 1.68], [x - 0.055, bottom]];
-  const right: [number, number][] = [[x + 0.12, 1.8], [x + 0.07, 1.68], [x + 0.055, bottom]];
-  poly(c, [...left, ...right.reverse()], bodyGrad(c, bottom, 1.8));
+  const left: [number, number][] = [[x - 0.12, 1.94], [x - 0.07, 1.82], [x - 0.055, bottom]];
+  const right: [number, number][] = [[x + 0.12, 1.94], [x + 0.07, 1.82], [x + 0.055, bottom]];
+  poly(c, [...left, ...right.reverse()], bodyGrad(c, bottom, 1.94));
   right.reverse();
   for (const side of [left, right]) stroke(c, side, C.edge, LINE);
 }
@@ -480,13 +508,13 @@ function stores(c: Ctx, p: HeliPose) {
     // Hellfire launcher: a spine down from the pylon, two rails across it, and the missiles
     // hanging under the rails, two by two
     const x0 = s * 1.45;
-    pylon(c, x0, 1.34);
-    rrect(c, x0 - 0.05, 0.94, x0 + 0.05, 1.34, 0.02, vgrad(c, 0.94, 1.34, [[0, C.metal], [1, C.metalLo]]), LINE);
-    rrect(c, x0 - 0.13, 1.3, x0 + 0.13, 1.39, 0.025, bodyGrad(c, 1.3, 1.39), LINE);
+    pylon(c, x0, 1.57);
+    rrect(c, x0 - 0.05, 1.18, x0 + 0.05, 1.57, 0.02, vgrad(c, 1.18, 1.57, [[0, C.metal], [1, C.metalLo]]), LINE);
+    rrect(c, x0 - 0.13, 1.53, x0 + 0.13, 1.62, 0.025, bodyGrad(c, 1.53, 1.62), LINE);
     for (const y of [ROWS[0], ROWS[1]]) rrect(c, x0 - 0.28, y + 0.09, x0 + 0.28, y + 0.15, 0.015, C.metal, LINE);
     for (const dx of [-0.19, 0.19]) {
       for (const y of ROWS) {
-        const inner = Math.sign(dx) === -s && y < 1;
+        const inner = Math.sign(dx) === -s && y === ROWS[1];
         if (inner && (s < 0 ? p.firedL : p.firedR)) continue;
         c.save();
         c.translate(x0 + dx, y);
@@ -497,8 +525,8 @@ function stores(c: Ctx, p: HeliPose) {
     }
     // rocket pod: nineteen tubes in a hexagon
     const px = s * 2.3;
-    const py = 1.18;
-    pylon(c, px, 1.38);
+    const py = 1.38;
+    pylon(c, px, 1.58);
     disc(c, px, py, 0.22, vgrad(c, py - 0.22, py + 0.22, [[0, C.podHi], [1, C.pod]]), LINE);
     disc(c, px, py, 0.19, '#2a2f20');
     const rows = [3, 4, 5, 4, 3];
@@ -525,13 +553,21 @@ function pane(c: Ctx, pts: [number, number][], top: number, bottom: number) {
 }
 
 function canopies(c: Ctx) {
-  // the pilot sits behind and higher, so his windscreen shows over the gunner's. Each windscreen
-  // is one flat pane with no post down the middle, and both frames follow the slope of the
-  // cockpit sides, wider at the foot
-  poly(c, [[-0.48, 2.48], [0.48, 2.48], [0.35, 3.2], [-0.35, 3.2]], C.edge);
-  pane(c, [[-0.43, 2.54], [0.43, 2.54], [0.31, 3.14], [-0.31, 3.14]], 3.14, 2.54);
-  poly(c, [[-0.56, 1.97], [0.56, 1.97], [0.48, 2.47], [-0.48, 2.47]], C.edge);
-  pane(c, [[-0.51, 2.02], [0.51, 2.02], [0.44, 2.42], [-0.44, 2.42]], 2.42, 2.02);
+  // the pilot sits behind and higher, so that windscreen shows over the gunner's. Each frame
+  // follows the slope of the cockpit sides, wider at the foot; the flat front pane (no post down
+  // the middle) sits between two posts, and past each post a side window angles back, seen as a
+  // narrow slanted strip
+  const station = (y0: number, y1: number, out0: number, out1: number, post0: number, post1: number) => {
+    poly(c, [[-out0, y0], [out0, y0], [out1, y1], [-out1, y1]], C.edge);
+    const i = 0.05;
+    pane(c, [[-post0 + 0.02, y0 + i], [post0 - 0.02, y0 + i], [post1 - 0.02, y1 - i], [-post1 + 0.02, y1 - i]], y1 - i, y0 + i);
+    for (const s of [-1, 1]) {
+      poly(c, [[s * (post0 + 0.025), y0 + i], [s * (out0 - 0.045), y0 + i], [s * (out1 - 0.04), y1 - i], [s * (post1 + 0.025), y1 - i]],
+        vgrad(c, y0 + i, y1 - i, [[0, '#1d3540'], [1, '#060d10']]));
+    }
+  };
+  station(2.48, 3.2, 0.48, 0.35, 0.34, 0.24);
+  station(1.97, 2.47, 0.56, 0.48, 0.4, 0.35);
   // the upper wire cutter: a short blade on the canopy roof, above the pilot's windscreen
   poly(c, [[-0.04, 3.19], [0.04, 3.19], [0.014, 3.42], [-0.014, 3.42]], C.metalLo, LINE);
   stroke(c, [[-0.35, 3.2], [0.35, 3.2]], C.rim, 0.022);
@@ -749,6 +785,7 @@ export function paintApache(g: Gfx, p: HeliPose) {
   c.save();
   c.translate(p.x, p.ground);
   c.scale(M, -M / PIXEL_ASPECT);
+  tail(c, p.rotor * 4.4);
   rotor(c, p.rotor);
   stabilator(c);
   engines(c);
