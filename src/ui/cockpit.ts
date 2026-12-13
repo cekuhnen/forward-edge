@@ -19,6 +19,9 @@ import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
 import type { MapWing } from './sectormap';
 
+/** Easy flight: one of our own troops on the TADS. */
+const FRIENDLY_BLUE = '#6cb8ff';
+
 export { VIEW_CENTRE_Y };
 
 const CX = W / 2;
@@ -43,6 +46,9 @@ export interface Targeting {
   /** Target under the crosshair that Space would lock. */
   prompt: TargetMark | null;
   promptName: string;
+  /** Easy flight: the lock or prompt is one of our own troops (troops.ts); realistic shows only the vehicle. */
+  promptFriendly: boolean;
+  lockFriendly: boolean;
   /** Direction of the lock off the nose, e.g. "45L". */
   lockBearing: string;
   /** The selected weapon's chance on the lock (or prompt): 0 out of reach .. 3 good. */
@@ -509,14 +515,16 @@ function drawTadsPage(g: Gfx, s: CockpitState) {
       g.line(cx + sx * k, cy + sy * k * 0.8, cx + sx * k, cy + sy * (k - 2) * 0.8, box, 0.8);
     }
     shadowText(t.lockName, r.x + 2, r.y + 2, c);
+    if (t.lockFriendly) shadowText('FRIENDLY', r.x + 2, r.y + 9, FRIENDLY_BLUE);
     shadowText(`${(t.lockRange / 1000).toFixed(2)} KM`, r.x + 2, r.y + r.h - 7, c);
     shadowText(t.accuracy === 0 ? 'NO SHOT' : 'LOCK', r.x + r.w - 2, r.y + r.h - 7, LOCK_SHADES[t.accuracy], 'right');
     shadowText(t.lockBearing, r.x + r.w - 2, r.y + 2, c, 'right');
-    if (t.lockSlot) shadowText(`STORED ${t.lockSlot}`, r.x + 2, r.y + 9, '#ffd060');
+    if (t.lockSlot) shadowText(`STORED ${t.lockSlot}`, r.x + 2, r.y + (t.lockFriendly ? 16 : 9), '#ffd060');
   } else if (t.destroyedAge < 2.5) {
     shadowText('DESTROYED', cx, r.y + 2, '#ffd060', 'center');
   } else {
     shadowText(t.prompt ? t.promptName : 'NO TARGET', r.x + 2, r.y + 2, t.prompt ? '#ffd060' : c);
+    if (t.prompt && t.promptFriendly) shadowText('FRIENDLY', r.x + 2, r.y + 9, FRIENDLY_BLUE);
     shadowText(t.prompt ? 'SPACE LOCKS' : 'X9', t.prompt ? r.x + 2 : r.x + r.w - 2, r.y + r.h - 7, t.prompt ? '#ffd060' : c, t.prompt ? 'left' : 'right');
   }
 }

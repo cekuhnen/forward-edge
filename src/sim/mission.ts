@@ -10,6 +10,7 @@ import type { UnitGroup, UnitKind } from './units';
 import { lineOfSight } from './combat';
 import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
 import { frontZones, zoneAt } from './war';
+import { COLUMN_GROUP, groundDone, planGround, type GroundPlan } from './troops';
 
 export type EnemyLine = 1 | 2 | 3;
 
@@ -74,6 +75,11 @@ export interface Mission {
   offers: SupportOffers;
   /** The support flying with this mission: assigned, asked for (chooseSupport), or null. */
   team: TeamPlan | null;
+  /**
+   * The war's ground mission (troops.ts): SUPPORT THE ATTACK, TROOPS IN CONTACT or ESCORT, with
+   * our column or the position attacked and the enemy's group. Null (or missing) on a strike.
+   */
+  ground?: GroundPlan | null;
 }
 
 /** A unit the orders add to the sector (combat.ts places it after the rest). */
@@ -111,8 +117,8 @@ const WORDS: [string, string][] = [
 ];
 
 
-function objective(g: UnitGroup): Objective {
-  return { group: g.id, label: g.label, task: TASKS[g.label] ?? `DESTROY ${g.label}`, x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
+function objective(g: UnitGroup, task?: string): Objective {
+  return { group: g.id, label: g.label, task: task ?? TASKS[g.label] ?? `DESTROY ${g.label}`, x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
 }
 
 export function generateMission(seed: number, world: World, groups: UnitGroup[], line: EnemyLine, opts: MissionOptions = {}): Mission {
@@ -132,6 +138,8 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const rest = unlike.length > 0 ? unlike : others;
   const secondary = rest[Math.floor(rand() * Math.min(rest.length, 4))];
   const [password, countersign] = WORDS[Math.floor(rand() * WORDS.length)];
+  // with the war on, some missions are with our troops (its own stream: the rest stays put)
+  const ground = world.war ? planGround(world, seed, groups) : null;
   let hour = 5 + Math.floor(rand() * 10);
   // time of day and weather have their own stream, so the targets stay the same whatever the settings
   const skyRand = rng(seed * 13 + 3);
@@ -161,8 +169,8 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     password,
     countersign,
     hHour: `${String(hour).padStart(2, '0')}${minutes}`,
-    primary: objective(primary),
-    secondary: objective(secondary),
+    primary: ground ? groundPrimary(ground) : objective(primary),
+    secondary: ground && ground.task !== 'contact' ? objective(ground.group, AMBUSH_TASK) : objective(secondary),
     line,
     windKt: kind === 'gusty' ? baseWind + 12 : opts.weather === 'clear' ? Math.min(baseWind, 10) : baseWind,
     windFrom,
@@ -170,8 +178,20 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     night,
     sky: kind,
     visibility: SKIES[kind].visibility,
-    ...support(world, seed, primary, groups),
+    // with our troops: no standoff strike; the support placed for the enemy's group
+    ...(ground ? { ...support(world, seed, ground.group, groups), standoff: false, umbrella: [], team: null } : support(world, seed, primary, groups)),
+    ground,
   };
+}
+
+const AMBUSH_TASK = 'DESTROY THE AMBUSH';
+
+/** A ground mission's primary: our column's goal, or the attack to stop. */
+function groundPrimary(g: GroundPlan): Objective {
+  const at = { x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
+  if (g.task === 'attack') return { group: COLUMN_GROUP, label: 'ATTACK', task: `SUPPORT THE ATTACK ON ${g.dest}`, ...at };
+  if (g.task === 'escort') return { group: COLUMN_GROUP, label: 'CONVOY', task: `ESCORT THE CONVOY TO ${g.dest}`, ...at };
+  return { group: g.group.id, label: 'ARMOR', task: `TROOPS IN CONTACT AT ${g.dest}: STOP THE ATTACK`, ...at };
 }
 
 /** A standoff strike or not, its umbrella, and the support on offer. Their own random streams. */
@@ -225,6 +245,9 @@ export function chooseSupport(m: Mission, choice: SupportChoice) {
 
 /** An objective is achieved once three quarters of its group's ground units are destroyed (observation posts and the umbrella aside). */
 export function objectiveDone(c: Combat, group: number): boolean {
+  // a ground mission's (troops.ts): the column on its objective, the attack beaten back
+  const ground = groundDone(c, group);
+  if (ground !== null) return ground;
   const units = c.units.filter((u) => u.group === group && !u.air && !u.post && !u.umbrella);
   if (units.length === 0) return false;
   return units.filter((u) => !u.alive).length / units.length >= 0.75;

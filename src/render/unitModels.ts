@@ -200,8 +200,10 @@ function bagWall(p: Parts, x0: number, z0: number, x1: number, z1: number, cours
 
 type Pose = 'stand' | 'kneel' | 'aim' | 'manpads' | 'prone';
 
+type Kit = { uniform: string; trousers: string; head: 'helmet' | 'pith' | 'cap'; hat: string };
+
 /** Headgear, uniform and kit colours for a region's soldiers. */
-function soldierKit(): { uniform: string; trousers: string; head: 'helmet' | 'pith' | 'cap'; hat: string } {
+function soldierKit(): Kit {
   switch (REGION.id) {
     case 'seasia':
       return { uniform: '#4e5a34', trousers: '#4e5a34', head: 'pith', hat: '#6a7044' };
@@ -214,9 +216,8 @@ function soldierKit(): { uniform: string; trousers: string; head: 'helmet' | 'pi
   }
 }
 
-/** One soldier, facing -z turned by `heading`, at (x, z). */
-function soldier(p: Parts, x: number, z: number, heading: number, pose: Pose, variant = 0) {
-  const kit = soldierKit();
+/** One soldier, facing -z turned by `heading`, at (x, z); the enemy's kit unless another is given (ours). */
+function soldier(p: Parts, x: number, z: number, heading: number, pose: Pose, variant = 0, kit: Kit = soldierKit()) {
   const SKIN = variant % 2 ? '#8c6a4c' : '#a07a58';
   const BOOT = '#2a2218';
   const GEAR = '#3a3a28';
@@ -1063,6 +1064,216 @@ function variant(v: Variant, g: THREE.Group, O: string, D: string) {
   p.build(hot, g);
 }
 
+// ---------------------------------------------------------------- our own troops (troops.ts)
+
+/** Our vehicles' paint by region: forest green in Europe, desert tan in the Gulf, olive drab elsewhere. */
+function usPaint(): [string, string] {
+  switch (REGION.id) {
+    case 'mideast':
+      return ['#b39b6e', '#8a7652'];
+    case 'europe':
+      return ['#4a5638', '#2c3422'];
+    default:
+      return ['#4f5a30', '#353d20'];
+  }
+}
+
+/** Our soldiers: steel helmets, the region's uniform (desert in the Gulf). */
+function usKit(): Kit {
+  const uniform = REGION.id === 'mideast' ? '#b8a67c' : REGION.id === 'seasia' ? '#4f5a32' : '#4d5536';
+  return { uniform, trousers: uniform, head: 'helmet', hat: REGION.id === 'mideast' ? '#9c8a62' : '#3e4628' };
+}
+
+/** M1 Abrams: long low hull, skirts over seven road wheels, the flat-faced angular turret with its bustle rack, the long gun. */
+function m1(p: Parts, O: string, D: string) {
+  tracked(p, {
+    x: 1.83, w: 0.64, wheels: [-2.55, -1.75, -0.95, -0.15, 0.65, 1.45, 2.25], r: 0.32,
+    idler: [-3.2, 0.62, 0.3], sprocket: [3.15, 0.66, 0.32],
+  }, D);
+  p.add(O, slab([[-3.9, 0.95], [-3.3, 0.45], [3.5, 0.45], [3.9, 0.8], [3.9, 1.25], [-3.3, 1.2]], 2.3, 'side'));
+  p.add(O, slab([[-3.9, 0.95], [-2.1, 1.45], [3.85, 1.45], [3.9, 1.3], [3.9, 1.2], [-3.4, 1.15]], 3.66, 'side'));
+  // skirts, the front sections thicker
+  p.sym(D, box(0.06, 0.62, 7.0, 1.84, 1.0, -0.1));
+  p.sym(O, box(0.08, 0.64, 1.6, 1.86, 1.0, -2.7));
+  // driver's hatch, lights, engine deck and the exhaust grille across the back
+  p.add(D, box(0.6, 0.06, 0.5, 0, 1.47, -2.1));
+  p.sym(LAMP, box(0.12, 0.1, 0.03, 1.4, 1.35, -3.6));
+  for (let i = 0; i < 5; i++) p.add(HOLE, box(2.4, 0.03, 0.1, 0, 1.465, 1.9 + i * 0.32));
+  p.add(HOLE, box(2.0, 0.35, 0.05, 0, 1.05, 3.92));
+  // the turret: a wedge nose, flat sides, the bustle rack behind
+  const tb = 1.45;
+  p.add(O, loft([
+    [-2.15, mir([[0.85, tb + 0.15], [0.5, tb + 0.62], [0.3, tb + 0.66]])],
+    [-1.2, mir([[1.75, tb], [1.75, tb + 0.55], [1.55, tb + 0.8]])],
+    [1.4, mir([[1.75, tb], [1.75, tb + 0.55], [1.55, tb + 0.8]])],
+    [2.2, mir([[1.5, tb + 0.15], [1.5, tb + 0.6], [1.35, tb + 0.78]])],
+  ]));
+  p.add(D, block(2.8, 0.45, 0.5, 0, tb + 0.25, 2.5));
+  // commander's cupola and machine gun, loader's hatch, the gunner's sight box, smoke launchers
+  p.add(D, cyl(0.38, 0.42, 0.25, 10, 'y', 0.6, tb + 0.92, 0.6));
+  p.add(STEEL, tube(0.6, tb + 1.15, 0.4, -0.8, 0.03, 0.03, 6));
+  p.add(D, box(0.6, 0.06, 0.6, -0.6, tb + 0.83, 0.6), block(0.4, 0.3, 0.45, 0.95, tb + 0.78, -0.4));
+  p.add(GLASS, box(0.3, 0.16, 0.03, 0.95, tb + 0.94, -0.63));
+  p.sym(D, box(0.25, 0.2, 0.3, 1.62, tb + 0.6, -0.9));
+  // mantlet and the gun with its thermal sleeve and bore evacuator
+  const gy = tb + 0.45;
+  p.add(D, box(0.7, 0.42, 0.3, 0, gy, -2.05));
+  p.add(STEEL, tube(0, gy, -2.2, -4.5, 0.13, 0.12, 10), tube(0, gy, -4.5, -5.0, 0.17, 0.17, 10), tube(0, gy, -5.0, -7.3, 0.115, 0.1, 10));
+}
+
+/** M2 Bradley: a tall box on six road wheels, spaced armour on the sides, the turret with its 25 mm gun and the TOW box. */
+function m2(p: Parts, O: string, D: string) {
+  tracked(p, {
+    x: 1.62, w: 0.53, wheels: [-2.05, -1.25, -0.45, 0.35, 1.15, 1.95], r: 0.3,
+    idler: [2.55, 0.62, 0.28], sprocket: [-2.6, 0.66, 0.3], rollers: { z: [-1.6, 0, 1.6], y: 1.0, r: 0.1 },
+  }, D);
+  p.add(O, slab([[-3.27, 0.85], [-3.0, 0.45], [3.1, 0.45], [3.27, 0.7], [3.27, 2.05], [-1.6, 2.05], [-3.27, 1.25]], 3.2, 'side'));
+  p.sym(D, box(0.06, 0.65, 6.0, 1.64, 1.05, 0.1));
+  p.sym(O, box(0.06, 0.8, 4.8, 1.63, 1.65, 0.6));
+  // trim vane folded on the nose, lights, the driver's hatch, the ramp at the back
+  p.add(D, box(2.6, 0.06, 0.5, 0, 1.25, -3.12, 0.9));
+  p.sym(LAMP, box(0.14, 0.1, 0.03, 1.3, 1.05, -3.2));
+  p.add(D, box(0.55, 0.06, 0.6, -0.9, 2.06, -1.2));
+  p.add(D, box(1.6, 1.3, 0.05, 0, 1.2, 3.29));
+  // turret: 25 mm with its muzzle brake, the TOW launcher folded on the left, sights
+  const tb = 2.05;
+  p.add(O, place(loft([[-1.0, mir([[0.95, 0], [0.85, 0.55], [0.6, 0.72]])], [0.9, mir([[0.95, 0], [0.95, 0.55], [0.7, 0.72]])]]), 0.25, tb, 0.2));
+  p.add(STEEL, tube(0.25, tb + 0.4, -0.85, -3.0, 0.05, 0.045, 8));
+  p.add(D, tube(0.25, tb + 0.4, -2.85, -3.05, 0.08, 0.08, 8));
+  p.add(D, block(0.45, 0.45, 1.1, -0.95, tb + 0.25, 0.1));
+  p.add(HOLE, box(0.38, 0.38, 0.02, -0.95, tb + 0.47, -0.46));
+  p.add(D, cyl(0.3, 0.32, 0.12, 8, 'y', -0.1, tb + 0.78, 0.5));
+  p.add(GLASS, box(0.25, 0.15, 0.03, 0.7, tb + 0.66, -0.66));
+}
+
+/** M113: the aluminium box on five road wheels, the commander's .50 (with shields on the ACAV). */
+function m113(p: Parts, O: string, D: string) {
+  tracked(p, {
+    x: 1.42, w: 0.38, wheels: [-1.55, -0.85, -0.15, 0.55, 1.25], r: 0.31,
+    sprocket: [-2.05, 0.6, 0.25], idler: [1.95, 0.52, 0.25],
+  }, D);
+  p.add(O, slab([[-2.43, 0.95], [-2.2, 0.42], [2.3, 0.42], [2.43, 0.6], [2.43, 0.97], [-2.43, 0.97]], 2.0, 'side'));
+  p.add(O, slab([[-2.43, 0.95], [-2.43, 1.2], [-1.6, 1.85], [2.43, 1.85], [2.43, 0.95]], 2.68, 'side'));
+  p.sym(D, box(0.06, 0.05, 4.6, 1.36, 0.98, 0));
+  // trim vane, lights, the cargo hatch, the ramp
+  p.add(D, box(2.2, 0.05, 0.45, 0, 1.52, -2.02, 0.9));
+  p.sym(LAMP, box(0.12, 0.12, 0.02, 1.0, 1.35, -2.45));
+  p.add(D, box(1.2, 0.05, 1.3, 0, 1.87, 1.2), box(1.7, 1.2, 0.05, 0, 1.25, 2.44));
+  // the commander's cupola and the .50
+  p.add(D, cyl(0.38, 0.4, 0.3, 10, 'y', 0.35, 2.0, -0.6));
+  p.add(STEEL, tube(0.35, 2.3, -0.7, -1.9, 0.03, 0.03, 6));
+  if (REGION.id === 'seasia') {
+    // armoured cavalry: a shield round the .50 and two M60s behind shields on the sides
+    p.add(D, box(0.9, 0.6, 0.04, 0.35, 2.35, -1.05));
+    p.sym(D, box(0.04, 0.5, 0.6, 1.1, 2.1, 0.9));
+    p.sym(STEEL, tube(1.1, 2.2, 0.8, -0.1, 0.025, 0.025, 5));
+  }
+}
+
+/** M35: the deuce and a half, six wheels, flat bonnet and open cab, canvas over the cargo bed. */
+function m35(p: Parts, O: string, D: string) {
+  for (const z of [-2.25, 1.15, 2.45]) wheel(p, 0.95, 0.5, z, 0.5, 0.35, D, RUBBER, 10);
+  p.sym(D, box(0.12, 0.2, 6.2, 0.45, 0.85, 0));
+  p.add(STEEL, box(2.2, 0.18, 0.12, 0, 0.85, -3.4));
+  // bonnet, grille and brush guard, the flat fenders, headlights
+  p.add(O, slab([[-3.3, 0.95], [-3.3, 1.62], [-1.7, 1.7], [-1.7, 0.95]], 1.2, 'side'));
+  p.add(HOLE, box(0.9, 0.5, 0.04, 0, 1.3, -3.32));
+  for (let i = 0; i < 4; i++) p.add(STEEL, box(0.05, 0.6, 0.05, -0.35 + i * 0.23, 1.3, -3.4));
+  p.sym(O, box(0.6, 0.06, 1.7, 0.88, 1.25, -2.45));
+  p.sym(LAMP, cyl(0.09, 0.09, 0.03, 8, 'z', 0.88, 1.38, -3.32));
+  // the cab tub, the windscreen, a canvas top
+  p.add(O, slab([[-1.7, 0.95], [-1.7, 1.75], [-0.5, 1.75], [-0.5, 0.95]], 2.2, 'side'));
+  p.add(D, box(2.1, 0.62, 0.05, 0, 2.06, -1.66));
+  for (const s of [-1, 1]) p.add(GLASS, box(0.9, 0.48, 0.02, s * 0.5, 2.06, -1.69));
+  p.add(CANVAS, box(2.15, 0.08, 1.15, 0, 2.4, -1.1));
+  // cargo bed and its canvas over the bows
+  p.add(O, block(2.4, 0.12, 3.9, 0, 1.3, 1.55));
+  p.sym(O, block(0.05, 0.55, 3.9, 1.18, 1.4, 1.55));
+  p.add(O, block(2.4, 0.55, 0.05, 0, 1.4, 3.5));
+  const cover = mir([[1.2, 1.95], [1.21, 2.5], [1.0, 2.8], [0.5, 2.88]]);
+  p.add(CANVAS, loft([[-0.38, cover], [3.48, cover]]));
+  p.sym('#802010', box(0.12, 0.08, 0.03, 1.0, 1.1, 3.55));
+}
+
+/** Our infantry in their fighting position: foxholes behind sandbags, an M60, a Dragon on its bipod. */
+function gi(p: Parts) {
+  const kit = usKit();
+  p.add(HOLE, block(6.0, 0.02, 1.0, 0, 0, -1.9));
+  p.add(EARTH, slab([[-0.9, 0], [-0.35, 0.3], [0.3, 0.32], [0.8, 0]], 6.6, 'side', 0, 0, -2.75));
+  bagWall(p, -3.0, -2.6, 3.0, -2.6, 2, 0.8, 0.45, 0.28, 0.3);
+  soldier(p, -2.0, -1.9, 0.1, 'aim', 0, kit);
+  soldier(p, -0.5, -1.95, -0.1, 'kneel', 1, kit);
+  soldier(p, 1.1, -1.85, 0.1, 'prone', 2, kit);
+  soldier(p, 2.5, -1.9, 0, 'aim', 3, kit);
+  soldier(p, 0.4, 0.8, 0.2, 'stand', 0, kit);
+  // the M60 on the parapet, the Dragon on its bipod beside the gunner
+  p.add(STEEL, box(0.08, 0.1, 1.1, 1.1, 0.95, -2.85), rod([1.02, 0.95, -3.2], [0.95, 0.82, -3.35], 0.015), rod([1.18, 0.95, -3.2], [1.25, 0.82, -3.35], 0.015));
+  p.add('#4a5236', place(cyl(0.07, 0.07, 1.15, 8, 'z'), -0.9, 0.85, -2.95, 0.1));
+  p.add(STEEL, rod([-0.9, 0.8, -3.4], [-0.9, 0.45, -3.5], 0.015));
+}
+
+/** M109: seven road wheels, the big box turret at the back, the long 155 mm with its muzzle brake, spades at the rear. */
+function m109(p: Parts, into: THREE.Group, O: string, D: string) {
+  tracked(p, {
+    x: 1.6, w: 0.42, wheels: [-2.3, -1.55, -0.8, -0.05, 0.7, 1.45, 2.2], r: 0.33,
+    idler: [2.75, 0.6, 0.28], sprocket: [-2.85, 0.66, 0.3],
+  }, D);
+  p.add(O, slab([[-3.05, 0.9], [-2.7, 0.45], [3.0, 0.45], [3.05, 0.7], [3.05, 1.45], [-2.0, 1.5], [-3.05, 1.2]], 3.15, 'side'));
+  p.sym(LAMP, box(0.12, 0.1, 0.03, 1.2, 1.15, -3.05));
+  // the turret: high, square, set well back
+  p.add(O, slab([[-0.9, 1.45], [-0.9, 2.5], [-0.5, 2.8], [2.75, 2.8], [2.75, 1.45]], 3.0, 'side'));
+  p.add(D, cyl(0.35, 0.38, 0.25, 10, 'y', 0.9, 2.92, 0.6), box(0.7, 0.05, 0.7, -0.7, 2.82, 1.4));
+  p.add(STEEL, tube(0.9, 3.15, 0.5, -0.6, 0.03, 0.03, 6));
+  p.sym(D, box(0.05, 0.8, 1.0, 1.52, 2.1, 1.2));
+  // the gun, laid a little up: barrel, bore evacuator, muzzle brake
+  const gun = new Parts();
+  gun.add(D, box(0.8, 0.6, 0.6, 0, 0, -0.1));
+  gun.add(STEEL, tube(0, 0, -0.4, -6.2, 0.13, 0.11, 10), tube(0, 0, -3.0, -3.6, 0.17, 0.17, 10), tube(0, 0, -6.2, -6.7, 0.17, 0.17, 8));
+  const laid = new THREE.Group();
+  laid.position.set(0, 2.15, -0.9);
+  laid.rotation.x = 0.12;
+  gun.build(hot, laid);
+  into.add(laid);
+  // spades folded up at the back
+  p.sym(D, box(0.35, 0.6, 0.08, 1.0, 0.75, 3.12, 0.5));
+}
+
+/** HMMWV: wide and low on four big wheels, sloping bonnet, a gun ring on the roof. */
+function hmmwv(p: Parts, O: string, D: string) {
+  for (const z of [-1.65, 1.65]) wheel(p, 0.88, 0.47, z, 0.47, 0.32, D, RUBBER, 10);
+  p.add(O, slab([[-2.3, 0.6], [-2.3, 1.0], [-2.0, 1.12], [-0.75, 1.22], [-0.75, 0.6]], 2.16, 'side'));
+  p.add(O, slab([[-0.75, 0.6], [-0.75, 1.85], [0.6, 1.85], [0.6, 1.1], [2.3, 1.1], [2.3, 0.6]], 2.16, 'side'));
+  p.add(HOLE, box(1.3, 0.3, 0.04, 0, 0.85, -2.31));
+  p.sym(LAMP, box(0.14, 0.1, 0.02, 0.8, 0.95, -2.31));
+  p.sym(D, box(0.22, 0.06, 1.2, 1.0, 1.08, -1.65), box(0.22, 0.06, 1.2, 1.0, 1.12, 1.65));
+  for (const s of [-1, 1]) p.add(GLASS, poly([[s * 0.06, 1.24, -0.76], [s * 0.98, 1.24, -0.76], [s * 0.98, 1.8, -0.62], [s * 0.06, 1.8, -0.62]]));
+  p.sym(GLASS, poly([[1.085, 1.28, -0.55], [1.085, 1.28, 0.45], [1.085, 1.75, 0.45], [1.085, 1.75, -0.5]]));
+  // the gun ring, the .50 and its shield
+  p.add(D, cyl(0.45, 0.45, 0.12, 10, 'y', 0, 1.91, 0.0));
+  p.add(STEEL, tube(0, 2.15, 0.1, -1.2, 0.03, 0.03, 6));
+  p.add(D, box(0.7, 0.42, 0.04, 0, 2.15, -0.4));
+}
+
+/** M551 Sheridan: a small aluminium tank on five road wheels, the round turret and its short fat 152 mm. */
+function m551(p: Parts, O: string, D: string) {
+  tracked(p, {
+    x: 1.42, w: 0.44, wheels: [-1.9, -0.95, 0, 0.95, 1.9], r: 0.38,
+    idler: [-2.55, 0.62, 0.3], sprocket: [2.55, 0.66, 0.32],
+  }, D);
+  p.add(O, slab([[-3.1, 0.95], [-2.7, 0.45], [2.9, 0.45], [3.1, 0.75], [3.1, 1.0], [-2.6, 0.95]], 2.0, 'side'));
+  p.add(O, slab([[-3.1, 0.95], [-2.3, 1.45], [3.05, 1.45], [3.1, 1.3], [3.1, 1.0], [-2.6, 0.92]], 2.8, 'side'));
+  p.sym(LAMP, box(0.12, 0.1, 0.03, 1.0, 1.2, -3.05));
+  p.add(D, block(2.2, 0.35, 0.5, 0, 1.45, 2.75));
+  // the turret, the gun, the commander's .50 behind its shield
+  const turret = lathe([[1.15, 0], [1.15, 0.35], [0.9, 0.65], [0, 0.7]], 14);
+  turret.scale(1, 1, 1.25);
+  p.add(O, place(turret, 0, 1.45, 0.3));
+  p.add(D, box(0.7, 0.45, 0.35, 0, 1.85, -1.15));
+  p.add(STEEL, tube(0, 1.85, -1.3, -3.05, 0.17, 0.16, 10));
+  p.add(D, cyl(0.32, 0.34, 0.2, 10, 'y', 0.45, 2.2, 0.5), box(0.8, 0.45, 0.04, 0.45, 2.45, 0.05));
+  p.add(STEEL, tube(0.45, 2.4, 0.4, -0.7, 0.03, 0.03, 6));
+}
+
 function build(kind: UnitKind): THREE.Group {
   const [O, D] = REGION.paint ?? [OLIVE_DRAB, OLIVE_DRAB_DARK];
   const g = new THREE.Group();
@@ -1084,6 +1295,15 @@ function build(kind: UnitKind): THREE.Group {
     case 'zsu': zsu(g, O, D); break;
     case 's60': s60(g, O, D); break;
     case 'hind': hind(g); break;
+    // ours, in our paint
+    case 'm1': m1(p, ...usPaint()); break;
+    case 'm2': m2(p, ...usPaint()); break;
+    case 'm113': m113(p, ...usPaint()); break;
+    case 'm35': m35(p, ...usPaint()); break;
+    case 'gi': gi(p); break;
+    case 'm109': m109(p, g, ...usPaint()); break;
+    case 'hmmwv': hmmwv(p, ...usPaint()); break;
+    case 'm551': m551(p, ...usPaint()); break;
   }
   p.build(hot, g);
   return g;

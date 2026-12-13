@@ -120,11 +120,13 @@ export class CoopFlight {
           if (e.k === 'sound') this.sounds.push({ sound: e.sound, p: e.p });
           else if (!h.crashed) enemyFire(this.c, h, e);
         }
-        for (const id of m.deaths ?? []) {
-          const u = this.c.units[id];
+        for (const d of m.deaths ?? []) {
+          // -1 - id: destroyed in the ground fight (troops.ts), nobody's kill and no call
+          const ground = d < 0;
+          const u = this.c.units[ground ? -1 - d : d];
           if (!u?.alive) continue;
-          killUnit(this.c, u, 'mate');
-          this.killCall(u);
+          killUnit(this.c, u, ground ? 'troops' : 'mate');
+          if (!ground) this.killCall(u);
         }
       } else {
         for (const [id, kind, f] of m.hits ?? []) {

@@ -431,6 +431,12 @@ export interface Battle {
   strength: number;
   /** Where a column dug in this flight (digin.ts): DUG_IN more enemy strength in that zone. */
   dugIn?: XZ[];
+  /**
+   * Our troops (troops.ts): each zone's change in our strength. A position's dead take their
+   * share off; a column's survivors add theirs where they stand, and in the enemy's ground
+   * make a fight of it.
+   */
+  troops?: { zone: number; change: number }[];
 }
 
 export interface Settlement {
@@ -471,6 +477,16 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     s.enemy = tenth(Math.max(0, s.enemy - hitEnemy[i]));
     if (i !== layout.home) s.us = tenth(Math.max(0, s.us - hitUs[i]));
   });
+  for (const t of b.troops ?? []) {
+    const s = zs[t.zone];
+    if (!s || t.zone === layout.home) continue;
+    if (s.owner === 'enemy') {
+      // enough of them to hold on make a fight of it; a few pull out
+      if (t.change * TAKE > s.enemy) Object.assign(s, { owner: 'contested', us: tenth(Math.min(ZONE_MAX, t.change)) });
+    } else s.us = tenth(Math.min(ZONE_MAX, Math.max(0, s.us + t.change)));
+    // a zone whose troops fought does not grow back this time
+    if (t.change < 0) hitUs[t.zone] += -t.change;
+  }
   // a column that dug in holds its zone harder; in one of ours it makes a fight of it
   for (const [x, z] of b.dugIn ?? []) {
     const s = zs[at(x, z)];

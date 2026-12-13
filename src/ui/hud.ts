@@ -103,7 +103,7 @@ export function drawHud(g: Gfx, s: HudState) {
   const h = s.heli;
   const f = FULL_FRAME;
   drawTargeting(g, s, f.cy);
-  if (s.targeting.locked) hudText(g, `${s.targeting.lockName}  ${(s.targeting.lockRange / 1000).toFixed(2)} KM`, f.cx, 160, HUD, 'small', 'center');
+  if (s.targeting.locked) hudText(g, `${s.targeting.lockName}${s.targeting.lockFriendly ? ' FRIENDLY' : ''}  ${(s.targeting.lockRange / 1000).toFixed(2)} KM`, f.cx, 160, HUD, 'small', 'center');
   if (s.look === 0) drawFlightSymbols(g, s, f);
   else {
     hudText(g, s.look < 0 ? 'LEFT VIEW' : 'RIGHT VIEW', f.cx, 22, HUD, 'small', 'center');

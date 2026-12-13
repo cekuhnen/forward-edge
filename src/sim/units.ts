@@ -8,11 +8,17 @@ import type { EnemyLine } from './mission';
 import { CAMP_SPREAD, HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
+import type { Troop } from './troops';
 
 /** How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires. */
 export type Armor = 'soft' | 'light' | 'heavy' | 'bunker';
 
-export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60';
+export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60'
+  // our own troops (troops.ts)
+  | 'm1' | 'm2' | 'm113' | 'm35' | 'gi' | 'm109' | 'hmmwv' | 'm551';
+
+/** Our own troops' kinds: friend or foe at a glance for the TADS and the map. */
+export const OUR_KINDS: ReadonlySet<UnitKind> = new Set<UnitKind>(['m1', 'm2', 'm113', 'm35', 'gi', 'm109', 'hmmwv', 'm551']);
 
 export interface UnitType {
   name: string;
@@ -38,6 +44,15 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   s60: { name: 'S-60 57MM', armor: 'light', hp: 5, radius: 4, height: 1.4 },
   /** Friendly air defence guarding each of our bases. */
   vulcan: { name: 'M163 VULCAN', armor: 'light', hp: 6, radius: 3.6, height: 1.3 },
+  // our own troops (troops.ts)
+  m1: { name: 'M1 ABRAMS', armor: 'heavy', hp: 10, radius: 4.4, height: 1.3 },
+  m2: { name: 'M2 BRADLEY', armor: 'light', hp: 6, radius: 3.8, height: 1.4 },
+  m113: { name: 'M113 APC', armor: 'light', hp: 5, radius: 3.4, height: 1.1 },
+  m35: { name: 'M35 TRUCK', armor: 'soft', hp: 4, radius: 3.6, height: 1.4 },
+  gi: { name: 'US INFANTRY', armor: 'soft', hp: 3, radius: 5, height: 0.9 },
+  m109: { name: 'M109 HOWITZER', armor: 'light', hp: 6, radius: 4, height: 1.6 },
+  hmmwv: { name: 'HMMWV', armor: 'soft', hp: 4, radius: 2.8, height: 1 },
+  m551: { name: 'M551 SHERIDAN', armor: 'light', hp: 7, radius: 3.8, height: 1.3 },
 };
 
 /** A unit's name as fielded in the current region, e.g. "T-62 TANK" in the Middle East. */
@@ -135,10 +150,12 @@ export interface Unit {
   post?: boolean;
   /** A standoff strike's air defence umbrella over the primary (mission.ts): not part of the objective. */
   umbrella?: boolean;
-  /** Destroyed by the wingman (wingman.ts, half the target points) or by the other player in co-op (none of yours). */
-  killer?: 'wing' | 'mate';
+  /** Destroyed by the wingman (wingman.ts, half the target points), by the other player in co-op (none of yours), or in the ground fight (troops.ts: nobody's). */
+  killer?: 'wing' | 'mate' | 'troops';
   /** Came with a reinforcement convoy (onpad.ts): not part of any objective. */
   convoy?: boolean;
+  /** One of our own troops (troops.ts): a position, the battery, or a mission's column. */
+  troop?: Troop;
 }
 
 export interface UnitGroup {

@@ -19,7 +19,7 @@ import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
 import { textWidth } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
-import { troopsFrom, type MapTroop } from '../ui/mapdraw';
+import { drawRoute, troopsFrom, type MapTroop } from '../ui/mapdraw';
 import { drawSectorPage, objectiveLines } from '../ui/sectormap';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
 import { area, button, radioStack } from '../ui/widgets';
@@ -207,6 +207,7 @@ const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 const ROLE: Record<UnitKind, string> = {
   tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
   truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', vulcan: 'OUR AIR DEFENSE',
+  m1: 'OUR TANK', m2: 'OUR INFANTRY CARRIER', m113: 'OUR APC', m35: 'OUR TRUCK', gi: 'OUR INFANTRY', m109: 'OUR ARTILLERY', hmmwv: 'OUR SCOUT CAR', m551: 'OUR LIGHT TANK',
 };
 
 /** Orders, intelligence and the sector map, on paper with a button bar like a field order. */
@@ -273,7 +274,8 @@ export class BriefingScreen extends Menu {
         ? ` Scout {blue:${m.team.callsign}}: {blue:J}, {blue:G}. {red:Fire from cover.}`
         : ` Team {blue:${m.team?.callsign}} lases on {blue:G}: {red:fire from cover.}`)
         : m.team?.kind === 'scout' ? ` Scout {blue:${m.team.callsign}} at home: {blue:J} sends it, {blue:G} lases.`
-        : m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : ''));
+        : m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : '') +
+      groundOrder(m));
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
     section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
@@ -289,7 +291,7 @@ export class BriefingScreen extends Menu {
     g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
     const s = this.app.ctx.settings;
     const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
-    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella).units.filter((u) => u.enemy);
+    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy);
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
@@ -321,7 +323,7 @@ export class BriefingScreen extends Menu {
     const m = this.app.mission!;
     const world = this.app.ctx.world;
     // intelligence knows where the enemy is at the start
-    this.troops ??= troopsFrom(createCombat(world, m.seed, m.umbrella).units);
+    this.troops ??= troopsFrom(createCombat(world, m.seed, m.umbrella, m.ground ?? null).units);
     drawSectorPage(g, {
       world, clock: this.clock, troops: this.troops, markHome: true,
       objectives: [
@@ -330,6 +332,7 @@ export class BriefingScreen extends Menu {
       ],
       note: 'BRIEFING',
       team: m.team && m.team.kind !== 'scout' ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign, over: m.primary } : undefined,
+      overlay: m.ground?.column ? (gg, v) => drawRoute(gg, v, m.ground!.column!.route) : undefined,
       lines: [
         ...objectiveLines(m.primary, m.secondary),
         ...(m.team ? [{ label: m.team.kind === 'scout' ? 'SCOUT' : 'TEAM', value: m.team.kind === 'scout' ? 'HOME' : m.team.grid, color: '#70b0ff' }] : []),
@@ -343,6 +346,15 @@ export class BriefingScreen extends Menu {
 }
 
 /** "Night. Mist, 4.5 km to see. Wind 18 kts from 170, 51 F." The long form says what it means. */
+/** A ground mission's part in the orders (troops.ts), kept short: the page is full. */
+function groundOrder(m: Mission): string {
+  const gp = m.ground;
+  if (!gp) return '';
+  return gp.task === 'contact'
+    ? ` Armor reaches {blue:${gp.callsign}} {red:in 8 minutes.}`
+    : ` {red:Get half of} {blue:${gp.callsign}} {red:there.}`;
+}
+
 function weatherText(m: Mission, long = false): string {
   const km = `${m.visibility / 1000} km`;
   const when = long ? (m.night ? 'A {red:night} mission, the sight on infrared.' : 'A {blue:day} mission.') : m.night ? '{red:Night}.' : '{blue:Day}.';

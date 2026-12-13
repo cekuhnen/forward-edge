@@ -167,6 +167,10 @@ export class CombatView {
   private flames: Pool<THREE.Mesh>;
   private hellfires: Pool<THREE.Group>;
   private hellGlow: Pool<THREE.Mesh>;
+  /** The ground fight's tracers (troops.ts): ours red, the enemy's green. */
+  private groundTracers: Pool<THREE.Mesh>;
+  private ourTracer = new THREE.MeshBasicMaterial({ color: '#ff4a2a' });
+  private theirTracer = new THREE.MeshBasicMaterial({ color: '#7cff5a' });
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
@@ -218,6 +222,9 @@ export class CombatView {
     this.flames = new Pool(this.group, glowing({ color: '#fff4c0' }));
     this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
     this.smoke = new Pool(this.group, () => new THREE.Mesh(blastGeo, new THREE.MeshBasicMaterial({ color: '#b4b4ac', transparent: true, depthWrite: false })));
+    this.ourTracer.userData.glow = this.theirTracer.userData.glow = true;
+    const groundGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.groundTracers = new Pool(this.group, () => new THREE.Mesh(groundGeo, this.ourTracer));
     this.burning = new Pool(this.effects, () => {
       const m = new THREE.MeshBasicMaterial({ color: '#303030', transparent: true, opacity: 0.45, depthWrite: false });
       m.userData.glow = true;
@@ -442,6 +449,18 @@ export class CombatView {
     });
     this.enemyTracers.end();
     this.enemyGlow.end();
+
+    // the ground fight (troops.ts): a streak for each round, thicker far off so it still shows
+    this.groundTracers.begin();
+    for (const s of c.troops.shots) {
+      const m = this.groundTracers.next();
+      m.material = s.ours ? this.ourTracer : this.theirTracer;
+      m.position.set(s.p[0], s.p[1], s.p[2]);
+      m.lookAt(look.set(s.p[0] + s.v[0], s.p[1] + s.v[1], s.p[2] + s.v[2]));
+      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, eye.distanceTo(m.position) * TRACER_SIZE)) * (s.big ? 1.6 : 1);
+      m.scale.set(thick, thick, s.big ? 20 : 12);
+    }
+    this.groundTracers.end();
 
     this.enemyMissiles.begin();
     this.flames.begin();

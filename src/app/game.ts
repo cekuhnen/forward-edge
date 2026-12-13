@@ -51,6 +51,7 @@ import { baseOut, createRaid, raidPass, stepRaid, type Raid } from '../sim/raid'
 import { createDigIn, digInPass, stepDigIn, type DigIn } from '../sim/digin';
 import { flashKind, type FlashNews } from '../sim/flash';
 import type { OurLoss } from '../sim/front';
+import { troopChange, troopNews } from '../sim/troops';
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
@@ -119,6 +120,9 @@ export interface FlightReport {
   quick: boolean;
   /** Where a column dug in (digin.ts): the war makes that zone stronger for the enemy. */
   dugIn: XZ[];
+  /** Our troops (troops.ts): each zone's change in our strength, and a line on how they did. */
+  troops: { zone: number; change: number }[];
+  troopNews: string;
   /** For the war (front.ts): every enemy unit destroyed this flight, by anyone, and our losses. */
   destroyed: UnitKind[];
   losses: OurLoss[];
@@ -344,6 +348,8 @@ export class Game {
       unseen: this.unseen(),
       quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten',
       dugIn: this.digIn?.state === 'dug' ? [this.digIn.at] : [],
+      troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
+      troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
       losses: this.losses().map((l) => l.loss),
       killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
@@ -366,8 +372,10 @@ export class Game {
     if (c.team?.state === 'lost') out.push({ loss: c.team.scout ? 'scout' : 'team', x: c.team.p[0], z: c.team.p[2] });
     if (c.wing && (c.wing.mode === 'down' || c.wing.mode === 'wreck')) out.push({ loss: 'wingman', x: c.wing.x, z: c.wing.z });
     // our own units destroyed: where the dead ones are, or home when they cannot be told apart
-    const dead = c.units.filter((u) => !u.alive && !u.enemy);
-    for (let i = 0; i < c.friendlyKills; i++) out.push({ loss: 'own', x: dead[i]?.x ?? home.x, z: dead[i]?.z ?? home.z });
+    // (our troops you hit count in the zones' strength through troopChange, not here)
+    const dead = c.units.filter((u) => !u.alive && !u.enemy && !u.troop);
+    const troopsHit = c.units.filter((u) => !u.alive && u.troop && u.killer !== 'troops' && u.killer !== 'mate').length;
+    for (let i = 0; i < c.friendlyKills - troopsHit; i++) out.push({ loss: 'own', x: dead[i]?.x ?? home.x, z: dead[i]?.z ?? home.z });
     if (this.raid?.state === 'lost') {
       const b = this.world.bases[this.raid.base] ?? home;
       out.push({ loss: 'base', x: b.x, z: b.z });
@@ -402,7 +410,7 @@ export class Game {
     this.endTimer = 0;
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
-    this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella);
+    this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella, this.mission.ground ?? null);
     const flash = flashKind(this.mission.seed, !!this.world.war);
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
@@ -1264,6 +1272,8 @@ export class Game {
     this.coopFlight?.heard(this.combat.events);
     if (this.combat.hitAt !== hitBefore) this.flash = Math.max(this.flash, 0.45);
     if (this.combat.alertAt !== alertBefore) this.radio(this.combat.alert);
+    // our troops on the radio (troops.ts)
+    for (const line of this.combat.troops.radio.splice(0)) this.radio(line);
   }
 
   /** Replay marks for what this combat step changed: shots, hits taken, kills, first sightings. */
@@ -1274,7 +1284,8 @@ export class Game {
     }
     if (c.hitAt === c.time) mark(this.log, { t, x: h.x, z: h.z, kind: 'hit', label: c.alert.replace(/^HIT!?\s*/, '') || 'HIT' });
     c.units.forEach((u, i) => {
-      if (aliveBefore[i] && !u.alive) {
+      // the ground fight's kills (troops.ts) are nobody's: no call for them
+      if (aliveBefore[i] && !u.alive && u.killer !== 'troops') {
         const wing = u.killer === 'wing' ? `${WING_CALLSIGN}: ` : '';
         mark(this.log, { t, x: u.x, z: u.z, kind: 'kill', label: `${wing}${u.enemy ? unitName(u.kind) : `OUR ${unitName(u.kind)}`}` });
         this.chatter(!u.enemy ? { kind: 'friendlyKill', name: unitName(u.kind) }
@@ -1383,7 +1394,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots());
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route);
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
@@ -1563,6 +1574,9 @@ export class Game {
       locked: locked !== null,
       prompt: mark(c.candidate),
       promptName: prompt ? unitName(prompt.kind) : '',
+      // our own troops: easy flight says so, realistic leaves it to you
+      promptFriendly: !!prompt?.troop && !this.settings.realisticFlight,
+      lockFriendly: !!locked?.troop && !this.settings.realisticFlight,
       lockBearing,
       accuracy,
       marks,

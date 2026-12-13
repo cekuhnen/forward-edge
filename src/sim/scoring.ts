@@ -22,6 +22,8 @@ export const STYLE_NAMES: Record<Style, string> = { regular: 'REGULAR', voluntee
 
 export const TARGET_VALUE: Record<UnitKind, number> = {
   tank: 100, bmp: 80, btr: 70, zsu: 120, s60: 130, sa9: 140, truck: 40, infantry: 50, bunker: 90, hind: 300, vulcan: 0,
+  // our own: FRIENDLY_PENALTY instead
+  m1: 0, m2: 0, m113: 0, m35: 0, gi: 0, m109: 0, hmmwv: 0, m551: 0,
 };
 
 /** Points off for each of our own units destroyed. */

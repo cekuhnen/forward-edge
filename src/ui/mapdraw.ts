@@ -1,6 +1,6 @@
 // Map drawing shared by the small cockpit screen and the full sector map.
 import { PAL } from '../render/palette';
-import { woodsOf, type World } from '../sim/terrain';
+import { woodsOf, type World, type XZ } from '../sim/terrain';
 import type { Unit, UnitKind } from '../sim/units';
 import type { Gfx } from './gfx';
 
@@ -233,21 +233,23 @@ export function drawCross(g: Gfx, x: number, y: number, r: number, color: string
 // ---------------------------------------------------------------- troop symbols
 
 /** Map troop symbols as in the original manual. */
-export type TroopSymbol = 'infantry' | 'armor' | 'bunker' | 'aa' | 'sam' | 'supply';
+export type TroopSymbol = 'infantry' | 'armor' | 'bunker' | 'aa' | 'sam' | 'supply' | 'guns';
 export interface MapTroop {
   x: number;
   z: number;
   symbols: TroopSymbol[];
   friendly: boolean;
 }
-/** Known enemy positions glow gold; our own troops are white. */
+/** Known enemy positions glow gold; our own troops are blue. */
 export const TROOP_GOLD = '#f6c83c';
+export const TROOP_BLUE = '#6cb8ff';
 
 const SYMBOL_OF: Partial<Record<UnitKind, TroopSymbol>> = {
   infantry: 'infantry', tank: 'armor', bmp: 'armor', btr: 'armor', bunker: 'bunker',
   zsu: 'aa', s60: 'aa', vulcan: 'aa', sa9: 'sam', truck: 'supply',
+  m1: 'armor', m551: 'armor', m2: 'armor', m113: 'armor', hmmwv: 'armor', gi: 'infantry', m35: 'supply', m109: 'guns',
 };
-const ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'bunker', 'supply'];
+const ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'guns', 'bunker', 'supply'];
 
 /**
  * One map mark per enemy group, at the middle of its surviving ground units, showing each
@@ -259,7 +261,8 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
   for (const u of units) {
     // observation posts are hidden: intelligence does not know where they are
     if (!u.alive || u.air || u.post || !SYMBOL_OF[u.kind]) continue;
-    if (!u.enemy) {
+    // a base's own gun on its own; our troops (troops.ts) by position, as the enemy's groups
+    if (!u.enemy && !u.troop) {
       out.push({ x: u.x, z: u.z, symbols: [SYMBOL_OF[u.kind]!], friendly: true });
       continue;
     }
@@ -273,10 +276,27 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
       x: list.reduce((a, u) => a + u.x, 0) / list.length,
       z: list.reduce((a, u) => a + u.z, 0) / list.length,
       symbols: ORDER.filter((k) => have.has(k)),
-      friendly: false,
+      friendly: !list[0].enemy,
     });
   }
   return out;
+}
+
+/** A ground mission's route (troops.ts): a dashed blue line over a dark one, so it shows on any ground. */
+export function drawRoute(g: Gfx, v: MapView, route: XZ[]) {
+  const ctx = g.ctx;
+  const pts = route.map(([x, z]) => toScreen(v, x, z));
+  ctx.save();
+  ctx.lineJoin = 'round';
+  for (const [color, width, dash] of [['rgba(0,0,0,0.7)', 2.2, []], [TROOP_BLUE, 1, [3, 2]]] as const) {
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash([...dash]);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** One symbol about 5 pixels across, centred on (x, y). */
@@ -302,6 +322,9 @@ export function drawTroopSymbol(g: Gfx, sym: TroopSymbol, x: number, y: number, 
     case 'sam':
       g.line(x, y - 2.4, x, y + 1.6, color, w);
       g.line(x - 2.2, y + 1.6, x + 2.2, y + 1.6, color, w);
+      break;
+    case 'guns':
+      g.circle(x, y, 1.4, color);
       break;
     case 'supply':
       g.circle(x, y, 2.2, undefined, color, w);
@@ -339,7 +362,7 @@ export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0, si
           for (const [dx, dy] of [[-0.7, 0], [0.7, 0], [0, -0.7], [0, 0.7]]) drawTroopSymbol(g, sym, dx, dy, 'rgba(0,0,0,0.85)');
         } else drawTroopSymbol(g, sym, 0.6, 0.6, 'rgba(0,0,0,0.7)');
         if (t.friendly) {
-          drawTroopSymbol(g, sym, 0, 0, PAL.white);
+          drawTroopSymbol(g, sym, 0, 0, TROOP_BLUE);
           ctx.restore();
           return;
         }

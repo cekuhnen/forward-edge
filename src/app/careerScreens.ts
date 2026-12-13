@@ -369,7 +369,7 @@ export class DebriefScreen extends Menu {
       const m = app.mission;
       const s0 = wearDown(front, { destroyed: r.destroyed, losses: r.losses });
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn,
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
       if (zones.won) {
@@ -423,7 +423,7 @@ export class DebriefScreen extends Menu {
     const tour = t ? ` This completes your {green:${ORDINAL[t - 1] ?? `${t}th`} tour} in ${REGIONS[regionFor(this.app.ctx.settings)].place}.` : '';
     const st = this.settled;
     const front = this.moved ? ' ' + moveNews(this.moved).join(' ')
-      : st ? ' ' + [...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
+      : st ? ' ' + [...(r.troopNews ? [r.troopNews] : []), ...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
     return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}`;
   }
 

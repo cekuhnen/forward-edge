@@ -60,6 +60,7 @@ import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
+import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
 
@@ -271,6 +272,8 @@ export interface Combat {
   convoy: Convoy | null;
   /** Goes up when units are added or brought back, so the drawing rebuilds them. */
   unitsVersion: number;
+  /** Our own troops' fight (troops.ts): shots, the battery, a ground mission's column or the assault. */
+  troops: Troops;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -334,7 +337,11 @@ const HELLFIRE_CLEARANCE = 60;
 /** It cannot be fired at ground that rises steeper than this within 300 m ahead. */
 const HELLFIRE_MIN_CLIMB = 12 * DEG;
 /** Tab order: most dangerous first. */
-export const TAB_PRIORITY: Record<UnitKind, number> = { sa9: 0, hind: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7 };
+export const TAB_PRIORITY: Record<UnitKind, number> = {
+  sa9: 0, hind: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
+  // our own, as what they look like (realistic flight: Tab does not tell them apart)
+  m1: 3, m551: 3, m2: 4, m113: 4, m109: 5, hmmwv: 6, m35: 6, gi: 7,
+};
 /**
  * A Hellfire flies a lofted arc, as in the original: it leaves its rail angled out and up,
  * climbs, and curves down onto the target. It aims this far above the target per metre of
@@ -445,14 +452,32 @@ export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
 
 // ---------------------------------------------------------------- setup
 
-/** The sector's units from the seed, and any the orders add (a standoff strike's umbrella). */
-export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []): Combat {
+/**
+ * The sector's units from the seed, any the orders add (a standoff strike's umbrella, a ground
+ * mission's enemy group and our column), and with the war on, our own troops (troops.ts).
+ */
+export function createCombat(world: World, seed: number, extra: ExtraUnit[] = [], ground: GroundPlan | null = null): Combat {
   const { units, groups } = placeUnits(world, seed);
   for (const e of extra) {
     units.push({ id: units.length, kind: e.kind, x: e.x, y: terrainHeight(world, e.x, e.z), z: e.z, heading: e.heading, hp: UNIT_TYPES[e.kind].hp, alive: true, enemy: true, group: e.group, umbrella: true });
   }
+  // our troops keep clear of the sector's groups (not of the mission's own, added next)
+  const ours = world.war ? placeTroops(world, world.war, seed, groups, 0) : [];
+  if (ground) {
+    // its group's id was the next one when the orders were written, from the same seed
+    groups.push({ ...ground.group });
+    for (const e of ground.enemy) {
+      const y = terrainHeight(world, e.x, e.z);
+      units.push({
+        id: units.length, kind: e.kind, x: e.x, y: e.kind === 'hind' ? y + 15 : y, z: e.z, heading: e.heading, hp: UNIT_TYPES[e.kind].hp, alive: true, enemy: true, group: e.group,
+        ...(e.kind === 'hind' ? { air: { vx: 0, vy: 0, vz: 0, mode: 'wait' as const, modeTime: 0, gunCool: 0, falling: false } } : {}),
+      });
+    }
+    units.push(...columnUnits(world, ground, units.length));
+  }
+  for (const u of ours) units.push({ ...u, id: units.length });
   world.smoke = [];
-  return {
+  const c: Combat = {
     units,
     groups,
     skill: BASE_SKILL,
@@ -512,7 +537,10 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     coop: null,
     convoy: null,
     unitsVersion: 0,
+    troops: createTroops(seed),
   };
+  if (ground) startGround(c, ground);
+  return c;
 }
 
 function note(c: Combat, s: string) {
@@ -520,7 +548,7 @@ function note(c: Combat, s: string) {
   c.noteAt = c.time;
 }
 
-function blast(c: Combat, kind: BlastKind, p: Vec3) {
+export function blast(c: Combat, kind: BlastKind, p: Vec3) {
   c.blasts.push({ kind, p, age: 0, life: BLAST_LIFE[kind] });
 }
 
@@ -619,12 +647,13 @@ function scatter(rand: () => number, dir: Vec3, ax: Axes, sigma: number): Vec3 {
 // ---------------------------------------------------------------- step
 
 /** Enemy units visible to TADS in the current view, nearest the crosshair first. */
-export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1): number[] {
+/** Targets in view, nearest the crosshair first. `friends`: our own troops too (realistic: you tell them apart yourself). */
+export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1, friends = false): number[] {
   const ax = viewAxes(h, look);
   const eye = eyePos(h);
   const list: { id: number; a: number }[] = [];
   for (const u of c.units) {
-    if (!u.alive || !u.enemy || !c.los[u.id]) continue;
+    if (!u.alive || !(u.enemy || (friends && u.troop)) || !c.los[u.id]) continue;
     const d = sub(unitCentre(u), eye);
     if (len(d) > TADS_RANGE || !inView(ax, d)) continue;
     const a = viewAngles(ax, d);
@@ -658,6 +687,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       c.alert = 'HQ: ENEMY REINFORCEMENTS HAVE ARRIVED';
       c.alertAt = c.time;
     }
+    stepTroops(c, world, h, dt);
   }
 
   // line of sight, a few units per step
@@ -709,7 +739,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   if (c.lock === null && optics < 2) {
     let best = PROMPT_ANGLE;
     for (const u of c.units) {
-      if (!u.alive || !u.enemy || !c.los[u.id] || !suitsWeapon(c.selected, u)) continue;
+      // our own troops too: the TADS shows what they are (and in easy flight, that they are ours)
+      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id] || !suitsWeapon(c.selected, u)) continue;
       const d = sub(unitCentre(u), eye);
       if (len(d) > TADS_RANGE) continue;
       const a = viewAngles(ax, d);
@@ -725,7 +756,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   const cycle = input.nextTarget || input.prevTarget;
   if (cycle && optics === 2) note(c, 'TADS FAILED');
   else if (cycle) {
-    const all = visibleTargets(c, h, input.look);
+    const all = visibleTargets(c, h, input.look, !!input.realistic);
     const order = tabOrder(c, h, all.filter((id) => suitsWeapon(c.selected, c.units[id])));
     if (all.length === 0) note(c, 'NO TARGETS IN VIEW');
     else if (order.length === 0) note(c, 'NO HELLFIRE TARGETS');
@@ -1276,16 +1307,17 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   killUnit(c, u, by);
 }
 
-/** A unit is destroyed: by you, the wingman, or the other player in co-op. */
-export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate') {
+/** A unit is destroyed: by you, the wingman, the other player in co-op, or in the ground fight (troops.ts). */
+export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops') {
   u.alive = false;
   u.hp = Math.min(u.hp, 0);
   if (by) u.killer = by;
-  if (by !== 'mate') {
+  if (by !== 'mate' && by !== 'troops') {
     if (u.enemy) c.kills++;
     else c.friendlyKills++;
   }
-  if (c.coop?.role === 'host') c.coop.deaths.push(u.id);
+  // the guest is told who: a death in the ground fight goes across as -1 - id
+  if (c.coop?.role === 'host') c.coop.deaths.push(by === 'troops' ? -1 - u.id : u.id);
   c.los[u.id] = false;
   if (u.air) u.air.falling = true;
   blast(c, 'kill', unitCentre(u));
