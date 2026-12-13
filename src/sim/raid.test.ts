@@ -45,8 +45,8 @@ function start(r: Raid, c: Combat, h: Heli) {
 }
 
 describe('flash traffic: the Hind raid', () => {
-  it('flash traffic comes on about 40% of flights, a fifth each kind (a quarter without Hips), due 5 to 15 minutes of flying in', () => {
-    let on = 0, raids = 0, searches = 0, contacts = 0, drops = 0, noWarRaids = 0;
+  it('flash traffic comes on about 40% of flights, a sixth each kind (a fifth without Hips), due 5 to 15 minutes of flying in', () => {
+    let on = 0, raids = 0, searches = 0, contacts = 0, drops = 0, supplies = 0, noWarRaids = 0;
     for (let s = 1; s <= 800; s++) {
       const k = flashKind(s, true);
       if (k) on++;
@@ -54,6 +54,7 @@ describe('flash traffic: the Hind raid', () => {
       if (k === 'search') searches++;
       if (k === 'contact') contacts++;
       if (k === 'airmobile') drops++;
+      if (k === 'supply') supplies++;
       // without zones there is no dig-in race: the raid instead
       if (flashKind(s, false) === 'raid') noWarRaids++;
       expect(flashKind(s, false) !== null).toBe(k !== null);
@@ -63,9 +64,9 @@ describe('flash traffic: the Hind raid', () => {
     }
     expect(on / 800).toBeGreaterThan(FLASH_CHANCE - 0.06);
     expect(on / 800).toBeLessThan(FLASH_CHANCE + 0.06);
-    for (const n of [raids, searches, contacts, drops]) {
-      expect(n / on).toBeGreaterThan(0.12);
-      expect(n / on).toBeLessThan(0.28);
+    for (const n of [raids, searches, contacts, drops, supplies]) {
+      expect(n / on).toBeGreaterThan(0.1);
+      expect(n / on).toBeLessThan(0.24);
     }
     // where the enemy has no helicopters, no airmobile drop
     setRegion('seasia');

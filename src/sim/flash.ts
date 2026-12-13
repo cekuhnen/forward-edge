@@ -1,7 +1,7 @@
 // Flash traffic (PLAN.md section 18): which sudden goal a flight gets, if any, and the timer and
 // rules they share: due 5 to 15 minutes of flying in, tried again every 30 s for 10 minutes, and
 // only called when you are airborne, nobody has seen you for half a minute and you have a third
-// of your fuel. Each event adds its own rules (raid.ts, digin.ts, search.ts, contact.ts, airmobile.ts).
+// of your fuel. Each event adds its own rules (raid.ts, digin.ts, search.ts, contact.ts, airmobile.ts, supply.ts).
 //
 // Pure simulation: no three.js, no DOM.
 
@@ -12,8 +12,8 @@ import { rng } from './math';
 import { REGION } from './region';
 
 /**
- * Share of flights that get flash traffic; with zones, a fifth each the raid, the dig-in race, search and destroy,
- * troops in contact and the airmobile drop (a quarter each of the other four where the enemy has no helicopters).
+ * Share of flights that get flash traffic; with zones, a sixth each the raid, the dig-in race, search and destroy,
+ * troops in contact, the airmobile drop and the supply run (a fifth each of the others where the enemy has no helicopters).
  */
 export const FLASH_CHANCE = 0.4;
 /** Due after this much flying (seconds airborne), plus up to FLASH_DUE_SPREAD more. */
@@ -27,8 +27,8 @@ export const FLASH_QUIET = 30;
 /** At least this share of a full fuel load. */
 export const FLASH_FUEL = 1 / 3;
 
-export type FlashKind = 'raid' | 'digin' | 'search' | 'contact' | 'airmobile';
-const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact', 'airmobile'];
+export type FlashKind = 'raid' | 'digin' | 'search' | 'contact' | 'airmobile' | 'supply';
+const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact', 'airmobile', 'supply'];
 
 /** What one step of flash traffic brings: radio lines, sounds, replay marks, and the INS to set or put back. */
 export interface FlashNews {

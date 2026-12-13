@@ -64,6 +64,8 @@ export interface HipFlight {
   s: number;
   ground: number;
   leg: 'in' | 'down' | 'out' | 'home';
+  /** Took off from the ground for its way in (supply.ts): it climbs out first. */
+  fromGround?: boolean;
 }
 
 export interface Airmobile extends FlashTimer {
@@ -99,7 +101,7 @@ export interface LandingZone {
 }
 
 /** How far from (x, z) along `dir` stays inside the map, metres. */
-function insideFor(x: number, z: number, dir: XZ): number {
+export function insideFor(x: number, z: number, dir: XZ): number {
   const lim = HALF - EDGE;
   let t = Infinity;
   for (const [p, d] of [[x, dir[0]], [z, dir[1]]]) {
@@ -149,7 +151,7 @@ export function landingZone(c: Combat, world: World, x: number, z: number): Land
 }
 
 /** Put a new enemy unit into the battle, outside any objective; a flier gets its air state. */
-function addUnit(c: Combat, world: World, kind: UnitKind, x: number, z: number, heading: number, group: number, agl = 0): Unit {
+export function addUnit(c: Combat, world: World, kind: UnitKind, x: number, z: number, heading: number, group: number, agl = 0): Unit {
   const air = UNIT_TYPES[kind].air ? { vx: 0, vy: 0, vz: 0, mode: 'lift' as const, modeTime: 0, gunCool: 0, falling: false } : undefined;
   const u: Unit = {
     id: c.units.length, kind, x, y: terrainHeight(world, x, z) + agl, z, heading, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group, convoy: true,
@@ -207,7 +209,8 @@ function place(u: Unit, f: HipFlight, world: World, speed: number) {
   const dx = (f.to[0] - f.from[0]) / len, dz = (f.to[1] - f.from[1]) / len;
   u.x = f.from[0] + (f.to[0] - f.from[0]) * k;
   u.z = f.from[1] + (f.to[1] - f.from[1]) * k;
-  const agl = HIP_AGL * Math.min(1, (f.leg === 'in' ? len - f.s : f.s) / DESCENT);
+  const up = f.leg === 'out' || f.fromGround ? f.s / DESCENT : 1;
+  const agl = HIP_AGL * Math.min(1, up, f.leg === 'in' ? (len - f.s) / DESCENT : 1);
   u.y = terrainHeight(world, u.x, u.z) + agl;
   u.heading = headingTo(dx, dz);
   const a = u.air!;
@@ -241,26 +244,36 @@ function fly(m: Airmobile, c: Combat, world: World, dt: number): FlashNews {
         news.radio.push(`HQ: ENEMY TROOPS ON THE GROUND NEAR ${m.name}`);
         news.marks.push({ x: m.lz[0], z: m.lz[1], kind: 'hit', label: `AIR ASSAULT NEAR ${m.name}` });
       }
-      // lift off for home
-      f.leg = 'out';
-      [f.from, f.to] = [f.to, f.from];
-      f.s = 0;
-      u.air!.mode = 'lift';
+      liftOff(u, f);
       continue;
     }
-    const len = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]);
-    f.s = Math.min(len, f.s + HIP_SPEED * dt);
-    place(u, f, world, HIP_SPEED);
-    if (f.s < len) continue;
-    // touched down: on the LZ to unload, or home to wait
-    u.y = terrainHeight(world, u.x, u.z);
-    u.air!.vx = u.air!.vz = 0;
-    u.air!.mode = 'wait';
-    if (f.leg === 'in') f.leg = 'down';
-    else f.leg = 'home';
+    if (flyLeg(u, f, world, dt)) f.leg = f.leg === 'in' ? 'down' : 'home';
   }
   return news;
 }
+
+/** A Hip flies `dt` seconds on its leg; true when it touched down at the end (it sits there, level, rotor turning). */
+export function flyLeg(u: Unit, f: HipFlight, world: World, dt: number): boolean {
+  const len = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]);
+  f.s = Math.min(len, f.s + HIP_SPEED * dt);
+  place(u, f, world, HIP_SPEED);
+  if (f.s < len) return false;
+  u.y = terrainHeight(world, u.x, u.z);
+  u.air!.vx = u.air!.vz = 0;
+  u.air!.mode = 'wait';
+  return true;
+}
+
+/** A Hip on the ground lifts off for where it came from. */
+export function liftOff(u: Unit, f: HipFlight) {
+  f.leg = 'out';
+  [f.from, f.to] = [f.to, f.from];
+  f.s = 0;
+  u.air!.mode = 'lift';
+}
+
+/** Seconds a Hip has left on its leg. */
+export const legLeft = (f: HipFlight) => (Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]) - f.s) / HIP_SPEED;
 
 /** Hips still on their way in or unloading. */
 const coming = (m: Airmobile, c: Combat) => m.hips.filter((f) => c.units[f.id].alive && (f.leg === 'in' || f.leg === 'down'));
@@ -296,7 +309,7 @@ export function stepAirmobile(m: Airmobile, c: Combat, world: World, h: Heli, fu
   const news = settle(m, c, fly(m, c, world, dt));
   if (m.state !== 'on') return news;
   const inbound = m.hips.filter((f) => f.leg === 'in' && c.units[f.id].alive);
-  const left = Math.min(...inbound.map((f) => (Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]) - f.s) / HIP_SPEED));
+  const left = Math.min(...inbound.map(legLeft));
   if (m.calls < CALLS.length && left <= CALLS[m.calls]) {
     // a call skipped by a short clock is not made late
     while (m.calls < CALLS.length && left <= CALLS[m.calls]) m.calls++;
