@@ -104,95 +104,137 @@ function fields(c: Ctx, h: number, y: number, light: string, dark: string, trees
 }
 
 /**
- * The AH-64 side on, nose to the right, centred on its rotor mast: about 80 units long at
- * k = 1. `sil` draws it as a flat silhouette in that colour, against a bright sky.
+ * The AH-64D side on, nose to the right, its rotor mast at x = 0: about 85 units long at k = 1,
+ * laid out after a side view of the real thing. A slim body, the canopy running in a long low
+ * slope up from the nose; the engine pod on the shoulder level with the canopy top; the aft body
+ * a long wedge that thins into the boom, the belly straight to the tail. The fin swept back with
+ * the tail rotor's scissor X high on its side, the stabilator under it, the tail wheel aft. The
+ * sight turret on the very nose, the chain gun under the gunner, the main gear under the pilot,
+ * the stub wing with its launcher behind, the radar dome over the rotor hub. `sil` draws it as a
+ * flat silhouette in that colour, against a bright sky.
  */
 function apache(c: Ctx, x: number, y: number, k: number, tilt: number, sil?: string) {
   at(c, x, y, tilt, k, () => {
     const o: Tones = sil ? { hi: sil, mid: sil, lo: sil } : OLIVE;
     const e = sil ? undefined : INK;
-    const w = 0.6;
-    // tail rotor, seen edge on: its disc and one blade
-    oval(c, -45, -9, 6.5, 6.5, sil ? 'rgba(0,0,0,0.25)' : 'rgba(30,34,24,0.25)');
-    if (!sil) line(c, [[-45, -15.5], [-45, -2.5]], '#262a1c', 1);
-    // tail boom, shaded below
-    const boom: Pt[] = [[-12, -5], [-44, -2.5], [-46, 1.5], [-12, 3]];
-    shape(c, boom, o.mid);
-    within(c, boom, () => box(c, -50, 0.4, 40, 5, o.lo));
-    shape(c, boom, undefined, e, w);
-    // fin, its trailing half in shade, and the stabilator
-    const fin: Pt[] = [[-37, -1.5], [-43, -15], [-48, -15], [-47.5, 1]];
+    const dark = sil ?? '#1c1e16';
+    const tyre = sil ?? '#1a1a1a';
+    const seam = 'rgba(20,20,20,0.45)';
+    // tail wheel on its trailing strut
+    line(c, [[-49.6, 5.6], [-52.6, 9.8]], dark, 0.8);
+    oval(c, -52.8, 10.2, 1.3, 1.3, tyre);
+    // the fin, swept back, its trailing half in shade
+    const fin: Pt[] = [[-42.6, 2.6], [-48.6, -9.2], [-49.6, -10.2], [-56.8, -10.4], [-55.8, -8.6], [-51.6, 3.4]];
     shape(c, fin, o.mid);
-    within(c, fin, () => shape(c, [[-44.5, -15], [-48, -15], [-47.5, 1], [-43.5, 1]], o.lo));
-    shape(c, fin, undefined, e, w);
-    shape(c, [[-50, 0.8], [-38, 0.8], [-38, 2.8], [-50.5, 2.8]], o.lo, e, 0.5);
-    // tail wheel and main gear
-    line(c, [[-41, 2], [-42, 5]], sil ?? INK, 1);
-    oval(c, -42, 5.6, 1.6, 1.6, sil ?? '#1a1a1a');
-    line(c, [[3, 5], [7, 10]], sil ?? INK, 1.6);
-    oval(c, 7, 11, 2.8, 2.8, sil ?? '#1a1a1a');
-    if (!sil) oval(c, 7, 11, 1.1, 1.1, '#7a7a7a');
-    // fuselage: sunlit spine, olive sides, shaded belly
-    const hull: Pt[] = [[-14, -5], [-9, -9], [6, -10], [10, -9], [17, -7.5], [26, -3], [30, 1], [28.5, 5], [22, 7], [-6, 7], [-14, 3]];
+    within(c, fin, () => shape(c, [[-48, -12], [-60, -12], [-60, 5], [-50, 5]], o.lo));
+    shape(c, fin, undefined, e, 0.6);
+    // main gear: a raked leg back from the body to the wheel under the pilot
+    line(c, [[10.4, 5.6], [6.6, 9.4]], dark, 1.3);
+    line(c, [[8.6, 6], [6.6, 9.4]], dark, 0.8);
+    oval(c, 6.6, 9.6, 2, 2, tyre);
+    if (!sil) oval(c, 6.6, 9.6, 0.8, 0.8, '#7a7a7a');
+    // the body: nose, the long slope of the back down to the boom, a straight belly
+    const hull = path('M 26.4 -0.2 L 20.8 -1.8 L 19.6 -4.4 L 13 -6.2 L 6.6 -6.4 L -15.6 -6 L -16.4 -1.8 ' +
+      'L -43 2.2 L -50.4 3 L -52.4 4.2 L -51.6 5.8 L -45 6.2 L 11.5 6.4 C 18 6.2 22 5.8 24.4 4.8 ' +
+      'C 26 4.1 26.8 3 26.8 1.6 Z');
     shape(c, hull, o.mid);
     within(c, hull, () => {
-      shape(c, [[-16, 2], [32, 1.5], [32, 10], [-16, 10]], o.lo);
-      shape(c, [[-16, -3.8], [-9, -7.6], [6, -8.6], [10, -7.6], [18, -6], [18, -12], [-16, -12]], o.hi);
+      shape(c, [[30, 3.2], [-10, 4], [-55, 4.8], [-55, 9], [30, 9]], o.lo);
+      shape(c, [[30, -1.2], [-16, -4.6], [-16.4, -1], [-50, 3.6], [-50, -8], [30, -8]], o.hi);
     });
     shape(c, hull, undefined, e, 0.7);
+    // the stabilator across the fin's foot, sloping down aft
+    shape(c, [[-46.6, 2.8], [-55.4, 4.4], [-55.6, 5.6], [-46.6, 4.2]], o.lo, e, 0.5);
     if (!sil) {
-      // panel lines, the cockpit door and the avionics bay
-      line(c, [[-4, -8.8], [-4.5, 6.6]], 'rgba(20,20,20,0.45)', 0.4);
-      line(c, [[17, -5], [20, 1], [20, 6]], 'rgba(20,20,20,0.45)', 0.4);
-      shape(c, [[-12, -2], [-7, -2], [-7, 2], [-12, 2]], undefined, 'rgba(20,20,20,0.45)', 0.4);
-      // the engine nacelle on the shoulder and its exhaust
-      const nac = ellipse(-1, -5, 9, 3.6);
-      shape(c, nac, o.hi);
-      within(c, nac, () => box(c, -11, -4.6, 20, 5, o.mid));
-      shape(c, nac, undefined, INK, 0.5);
-      oval(c, -9.5, -5, 1.6, 2.6, '#16170f');
-      line(c, [[-5, -7.6], [4, -7.6]], 'rgba(255,255,255,0.35)', 0.5);
+      // panel seams on the aft body and the boom
+      line(c, [[-22, -0.9], [-22, 6.2]], seam, 0.4);
+      line(c, [[-34, 0.8], [-34, 6.2]], seam, 0.4);
+      line(c, [[-18, 2.4], [-44, 4.8]], seam, 0.3);
     }
-    // tandem canopies, the gunner low in front: sky in the top, shadow low down, a frame between
-    const back: Pt[] = [[7, -9.6], [10, -13.5], [15.5, -13.5], [17.5, -8]];
-    const front: Pt[] = [[17.5, -8], [19.5, -10.5], [23, -10], [27, -3.5], [18.5, -5.5]];
-    for (const pane of [back, front]) {
+    // the avionics bay low along the flank, from behind the nose back to the wing
+    const bay = path('M 6 1 L 21.4 1 C 23.4 1 24.6 2.4 24.4 4.6 L 6 5.8 Z');
+    shape(c, bay, o.mid);
+    within(c, bay, () => box(c, 4, 3.6, 22, 3, o.lo));
+    shape(c, bay, undefined, e, 0.5);
+    if (!sil) {
+      line(c, [[6.4, 1.6], [21, 1.6]], 'rgba(255,255,255,0.3)', 0.4);
+      line(c, [[15, 1], [15, 5.2]], seam, 0.4);
+    }
+    // the engine pod on the shoulder: a round intake forward, the exhaust cut off square at the back
+    const pod = path('M 5.6 -3.2 C 5.6 -5.4 4.4 -6.4 2.4 -6.4 L -15.6 -6.4 L -15.6 0 L 2.4 0 C 4.4 0 5.6 -1 5.6 -3.2 Z');
+    shape(c, pod, o.mid);
+    within(c, pod, () => {
+      box(c, -18, -6.6, 26, 2, o.hi);
+      box(c, -18, -1.6, 26, 2, o.lo);
+    });
+    shape(c, pod, undefined, e, 0.5);
+    box(c, -15.6, -5.6, 1.8, 4.8, dark);
+    if (!sil) {
+      oval(c, 3.6, -3.2, 1.6, 2.2, '#2e3222', INK, 0.4);
+      oval(c, 3.4, -3.2, 0.6, 0.9, '#16170f');
+      line(c, [[-6, -6.4], [-6, 0]], seam, 0.4);
+    }
+    // the stub wing behind the cockpit, the pylon and launcher, two Hellfires showing
+    shape(c, [[5.6, 1.2], [-5.6, 2.2], [-5.6, 3.4], [5.8, 2.6]], o.lo, e, 0.5);
+    box(c, -1.6, 3, 3.4, 1.4, o.lo, 0, e, 0.3);
+    box(c, -5.8, 4.2, 12.6, 0.9, sil ?? '#3e4428');
+    for (const yy of [5, 6.9]) {
+      box(c, -5.2, yy, 11.2, 1.7, sil ?? '#7e8a58', 0.8);
+      if (!sil) {
+        box(c, -5.2, yy + 1, 11.2, 0.7, '#525a36');
+        box(c, 4.8, yy, 1.4, 1.7, '#22262a', 0.7);
+        box(c, 1.4, yy, 0.6, 1.7, '#e8b820');
+      }
+    }
+    // the canopy: the gunner low in front, the pilot behind and higher, flat panes in frames
+    const gunner: Pt[] = [[21, -0.4], [19.6, -4.4], [13.6, -4.6], [13.4, 0.6], [19.6, 0.6]];
+    const pilot: Pt[] = [[13.4, -4.6], [12.9, -6.2], [6.8, -6.4], [5.8, -5.4], [6.2, -0.8], [13.2, -0.8]];
+    for (const pane of [gunner, pilot]) {
       shape(c, pane, sil ?? GLASS.mid);
-      if (!sil) within(c, pane, () => shape(c, [[0, -7.5], [30, -6.5], [30, 0], [0, 0]], GLASS.lo));
+      if (!sil) within(c, pane, () => shape(c, [[0, -3.6], [30, -2], [30, 2], [0, 2]], GLASS.lo));
       shape(c, pane, undefined, e, 0.6);
     }
     if (!sil) {
-      line(c, [[10.6, -12.8], [13.4, -12.8]], GLASS.hi, 0.8);
-      line(c, [[20, -9.7], [21.8, -9.6]], GLASS.hi, 0.7);
-      line(c, [[12.6, -13.5], [12.6, -9.2]], INK, 0.5);
+      line(c, [[19.6, -4.4], [19.2, 0.6]], INK, 0.5);
+      line(c, [[12.9, -6.2], [12.6, -0.8]], INK, 0.5);
+      line(c, [[15, -4], [17.8, -4.1]], GLASS.hi, 0.6);
+      line(c, [[8, -5.8], [10.8, -5.7]], GLASS.hi, 0.6);
     }
-    // stub wing, pylon and two Hellfires on the rail
-    shape(c, [[-6, 0], [9, -0.5], [9, 1.8], [-6, 2]], o.lo, e, 0.5);
-    box(c, -3, 2, 9, 1.6, o.lo);
-    for (const yy of [3.4, 5.4]) {
-      box(c, -6, yy, 15, 1.7, sil ?? '#7e8a58', 0.8);
-      if (!sil) {
-        box(c, -6, yy + 1, 15, 0.7, '#525a36');
-        box(c, 7.6, yy, 1.6, 1.7, '#22262a', 0.6);
-      }
-    }
-    // the sight turret on the nose, its window, and the chin gun under the cockpit
-    const turret = ellipse(28, 3.5, 3.6, 3.6);
-    shape(c, turret, sil ?? '#9a9ea6');
-    if (!sil) within(c, turret, () => box(c, 24, 4, 8, 4, '#5a5e66'));
-    shape(c, turret, undefined, e, 0.5);
+    // the sight turret on the very nose, the night sight's small dome above it
+    oval(c, 26, -0.6, 1.3, 1.1, sil ?? '#8e929a', e, 0.4);
+    const tads = path('M 25.6 0 L 28.4 0 C 30 0 30.8 1.2 30.8 2.6 C 30.8 4 30 5.2 28.4 5.2 L 25.6 5.2 Z');
+    shape(c, tads, sil ?? '#4a4e44');
+    if (!sil) within(c, tads, () => box(c, 24, 3.6, 8, 2, '#33362e'));
+    shape(c, tads, undefined, e, 0.5);
     if (!sil) {
-      box(c, 29.4, 1.6, 2.2, 3.4, '#283458', 0.5);
-      line(c, [[29.9, 2.2], [30.8, 2.2]], GLASS.hi, 0.5);
+      oval(c, 29.4, 2.6, 1, 1.4, '#1a2236');
+      line(c, [[29.3, 1.8], [29.8, 1.8]], GLASS.hi, 0.4);
     }
-    box(c, 14.5, 6.4, 3, 2.6, sil ?? '#2a2a2a', 0.8);
-    line(c, [[16, 8], [25, 8.9]], sil ?? '#1a1a1a', 1.3);
-    // mast, hub and the main rotor: its disc and the blades
-    box(c, -1.6, -15.5, 3.2, 6, sil ?? '#2a2e20');
-    oval(c, 0, -16, 45, 2.4, sil ? 'rgba(0,0,0,0.3)' : 'rgba(25,28,22,0.25)');
-    line(c, [[-45, -16], [45, -16]], sil ?? '#262a1e', 0.8);
-    line(c, [[-30, -16.6], [30, -15.4]], sil ?? '#3a3e30', 1.1);
-    oval(c, 0, -16, 3.2, 1.6, sil ?? '#1d2016');
+    // the chain gun under the gunner, its barrel forward
+    shape(c, 'M 12.6 6.2 L 15.8 6.2 L 15.8 7.6 C 15.8 8.8 15 9.2 14.2 9.2 C 13.4 9.2 12.6 8.8 12.6 7.6 Z', sil ?? '#2a2a2a');
+    line(c, [[15, 8.1], [23, 8.4]], tyre, 0.9);
+    box(c, 22, 7.8, 1.5, 1.2, tyre, 0.3);
+    // the tail rotor high on the fin: its disc, four blades in a scissor X with yellow tips, the hub
+    const tr: Pt = [-52.2, -6.8];
+    oval(c, tr[0], tr[1], 6.8, 6.8, sil ? 'rgba(0,0,0,0.25)' : 'rgba(30,34,24,0.2)');
+    for (const a of [1.24, 1.24 + Math.PI, 2.83, 2.83 + Math.PI]) {
+      const tip: Pt = [tr[0] + Math.cos(a) * 6.8, tr[1] - Math.sin(a) * 6.8];
+      const mid: Pt = [tr[0] + Math.cos(a) * 5.2, tr[1] - Math.sin(a) * 5.2];
+      line(c, [tr, tip], sil ?? '#262a1c', 1.1);
+      if (!sil) line(c, [mid, tip], '#f0c818', 1.1);
+    }
+    oval(c, tr[0], tr[1], 1, 1, dark);
+    // mast, hub, the main rotor's disc and blades, and the radar dome on top
+    box(c, -1.6, -9.8, 3.2, 3.6, sil ?? '#2a2e20');
+    oval(c, 0, -10.6, 40, 2, sil ? 'rgba(0,0,0,0.3)' : 'rgba(25,28,22,0.25)');
+    line(c, [[-40, -10.6], [40, -10.6]], sil ?? '#262a1e', 0.8);
+    line(c, [[-28, -11.1], [28, -10.1]], sil ?? '#3a3e30', 1.1);
+    box(c, -4.4, -11.6, 8.8, 1.8, sil ?? '#1d2016', 0.6);
+    const dome = path('M -3.6 -12 C -4.2 -12 -4.4 -12.6 -4.4 -13.2 C -4.4 -14 -3.6 -14.6 0 -14.6 C 3.6 -14.6 4.4 -14 4.4 -13.2 C 4.4 -12.6 4.2 -12 3.6 -12 Z');
+    shape(c, dome, o.mid);
+    within(c, dome, () => box(c, -5, -13.1, 10, 2, o.lo));
+    shape(c, dome, undefined, e, 0.5);
+    box(c, -0.8, -12.2, 1.6, 0.6, dark);
   });
 }
 
@@ -233,7 +275,7 @@ function fly(c: Ctx, h: number) {
   fields(c, h, h * 0.8, '#6a9a3c', '#4c7a2c');
   // its shadow on the ground far below
   oval(c, 46, h * 0.94, 20, 1.6, 'rgba(20,40,10,0.35)');
-  apache(c, 52, h * 0.42, 1.04, 0.12);
+  apache(c, 59, h * 0.44, 0.92, 0.1);
 }
 
 /** A fan of duty patches on olive cloth, as on a sleeve. */
@@ -394,7 +436,7 @@ function takeoff(c: Ctx, h: number) {
     shape(c, puff, '#c8b480');
     within(c, puff, () => oval(c, x - r * 0.2, y - r * 0.2, r, r * 0.55, '#e6d6aa'));
   }
-  apache(c, 54, h * 0.42, 0.9, -0.03);
+  apache(c, 57, h * 0.46, 0.88, -0.03);
 }
 
 /** The blue tile behind the ground crew's jobs, with a floor along the bottom from `floor` down. */
