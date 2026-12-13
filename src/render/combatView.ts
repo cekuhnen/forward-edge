@@ -96,9 +96,29 @@ const FIRE_CORE = new THREE.Color('#ffd25a');
 const FIRE_HOT = new THREE.Color('#eaffea');
 /** The least width of a flame per metre of distance, so a burning wreck far off is still a spark. */
 const FIRE_MIN = 0.003;
-/** The smoke from a wreck, by day and by night. */
+/** The smoke from a wreck, by day and by night, and its foot lit by the fire under it at night. */
 const SMOKE_DAY = new THREE.Color('#303030');
+const SMOKE_HIGH = new THREE.Color('#5a5856');
 const SMOKE_NIGHT = new THREE.Color('#0c0a0a');
+const SMOKE_FIRELIT = new THREE.Color('#4a2410');
+/**
+ * A wreck's column of smoke: puffs in it, seconds each takes to climb, how high it climbs and how
+ * wide it spreads up there (metres), and how far the wind carries it per metre a second of wind.
+ */
+const PLUME_PUFFS = 18;
+const PLUME_RISE = 60;
+const PLUME_HEIGHT = 220;
+const PLUME_WIDTH = 45;
+const PLUME_DRIFT = 18;
+/** Shell holes smoulder: puffs each, seconds a puff climbs, how high, and how long the hole smokes. */
+const SMOULDER_PUFFS = 4;
+const SMOULDER_RISE = 14;
+const SMOULDER_HEIGHT = 45;
+const SMOULDER_LIFE = 90;
+const SMOULDER = new THREE.Color('#5e5850');
+const SMOULDER_NIGHT = new THREE.Color('#0e0c0b');
+/** At most this many shell holes smoke at once (the oldest stop first). */
+const MAX_CRATERS = 60;
 /** How each burst lights the ground by night (groundFlash.ts): strength, radius in metres, seconds. */
 const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
   shell: [1.3, 45, 0.6],
@@ -185,6 +205,10 @@ export class CombatView {
   private fireCore = new THREE.MeshBasicMaterial({ color: FIRE_CORE, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   private flamesOuter!: Pool<THREE.Mesh>;
   private flamesCore!: Pool<THREE.Mesh>;
+  /** Combat time each unit was first seen wrecked, so its smoke climbs from then on. */
+  private wreckedAt: number[] = [];
+  /** Where shells landed this flight and when: they smoulder for a while. */
+  private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
   /** The ground lit by gunfire, by night. */
   private groundFlash: GroundFlashes;
   /** Rounds, missiles and the ground fight's shots already seen leave the gun (their flash is lit once). */
@@ -407,6 +431,8 @@ export class CombatView {
     this.aims = [];
     this.headlights.reset(units);
     this.groundFlash.clear();
+    this.wreckedAt = [];
+    this.craters = [];
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -609,7 +635,13 @@ export class CombatView {
       m.renderOrder = b.kind === 'shell' || b.kind === 'flash' ? 1 : 0;
       // a burst lights the ground round it by night, once as it goes off
       const light = BLAST_LIGHT[b.kind];
-      if (light && fresh(b) && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
+      const isNew = fresh(b);
+      if (light && isNew && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
+      // the shell hole smoulders after the burst is gone
+      if (isNew && b.kind === 'shell') {
+        if (this.craters.length >= MAX_CRATERS) this.craters.shift();
+        this.craters.push({ x: b.p[0], y: b.p[1] - 2, z: b.p[2], at: c.time - b.age, seed: Math.abs(b.p[0] * 0.13 + b.p[2] * 0.07) % 1 });
+      }
       m.position.set(b.p[0], b.p[1] + s.rise * t + size * 0.4, b.p[2]);
       m.rotation.set(b.p[0], b.p[2], t);
       const mat = m.material as THREE.MeshBasicMaterial;
@@ -620,21 +652,67 @@ export class CombatView {
     }
     this.blasts.end();
 
-    // wrecks keep smoking: a few puffs rising from each, cycling with time
+    // wrecks keep smoking: a tall column from each, leaning and spreading with the wind, a
+    // landmark from kilometres off; it climbs from the moment the vehicle is hit
     this.burning.begin();
-    c.units.forEach((u) => {
-      if (u.alive || u.air?.falling) return;
-      for (let k = 0; k < 3; k++) {
-        const t = (c.time * 0.25 + k / 3 + u.id * 0.37) % 1;
-        const m = this.burning.next();
-        m.scale.setScalar(1.5 + t * 5);
-        m.position.set(u.x + t * 4, u.y + 2 + t * 22, u.z + t * 2);
-        const mat = m.material as THREE.MeshBasicMaterial;
-        // by night the smoke is a dark shape against the sky, not a pale one
-        mat.color.copy(this.look === 'day' ? SMOKE_DAY : SMOKE_NIGHT);
-        mat.opacity = (this.look === 'day' ? 0.5 : 0.7) * (1 - t);
+    const [windX, windZ] = c.react.wind;
+    // in a calm the smoke still leans a little, as the air drifts
+    const calm = Math.hypot(windX, windZ) < 0.5;
+    const driftX = (calm ? 0.4 : windX) * PLUME_DRIFT, driftZ = (calm ? -0.3 : windZ) * PLUME_DRIFT;
+    const puffColour = (m: THREE.Mesh, t: number, day: THREE.Color, high: THREE.Color | null, nightCol: THREE.Color, lit: boolean) => {
+      const mat = m.material as THREE.MeshBasicMaterial;
+      if (this.look === 'day') {
+        mat.color.copy(day);
+        if (high) mat.color.lerp(high, t);
+      } else {
+        // by night a dark shape against the sky, its foot glowing over the fire
+        mat.color.copy(nightCol);
+        if (lit) mat.color.lerp(SMOKE_FIRELIT, Math.max(0, 1 - t * 6));
       }
+      return mat;
+    };
+    const plume = (x: number, y: number, z: number, size: number, since: number, seed: number) => {
+      for (let k = 0; k < PLUME_PUFFS; k++) {
+        const t = (since / PLUME_RISE + k / PLUME_PUFFS + seed * 0.37) % 1;
+        // not yet climbed this far: it left the wreck after it was hit
+        if (t * PLUME_RISE > since) continue;
+        const m = this.burning.next();
+        // it climbs fast at first and slows as it cools, and spreads as it goes
+        const up = PLUME_HEIGHT * t ** 0.85;
+        const wobble = Math.sin(seed * 3 + k * 1.7 + c.time * 0.2) * 0.15;
+        m.scale.setScalar(size + (PLUME_WIDTH * 0.5 - size) * Math.sqrt(t) * (1 + wobble));
+        m.position.set(x + driftX * t * t + wobble * 8, y + 2 + up, z + driftZ * t * t + wobble * 6);
+        m.rotation.set(seed + k, k * 0.7, 0);
+        const mat = puffColour(m, t, SMOKE_DAY, SMOKE_HIGH, SMOKE_NIGHT, true);
+        // thick near the wreck, thinning out up high
+        mat.opacity = (this.look === 'day' ? 0.6 : 0.75) * (1 - t) ** 1.3 * Math.min(1, t * 12 + 0.3);
+      }
+    };
+    c.units.forEach((u, i) => {
+      if (u.alive || u.air?.falling) {
+        this.wreckedAt[i] = NaN;
+        return;
+      }
+      if (!(this.wreckedAt[i] <= c.time)) this.wreckedAt[i] = c.time;
+      plume(u.x, u.y, u.z, UNIT_TYPES[u.kind].armor === 'soft' ? 2 : 3, c.time - this.wreckedAt[i], u.id);
     });
+    // shell holes: a thin wisp each, fading out over a minute and a half
+    this.craters = this.craters.filter((h) => c.time - h.at < SMOULDER_LIFE);
+    for (const h of this.craters) {
+      const since = c.time - h.at;
+      const fade = 1 - since / SMOULDER_LIFE;
+      for (let k = 0; k < SMOULDER_PUFFS; k++) {
+        const t = (since / SMOULDER_RISE + k / SMOULDER_PUFFS + h.seed) % 1;
+        if (t * SMOULDER_RISE > since) continue;
+        const m = this.burning.next();
+        m.position.set(h.x + driftX * 0.3 * t, h.y + 1 + SMOULDER_HEIGHT * t, h.z + driftZ * 0.3 * t);
+        // a wisp, but never under a pixel or two far off
+        m.scale.setScalar(Math.max(3 + t * 10, eye.distanceTo(m.position) * 0.005));
+        m.rotation.set(h.seed + k, k, 0);
+        const mat = puffColour(m, t, SMOULDER, null, SMOULDER_NIGHT, false);
+        mat.opacity = 0.65 * fade * (1 - t) ** 0.7;
+      }
+    }
     this.burning.end();
 
     // by night the wrecks burn: a few tongues of flame each, flickering, lighting the ground round them
