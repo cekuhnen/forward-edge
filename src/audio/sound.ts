@@ -22,6 +22,8 @@
 // - Outdoor echo: no room reverb, just a few separate, dull echoes off tree lines and hills a
 //   third of a second and more after the report (a shared convolution). At range the echoes
 //   fall off more slowly than the report, so they make up more of what you hear.
+// - The closed canopy: in the cockpit, outside sounds (bangs, enemy guns, launches) come through
+//   quieter and without their highs. Our own guns and rockets are on the airframe and stay loud.
 // - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
 //   report reaches you.
 //
@@ -42,7 +44,10 @@ const KT = 0.514444;
 const SOUND_SPEED = 340;
 
 /** How much of each sound goes to the outdoor echo. */
-const ECHO: Partial<Record<CombatSound, number>> = { cannon: 0.55, rocket: 0.5, hellfire: 0.5, impact: 0.55, explosion: 0.65, enemyGun: 0.5, mg: 0.5, launch: 0.45, cookoff: 0.55 };
+const ECHO: Partial<Record<CombatSound, number>> = { cannon: 0.55, rocket: 0.5, hellfire: 0.5, impact: 0.2, explosion: 0.22, enemyGun: 0.5, mg: 0.5, launch: 0.45, cookoff: 0.2 };
+/** The closed canopy: what gets through of an outside sound, and the highest it lets through. */
+const CANOPY_GAIN = 0.7;
+const CANOPY_HZ = 2200;
 
 /** Render one rotor revolution: `blades` pulses, each a filtered noise burst plus a low thump.
  *  `balance` scales each blade, so a slightly uneven set gives the once-a-revolution beat of a real rotor. */
@@ -350,6 +355,8 @@ export class Sound {
   private rumbleGain!: GainNode;
   private echo!: ConvolverNode;
   private sfxBuffers: Record<CombatSound, AudioBuffer[]> | null = null;
+  /** In the cockpit (outside sounds come through the canopy) or outside it, as in the intro. */
+  private inside = false;
   private warnGain: GainNode | null = null;
   enabled = true;
 
@@ -505,6 +512,7 @@ export class Sound {
   /** A helicopter at flight rpm heard from outside, `level` 0 (silent) to 1 (close by): the intro. */
   hover(level: number) {
     if (!this.ctx) return;
+    this.inside = false;
     const t = this.ctx.currentTime;
     const set = (p: AudioParam, v: number, tau = 0.15) => p.setTargetAtTime(v, t, tau);
     set(this.thump.playbackRate, 1, 0.05);
@@ -605,14 +613,15 @@ export class Sound {
       return;
     }
     const near = kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'hit' || kind === 'decoy';
-    g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300));
+    g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300)) * (this.inside ? CANOPY_GAIN : 1);
     src.playbackRate.value = near ? 0.97 + Math.random() * 0.06 : 0.9 + Math.random() * 0.2;
     let out: AudioNode = src;
     if (!near) {
       // the air takes the highs out of a distant report
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = clamp(20000 / (1 + distance / 250), 500, 20000);
+      // and from the cockpit the canopy takes the rest
+      lp.frequency.value = clamp(20000 / (1 + distance / 250), 500, this.inside ? CANOPY_HZ : 20000);
       src.connect(lp);
       out = lp;
     }
@@ -622,7 +631,7 @@ export class Sound {
     const wet = ECHO[kind];
     if (wet) {
       const e = ctx.createGain();
-      e.gain.value = wet * (near ? 0.15 : Math.min(0.45, 0.45 / (1 + distance / 1500)));
+      e.gain.value = wet * (near ? 0.15 : Math.min(0.45, 0.45 / (1 + distance / 1500)) * (this.inside ? CANOPY_GAIN : 1));
       out.connect(e);
       e.connect(this.echo);
     }
@@ -643,6 +652,7 @@ export class Sound {
       for (const g of [this.whineGain, this.hissGain, this.thumpGain, this.tailGain, this.windGain, this.gearGain, this.rumbleGain]) set(g.gain, 0, 0.05);
       return;
     }
+    this.inside = true;
     const eng = (h.eng[0] + h.eng[1]) / 2;
     const rotor = clamp(h.rotor, 0, 1.2);
     const load = clamp(h.coll, 0, 1);
