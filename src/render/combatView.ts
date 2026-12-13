@@ -70,6 +70,22 @@ const TRACER_SIZE = 0.0015;
 const TRACER_MIN = 0.1;
 const TRACER_MAX = 1.2;
 const TRACER_HALF = 6;
+/**
+ * By night a tracer burns as a point of light with a streak behind it (the eye's persistence):
+ * the glow's radius per metre of distance and its limits, the streak's length in seconds of the
+ * round's flight and its longest, metres.
+ */
+const HALO_SIZE = 0.004;
+const HALO_MIN = 0.35;
+const HALO_MAX = 3;
+const HALO_STREAK = 0.05;
+const HALO_STREAK_MAX = 60;
+/** The glow of each kind of tracer by night: our cannon, the enemy's guns, the ground fight. */
+const HALO_OURS = new THREE.Color('#ffb040');
+const HALO_THEIRS = new THREE.Color('#ff5a1e');
+const HALO_TROOPS = new THREE.Color('#ff3a1a');
+const HALO_ENEMY_TROOPS = new THREE.Color('#5aff3a');
+const HALO_HOT = new THREE.Color('#d8ffd8');
 /** A 57 mm shell is one big round, so its tracer is fatter. */
 const SHELL_SIZE = 0.003;
 /**
@@ -211,6 +227,8 @@ export class CombatView {
     // wrecks burn by night, seen by eye and white-hot on the infrared camera
     this.fires.visible = look !== 'day';
     this.fireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
+    // tracers burn hot: white on the infrared picture
+    [HALO_OURS, HALO_THEIRS, HALO_TROOPS, HALO_ENEMY_TROOPS].forEach((c, i) => this.haloMats[i].color.copy(look === 'flir' ? HALO_HOT : c));
     this.fireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
     this.fallFireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
     this.fallFireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
@@ -278,6 +296,13 @@ export class CombatView {
   private hellGlow: Pool<THREE.Mesh>;
   /** The ground fight's tracers (troops.ts): ours red, the enemy's green. */
   private groundTracers: Pool<THREE.Mesh>;
+  /** By night: the glow round each tracer and the streak it leaves, by kind (HALO_*). */
+  private halos: Pool<THREE.Mesh>;
+  private haloMats = [HALO_OURS, HALO_THEIRS, HALO_TROOPS, HALO_ENEMY_TROOPS].map((color) => {
+    const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    m.userData.glow = true;
+    return m;
+  });
   private ourTracer = new THREE.MeshBasicMaterial({ color: '#ff4a2a' });
   private theirTracer = new THREE.MeshBasicMaterial({ color: '#7cff5a' });
 
@@ -353,6 +378,12 @@ export class CombatView {
     this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
     this.smoke = new Pool(this.group, () => new THREE.Mesh(blastGeo, new THREE.MeshBasicMaterial({ color: '#b4b4ac', transparent: true, depthWrite: false })));
     this.ourTracer.userData.glow = this.theirTracer.userData.glow = true;
+    this.halos = new Pool(this.group, () => {
+      const m = new THREE.Mesh(enemyGlowGeo, this.haloMats[0]);
+      // not on the zoomed target camera, where a round passing the lens would fill the screen
+      m.layers.set(EYE_LAYER);
+      return m;
+    });
     const groundGeo = new THREE.BoxGeometry(1, 1, 1);
     this.groundTracers = new Pool(this.group, () => new THREE.Mesh(groundGeo, this.ourTracer));
     this.burning = new Pool(this.effects, () => {
@@ -633,6 +664,31 @@ export class CombatView {
       m.scale.set(thick, thick, s.big ? 20 : 12);
     }
     this.groundTracers.end();
+
+    // by night every tracer glows, a point of light with a streak of light behind it
+    this.halos.begin();
+    if (this.look !== 'day') {
+      const dir = new THREE.Vector3();
+      const halo = (p: ArrayLike<number>, v: ArrayLike<number>, kind: number, big = 1) => {
+        const at = tmp.set(p[0], p[1], p[2]);
+        const d = eye.distanceTo(at);
+        const thick = clamp(d * HALO_SIZE, HALO_MIN, HALO_MAX) * big;
+        const speed = Math.hypot(v[0], v[1], v[2]);
+        // the streak trails behind it, never back as far as the eye (a round just fired from under you)
+        const tail = Math.min(speed * HALO_STREAK, HALO_STREAK_MAX, d * 0.5);
+        dir.set(v[0], v[1], v[2]).divideScalar(Math.max(speed, 1e-6));
+        const m = this.halos.next();
+        m.material = this.haloMats[kind];
+        m.position.copy(at).addScaledVector(dir, -tail / 2);
+        m.lookAt(at);
+        m.scale.set(thick, thick, Math.max(thick, tail / 2));
+      };
+      for (const r of both(c.rounds, gh?.rounds)) halo(r.p, r.v, 0);
+      for (const r of both(c.enemyRounds, gh?.enemyRounds)) if (!r.dark) halo(r.p, r.v, 1);
+      for (const sh of both(c.shells, gh?.shells)) halo(sh.p, sh.v, 1, 2);
+      for (const s of c.troops.shots) halo(s.p, s.v, s.ours ? 2 : 3, s.big ? 1.6 : 1);
+    }
+    this.halos.end();
 
     this.enemyMissiles.begin();
     this.flames.begin();
