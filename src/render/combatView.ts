@@ -69,6 +69,8 @@ const GLOW_MIN = 0.3;
 const ROCKET_TAIL = 45;
 const ROCKET_TAIL_WIDTH = 0.3;
 const ROCKET_TAIL_MIN = 0.0012;
+/** A rocket motor's glow, as a share of a Hellfire's: smaller, but a point to follow by night. */
+const ROCKET_GLOW = 0.7;
 /**
  * The same for the glow of an enemy tracer round: a thin streak along its flight, so far-off
  * fire stays visible without turning into balls. Radius, its limits, and half the length.
@@ -308,6 +310,8 @@ export class CombatView {
   private flames: Pool<THREE.Mesh>;
   private hellfires: Pool<THREE.Group>;
   private hellGlow: Pool<THREE.Mesh>;
+  /** The motor glow of each rocket in flight. */
+  private rocketGlow: Pool<THREE.Mesh>;
   /** The smoke tail behind each rocket in flight. */
   private rocketTails: Pool<THREE.Mesh>;
   private rocketTailMat = new THREE.MeshBasicMaterial({ color: '#e6e6e0', transparent: true, opacity: 0.55, depthWrite: false });
@@ -393,6 +397,7 @@ export class CombatView {
     });
     this.flames = new Pool(this.group, glowing({ color: '#fff4c0' }));
     this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
+    this.rocketGlow = new Pool(this.group, glowing({ color: '#ffc040' }));
     // a cone, its base at the motor and its point the tail's far end (along -z, behind lookAt)
     const tailGeo = new THREE.ConeGeometry(1, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
     this.rocketTails = new Pool(this.effects, () => new THREE.Mesh(tailGeo, this.rocketTailMat));
@@ -727,6 +732,7 @@ export class CombatView {
     this.hellfires.begin();
     this.hellGlow.begin();
     this.rocketTails.begin();
+    this.rocketGlow.begin();
     this.rocketTailMat.color.set('#e6e6e0');
     if (night) this.rocketTailMat.color.multiplyScalar(0.05);
     for (const ms of both(c.missiles, gh?.missiles)) {
@@ -740,6 +746,10 @@ export class CombatView {
         t.position.copy(m.position);
         t.quaternion.copy(m.quaternion);
         t.scale.set(w, w, Math.min(ROCKET_TAIL, ms.travelled || ROCKET_TAIL));
+        // and the motor burning at its tail, a flickering spark you follow out by night
+        const f = this.rocketGlow.next();
+        f.scale.setScalar(ROCKET_GLOW * glow(ms.p[0], ms.p[1], ms.p[2]) * (1 + 0.3 * Math.sin(c.time * 70 + ms.p[0])));
+        f.position.set(ms.p[0] - ms.v[0] * 0.002, ms.p[1] - ms.v[1] * 0.002, ms.p[2] - ms.v[2] * 0.002);
       }
       if (ms.kind === 'hellfire') {
         // the motor's glow, the big yellow light you follow along the arc
@@ -752,6 +762,7 @@ export class CombatView {
     this.hellfires.end();
     this.hellGlow.end();
     this.rocketTails.end();
+    this.rocketGlow.end();
     this.flames.end();
 
     this.blasts.begin();
