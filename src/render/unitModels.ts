@@ -564,8 +564,11 @@ function sa9(p: Parts, g: THREE.Group, O: string, D: string) {
   g.add(turret);
 }
 
-/** Ural-type six-wheel truck: long bonnet, steel cab, cargo body under a canvas cover. */
-function truck(p: Parts, O: string, D: string) {
+/**
+ * Ural-type six-wheel truck: long bonnet, steel cab, cargo body under a canvas cover; or, as a
+ * fuel tanker, an oval tank on the chassis with a hatch and a walkway on top.
+ */
+function truck(p: Parts, O: string, D: string, tanker = false) {
   for (const z of [-2.3, 1.2, 2.6]) wheel(p, 1.0, 0.53, z, 0.53, 0.4, D);
   p.sym(D, box(0.12, 0.22, 6.4, 0.45, 0.85, -0.1));
   p.add(STEEL, box(2.3, 0.2, 0.14, 0, 0.85, -3.55));
@@ -587,6 +590,21 @@ function truck(p: Parts, O: string, D: string) {
   // spare wheel behind the cab
   p.add(RUBBER, cyl(0.53, 0.53, 0.36, 12, 'z', 0, 1.65, -0.19));
   p.add(D, cyl(0.3, 0.3, 0.38, 8, 'z', 0, 1.65, -0.19));
+  if (tanker) {
+    // the tank: an oval drum on cradles, banded, a filler hatch and a walkway on top, the hose box behind
+    const tank = cyl(1, 1, 3.6, 16, 'z', 0, 0, 0);
+    tank.scale(1.1, 0.78, 1);
+    p.add(O, place(tank, 0, 2.15, 1.95));
+    p.add(D, cyl(1.1, 1.1, 0.06, 16, 'z', 0, 0, 0).scale(1, 0.79, 1).translate(0, 2.15, 0.4));
+    p.add(D, cyl(1.1, 1.1, 0.06, 16, 'z', 0, 0, 0).scale(1, 0.79, 1).translate(0, 2.15, 3.5));
+    for (const z of [0.6, 3.2]) p.add(D, block(1.6, 0.5, 0.25, 0, 1.0, z));
+    p.add(STEEL, cyl(0.28, 0.28, 0.14, 10, 'y', 0, 2.97, 1.4));
+    p.add(STEEL, block(0.5, 0.04, 3.2, 0, 2.93, 1.95));
+    p.add(D, block(1.6, 0.45, 0.35, 0, 1.0, 3.75));
+    p.sym(RUBBER, box(0.5, 0.45, 0.03, 1.0, 0.55, 3.25));
+    p.sym('#802010', box(0.12, 0.08, 0.03, 1.0, 1.15, 3.94));
+    return;
+  }
   // cargo body: floor, drop sides, canvas over the bows
   p.add(O, block(2.45, 0.12, 3.75, 0, 1.35, 1.9));
   p.sym(O, block(0.05, 0.6, 3.75, 1.2, 1.45, 1.9));
@@ -1328,7 +1346,15 @@ function m551(p: Parts, O: string, D: string) {
   p.add(STEEL, tube(0.45, 2.4, 0.4, -0.7, 0.03, 0.03, 6));
 }
 
-function build(kind: UnitKind): THREE.Group {
+/**
+ * Whether this enemy supply truck is drawn as a fuel tanker: one in three, where the region's trucks
+ * are the six-wheeler (a guerrilla pickup carries no tank). A look only: the sim knows a truck.
+ */
+export function drawsTanker(u: { kind: UnitKind; id: number; enemy: boolean }): boolean {
+  return u.kind === 'truck' && u.enemy && !REGION.kit.truck?.model && u.id % 3 === 1;
+}
+
+function build(kind: UnitKind, tanker = false): THREE.Group {
   const [O, D] = REGION.paint ?? [OLIVE_DRAB, OLIVE_DRAB_DARK];
   const g = new THREE.Group();
   const v = REGION.kit[kind]?.model;
@@ -1342,7 +1368,7 @@ function build(kind: UnitKind): THREE.Group {
     case 'bmp': bmp(p, O, D, false); break;
     case 'btr': btr(p, O, D); break;
     case 'sa9': sa9(p, g, O, D); break;
-    case 'truck': truck(p, O, D); break;
+    case 'truck': truck(p, O, D, tanker); break;
     case 'infantry': infantry(p); break;
     case 'bunker': bunker(p); break;
     case 'vulcan': vulcan(p); break;
@@ -1367,10 +1393,14 @@ function build(kind: UnitKind): THREE.Group {
 const templates = new Map<string, THREE.Group>();
 
 /** Model for one unit kind as fielded in the current region, nose towards -z (north at heading 0). */
-export function unitModel(kind: UnitKind): THREE.Group {
-  const key = `${REGION.id}/${kind}`;
+/**
+ * A unit's model. `tanker`: a supply truck drawn as a fuel tanker (only where the region's trucks
+ * are the six-wheeler; see `drawsTanker`).
+ */
+export function unitModel(kind: UnitKind, tanker = false): THREE.Group {
+  const key = `${REGION.id}/${kind}${tanker ? '/tanker' : ''}`;
   let t = templates.get(key);
-  if (!t) templates.set(key, (t = build(kind)));
+  if (!t) templates.set(key, (t = build(kind, tanker)));
   return t.clone();
 }
 

@@ -9,7 +9,7 @@ import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
 import { approach, clamp, wrapPi } from '../sim/math';
 import { searchPoint } from '../sim/react';
 import { paint } from './shapes';
-import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
+import { apacheModel, drawsTanker, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
 import type { Look } from './world';
 import { onWater, terrainHeight, type World } from '../sim/terrain';
 import { Headlights } from './headlights';
@@ -154,6 +154,15 @@ const SMOKE_FIRELIT = new THREE.Color('#4a2410');
  * wide it spreads up there (metres), and how far the wind carries it per metre a second of wind.
  */
 const PLUME_PUFFS = 18;
+/**
+ * A fuel tanker's wreck burns as an oil fire: a roaring blaze on the tank, the spilled fuel burning
+ * in a ring round it, black smoke climbing higher and spreading wider. Its fire's size, the spill's
+ * reach, metres, how much bigger its smoke is, and the smoke's colour by day.
+ */
+const OIL_FIRE = 5;
+const OIL_SPILL = 8;
+const OIL_SMOKE = 1.5;
+const SMOKE_OIL = new THREE.Color('#161412');
 const PLUME_RISE = 60;
 const PLUME_HEIGHT = 220;
 const PLUME_WIDTH = 45;
@@ -536,7 +545,7 @@ export class CombatView {
   setUnits(units: Unit[]) {
     for (const m of this.unitMeshes) this.group.remove(m);
     this.unitMeshes = units.map((u) => {
-      const g = unitModel(u.kind);
+      const g = unitModel(u.kind, drawsTanker(u));
       g.position.set(u.x, u.y, u.z);
       g.rotation.y = -u.heading;
       this.group.add(g);
@@ -857,19 +866,19 @@ export class CombatView {
       }
       return mat;
     };
-    const plume = (x: number, y: number, z: number, size: number, since: number, seed: number) => {
+    const plume = (x: number, y: number, z: number, size: number, since: number, seed: number, big = 1, day = SMOKE_DAY) => {
       for (let k = 0; k < PLUME_PUFFS; k++) {
         const t = (since / PLUME_RISE + k / PLUME_PUFFS + seed * 0.37) % 1;
         // not yet climbed this far: it left the wreck after it was hit
         if (t * PLUME_RISE > since) continue;
         const m = this.burning.next();
         // it climbs fast at first and slows as it cools, and spreads as it goes
-        const up = PLUME_HEIGHT * t ** 0.85;
+        const up = PLUME_HEIGHT * big * t ** 0.85;
         const wobble = Math.sin(seed * 3 + k * 1.7 + c.time * 0.2) * 0.15;
-        m.scale.setScalar(size + (PLUME_WIDTH * 0.5 - size) * Math.sqrt(t) * (1 + wobble));
+        m.scale.setScalar(size + (PLUME_WIDTH * 0.5 * big - size) * Math.sqrt(t) * (1 + wobble));
         m.position.set(x + driftX * t * t + wobble * 8, y + 2 + up, z + driftZ * t * t + wobble * 6);
         m.rotation.set(seed + k, k * 0.7, 0);
-        const mat = puffColour(m, t, SMOKE_DAY, SMOKE_HIGH, SMOKE_NIGHT, true);
+        const mat = puffColour(m, t, day, SMOKE_HIGH, SMOKE_NIGHT, true);
         // thick near the wreck, thinning out up high
         mat.opacity = (this.look === 'day' ? 0.6 : 0.75) * (1 - t) ** 1.3 * Math.min(1, t * 12 + 0.3);
       }
@@ -880,7 +889,8 @@ export class CombatView {
         return;
       }
       if (!(this.wreckedAt[i] <= c.time)) this.wreckedAt[i] = c.time;
-      plume(u.x, u.y, u.z, UNIT_TYPES[u.kind].armor === 'soft' ? 2 : 3, c.time - this.wreckedAt[i], u.id);
+      if (drawsTanker(u)) plume(u.x, u.y, u.z, 4, c.time - this.wreckedAt[i], u.id, OIL_SMOKE, SMOKE_OIL);
+      else plume(u.x, u.y, u.z, UNIT_TYPES[u.kind].armor === 'soft' ? 2 : 3, c.time - this.wreckedAt[i], u.id);
     });
     // shell holes: a thin wisp each, fading out over a minute and a half
     this.craters = this.craters.filter((h) => c.time - h.at < SMOULDER_LIFE);
@@ -961,7 +971,7 @@ export class CombatView {
     this.flamesOuter.begin();
     this.flamesCore.begin();
     if (this.look !== 'day') {
-      const burn = (x: number, y: number, z: number, size: number, seed: number) => {
+      const burn = (x: number, y: number, z: number, size: number, seed: number, light = true) => {
         const far = Math.max(1, (eye.distanceTo(tmp.set(x, y, z)) * FIRE_MIN) / (size * 0.5));
         for (let k = 0; k < 3; k++) {
           const a = seed * 2.39 + k * 2.1, off = k === 0 ? 0 : size * 0.3;
@@ -977,11 +987,23 @@ export class CombatView {
           core.scale.set(w * 0.55, h * 0.6, w * 0.55);
           core.rotation.y = -a;
         }
-        if (night) gf.flash(x, y + size * 0.5, z, 0.4 * (0.85 + 0.15 * Math.sin(c.time * 11 + seed)), size * 6, c.time);
+        if (night && light) gf.flash(x, y + size * 0.5, z, 0.4 * (0.85 + 0.15 * Math.sin(c.time * 11 + seed)), size * 6, c.time);
       };
       c.units.forEach((u) => {
         if (u.alive || u.air?.falling || NO_FIRE.has(u.kind)) return;
-        burn(u.x, u.y + 0.4, u.z, UNIT_TYPES[u.kind].radius * 0.55, u.id);
+        if (!drawsTanker(u)) {
+          burn(u.x, u.y + 0.4, u.z, UNIT_TYPES[u.kind].radius * 0.55, u.id);
+          return;
+        }
+        // a fuel tanker: an oil fire roaring on the tank, the spilled fuel burning in a ring round it
+        burn(u.x, u.y + 1, u.z, OIL_FIRE, u.id, false);
+        for (let k = 0; k < 7; k++) {
+          const a = u.id * 1.3 + k * 0.9 + 0.3 * Math.sin(k * 7.1);
+          const r = OIL_SPILL * (0.45 + 0.55 * ((k * 0.618 + u.id * 0.37) % 1));
+          const fx = u.x + Math.cos(a) * r, fz = u.z + Math.sin(a) * r;
+          burn(fx, this.world ? terrainHeight(this.world, fx, fz) + 0.1 : u.y, fz, 1.6 + 0.9 * ((k * 0.41) % 1), u.id * 7 + k, false);
+        }
+        if (night) gf.flash(u.x, u.y + 4, u.z, 0.45 * (0.85 + 0.15 * Math.sin(c.time * 7 + u.id)), 40, c.time);
       });
       const w = c.wing;
       if (w?.mode === 'wreck') burn(w.x, w.y + 0.3, w.z, 3, 101);
