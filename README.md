@@ -76,7 +76,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | L3 / R3 (click the sticks) | Spotter laser / scout helicopter |
 | D-pad | Look left / ahead / right; down turns the centre screen page |
 | Back | Sector map (the right stick moves the INS cross) |
-| Start | Pause (RB: next page; the first page shows these buttons) |
+| Start | Pause (RB: next page; the first page shows these buttons). Hold: fast time (x2) |
 | In menus | Either stick moves a pointer, A picks, B goes back, D-pad moves |
 
 No keyboard needed for typing either: when a controller is in use (or on a touch screen such as an iPad), the pilot's name and the countersign get a grid of letters. The D-pad moves, A types the letter, B deletes, START finishes; on a touch screen tap the letters, then OK.

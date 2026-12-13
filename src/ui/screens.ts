@@ -107,7 +107,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['L3   R3', 'SPOTTER LASER   SCOUT'],
     ['D-PAD', 'LOOK L / AHEAD / R, DOWN: PAGE'],
     ['BACK', 'MAP. HOLD: WINGMAN (D-PAD, Y)'],
-    ['START', 'PAUSE (RB: NEXT PAGE)'],
+    ['START', 'PAUSE (RB PAGE). HOLD: TIME X2'],
     ['MENUS', 'STICK POINTS, A PICKS, B BACK'],
   ] },
 ];

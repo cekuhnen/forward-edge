@@ -133,6 +133,20 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual([]); // no map after the hold
   });
 
+  it('START: a tap pauses when let go, a hold is fast time', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.START])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 0.1, [pad()]);
+    expect(i.takePressed()).toEqual(['Escape']);
+    i.poll('flight', 1 / 60, [pad([BTN.START])]);
+    i.poll('flight', 0.3, [pad([BTN.START])]);
+    i.poll('flight', 0.3, [pad([BTN.START])]);
+    expect(i.takePressed()).toEqual(['Equal']);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]); // no pause after the hold
+  });
+
   it('in the wingman menu the D-pad and Y give the orders and the sticks still fly', () => {
     const i = input();
     i.poll('wingMenu', 1 / 60, [pad([BTN.UP], [0, -1, 0, 0])]);

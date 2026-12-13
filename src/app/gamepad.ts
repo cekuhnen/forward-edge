@@ -120,8 +120,9 @@ export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
  * down LONG_PRESS seconds, the button's usual code only when it is let go sooner.
  */
 export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
-  flight: { [BTN.BACK]: 'Period' }, // hold BACK: the wingman's orders (a tap is the sector map)
-  wingMenu: { [BTN.BACK]: 'Period' },
+  // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses)
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal' },
+  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal' },
 };
 
 /** Seconds a button is held for its long code. */
