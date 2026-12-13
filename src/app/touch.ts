@@ -32,6 +32,8 @@ export interface TouchButton {
   box: Box;
   /** Stays held while the finger is down (FIRE). */
   hold?: boolean;
+  /** A switch that is on: drawn lit (X2 while time runs fast). */
+  lit?: boolean;
 }
 
 export type PadSide = 'left' | 'right';
@@ -57,6 +59,8 @@ export interface TouchExtras {
   wing?: boolean;
   /** Its order menu is open: the five orders are up as buttons. */
   wingMenu?: boolean;
+  /** Fast time is on (X2 lit) or off; null or left out for no X2 (co-op: one clock for both). */
+  fast?: boolean | null;
 }
 
 /** The wingman's orders as buttons, in the order of the number keys (wingman.ts WING_ORDERS). */
@@ -76,6 +80,15 @@ const COL = 34, BH = 14, GAP = 3;
 const left = (row: number, h = BH): Box => ({ x: 2, y: 20 + row * (BH + GAP), w: COL, h });
 const right = (row: number, h = BH): Box => ({ x: 320 - 2 - COL, y: 20 + row * (BH + GAP), w: COL, h });
 
+/**
+ * X2, fast time, on the top row left of the look buttons (flight and map). The wingman's orders
+ * take that stretch of the row while they are up, so it steps aside for those few seconds.
+ */
+function fastButton(x: TouchExtras): TouchButton[] {
+  if (x.fast == null || x.wingMenu) return [];
+  return [{ id: 'fast', label: 'X2', code: 'Equal', box: { x: 204, y: 2, w: 24, h: 12 }, lit: x.fast }];
+}
+
 /** The buttons for a mode, with the game's labels. */
 export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
   if (!mode) return [];
@@ -83,10 +96,11 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
     { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
   ];
-  if (mode === 'map') return [...top, ...wingButtons(x), ...helperButtons(x)];
+  if (mode === 'map') return [...top, ...wingButtons(x), ...fastButton(x), ...helperButtons(x)];
   const out: TouchButton[] = [
     ...top,
     ...wingButtons(x),
+    ...fastButton(x),
     { id: 'lookL', label: 'LOOK L', code: 'KeyQ', box: { x: 230, y: 2, w: 30, h: 12 } },
     { id: 'ahead', label: 'FWD', code: 'KeyR', box: { x: 262, y: 2, w: 22, h: 12 } },
     { id: 'lookR', label: 'LOOK R', code: 'KeyE', box: { x: 286, y: 2, w: 32, h: 12 } },
@@ -223,17 +237,20 @@ function ring(cx: number, cy: number, r: number): [number, number][] {
   return pts;
 }
 
+/** A lit switch: the amber of the HUD's prompts and its TIME X2. */
+const LIT = '#ffd060';
+
 /** The controls over the cockpit, see-through so the instruments show. */
 export function drawTouch(g: Gfx, t: TouchControls) {
   const ctx = g.ctx;
   for (const b of t.buttons()) {
     const on = t.pressed(b.id);
-    ctx.globalAlpha = on ? 0.75 : 0.4;
-    g.rect(b.box.x, b.box.y, b.box.w, b.box.h, b.id === 'fire' ? '#801010' : '#101820');
-    ctx.globalAlpha = on ? 1 : 0.7;
-    g.frame(b.box.x, b.box.y, b.box.w, b.box.h, on ? '#ffffff' : '#a0b0c0');
+    ctx.globalAlpha = on || b.lit ? 0.75 : 0.4;
+    g.rect(b.box.x, b.box.y, b.box.w, b.box.h, b.id === 'fire' ? '#801010' : b.lit ? '#604800' : '#101820');
+    ctx.globalAlpha = on || b.lit ? 1 : 0.7;
+    g.frame(b.box.x, b.box.y, b.box.w, b.box.h, on ? '#ffffff' : b.lit ? LIT : '#a0b0c0');
     ctx.globalAlpha = 1;
-    g.text(b.label, b.box.x + b.box.w / 2, b.box.y + (b.box.h - 5) / 2, '#ffffff', 'small', 'center');
+    g.text(b.label, b.box.x + b.box.w / 2, b.box.y + (b.box.h - 5) / 2, b.lit ? LIT : '#ffffff', 'small', 'center');
   }
   for (const side of t.pads()) {
     const p = t.pad(side);

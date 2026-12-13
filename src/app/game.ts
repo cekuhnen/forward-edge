@@ -248,7 +248,11 @@ export class Game {
     const y = this.padY()[0];
     const yLabel = y === 'KeyL' ? 'HEIGHT' : y === 'Digit1' || y === 'Digit2' ? 'START' : this.padY().length === 1 ? 'ROTOR' : 'STOP';
     const wing = this.combat.wing !== null && this.combat.wing.mode !== 'down' && this.combat.wing.mode !== 'wreck';
-    return { yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen() };
+    return {
+      yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen(),
+      // co-op: one clock for both, so no X2
+      fast: this.coopFlight ? null : this.accelerated,
+    };
   }
 
   /** An action's key is held down, by its binding. */

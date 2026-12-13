@@ -102,7 +102,7 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
 | WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing |
-| PAUSE, MAP, LOOK L, FWD, LOOK R | Along the top |
+| PAUSE, MAP, X2, LOOK L, FWD, LOOK R | Along the top. X2 is fast time, lit while it runs (also on the map) |
 
 A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else still work: the centre screen turns its page, the map takes a spot. On the pause card, tap a line to use it.
 

@@ -102,12 +102,31 @@ describe('touch controls', () => {
     expect(t.down(1, 89 + 2 * 28 + 5, 6)).toBe('Digit3');
   });
 
+  it('X2 is fast time, lit while on, in flight and on the map, never in co-op', () => {
+    for (const mode of ['flight', 'map'] as const) {
+      const off = touchButtons(mode, { ...EXTRAS, fast: false }).find((b) => b.id === 'fast');
+      expect(off?.code).toBe('Equal');
+      expect(off?.lit).toBe(false);
+      expect(touchButtons(mode, { ...EXTRAS, fast: true }).find((b) => b.id === 'fast')?.lit).toBe(true);
+      expect(touchButtons(mode, { ...EXTRAS, fast: null }).some((b) => b.id === 'fast')).toBe(false);
+      // the wingman's orders take its place while they are up
+      expect(touchButtons(mode, { ...EXTRAS, fast: false, wing: true, wingMenu: true }).some((b) => b.id === 'fast')).toBe(false);
+    }
+    const t = new TouchControls();
+    t.mode = 'flight';
+    t.extras = { ...EXTRAS, fast: false };
+    expect(t.down(1, 214, 8)).toBe('Equal');
+  });
+
   it('keeps buttons apart and clear of the thumb pad corners', () => {
-    const bs = touchButtons('flight', { yLabel: 'START', lase: true, scout: true, wing: true, wingMenu: true });
-    const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    for (const a of bs) {
-      for (const b of bs) if (a !== b) expect(overlap(a.box, b.box), `${a.id} ${b.id}`).toBe(false);
-      for (const z of Object.values(PAD_ZONES)) expect(overlap(a.box, z), a.id).toBe(false);
+    const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: false };
+    for (const extras of [{ ...all, wingMenu: true }, { ...all, wingMenu: false }]) {
+      const bs = touchButtons('flight', extras);
+      const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      for (const a of bs) {
+        for (const b of bs) if (a !== b) expect(overlap(a.box, b.box), `${a.id} ${b.id}`).toBe(false);
+        for (const z of Object.values(PAD_ZONES)) expect(overlap(a.box, z), a.id).toBe(false);
+      }
     }
   });
 });
