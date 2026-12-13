@@ -32,7 +32,7 @@ export interface TouchButton {
   box: Box;
   /** Stays held while the finger is down (FIRE). */
   hold?: boolean;
-  /** A switch that is on: drawn lit (X2 while time runs fast). */
+  /** A switch that is on: drawn lit (X2 while time runs fast, a jammer while it jams). */
   lit?: boolean;
 }
 
@@ -61,6 +61,9 @@ export interface TouchExtras {
   wingMenu?: boolean;
   /** Fast time is on (X2 lit) or off; null or left out for no X2 (co-op: one clock for both). */
   fast?: boolean | null;
+  /** The jammers that are on (their buttons lit). */
+  irJam?: boolean;
+  radarJam?: boolean;
 }
 
 /** The wingman's orders as buttons, in the order of the number keys (wingman.ts WING_ORDERS). */
@@ -79,6 +82,8 @@ function wingButtons(x: TouchExtras): TouchButton[] {
 const COL = 34, BH = 14, GAP = 3;
 const left = (row: number, h = BH): Box => ({ x: 2, y: 20 + row * (BH + GAP), w: COL, h });
 const right = (row: number, h = BH): Box => ({ x: 320 - 2 - COL, y: 20 + row * (BH + GAP), w: COL, h });
+/** A narrower second column beside the left one, between the canopy pillar and the HUD's airspeed box. */
+const leftInner = (row: number): Box => ({ x: 2 + COL + 2, y: 20 + row * (BH + GAP), w: 28, h: BH });
 
 /**
  * X2, fast time, on the top row left of the look buttons (flight and map). The wingman's orders
@@ -108,6 +113,9 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'hover', label: 'HOVER', code: 'KeyZ', box: left(1) },
     { id: 'flare', label: 'FLARE', code: 'KeyF', box: left(2) },
     { id: 'chaff', label: 'CHAFF', code: 'KeyC', box: left(3) },
+    // the jammers against the same seekers as flares and chaff, under them; lit while on
+    { id: 'irJam', label: 'IR JAM', code: 'Digit0', box: left(4), lit: !!x.irJam },
+    { id: 'radarJam', label: 'RDR JAM', code: 'Digit8', box: left(5), lit: !!x.radarJam },
     { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
     { id: 'target', label: 'TARGET', code: 'Tab', box: right(1) },
     { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
@@ -117,11 +125,11 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
   return out;
 }
 
-/** The ground team's and the scout's calls, where they sit in the cockpit (flight and map). */
+/** The ground team's and the scout's calls, beside the jammers, in the same place in flight and on the map. */
 function helperButtons(x: TouchExtras): TouchButton[] {
   const out: TouchButton[] = [];
-  if (x.lase) out.push({ id: 'lase', label: 'LASE', code: 'KeyG', box: left(4) });
-  if (x.scout) out.push({ id: 'scout', label: 'SCOUT', code: 'KeyJ', box: left(x.lase ? 5 : 4) });
+  if (x.lase) out.push({ id: 'lase', label: 'LASE', code: 'KeyG', box: leftInner(4) });
+  if (x.scout) out.push({ id: 'scout', label: 'SCOUT', code: 'KeyJ', box: leftInner(x.lase ? 5 : 4) });
   return out;
 }
 

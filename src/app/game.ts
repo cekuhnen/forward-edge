@@ -252,6 +252,7 @@ export class Game {
       yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen(),
       // co-op: one clock for both, so no X2
       fast: this.coopFlight ? null : this.accelerated,
+      irJam: this.combat.irJam, radarJam: this.combat.radarJam,
     };
   }
 

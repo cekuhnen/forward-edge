@@ -118,6 +118,24 @@ describe('touch controls', () => {
     expect(t.down(1, 214, 8)).toBe('Equal');
   });
 
+  it('the jammers switch on and off in flight, lit while on, under the flare and chaff', () => {
+    const bs = touchButtons('flight', EXTRAS);
+    const ir = bs.find((b) => b.id === 'irJam')!, radar = bs.find((b) => b.id === 'radarJam')!;
+    expect([ir.code, radar.code]).toEqual(['Digit0', 'Digit8']);
+    expect(ir.lit || radar.lit).toBe(false);
+    const chaff = bs.find((b) => b.id === 'chaff')!;
+    expect(ir.box.x).toBe(chaff.box.x);
+    expect(ir.box.y).toBeGreaterThan(chaff.box.y);
+    const lit = touchButtons('flight', { ...EXTRAS, irJam: true, radarJam: false });
+    expect(lit.find((b) => b.id === 'irJam')?.lit).toBe(true);
+    expect(lit.find((b) => b.id === 'radarJam')?.lit).toBe(false);
+    // nothing to jam on the map
+    expect(touchButtons('map', EXTRAS).some((b) => b.id.endsWith('Jam'))).toBe(false);
+    const t = flying();
+    expect(t.down(1, ...centre(radar.box))).toBe('Digit8');
+    expect(t.held.size).toBe(0);
+  });
+
   it('keeps buttons apart and clear of the thumb pad corners', () => {
     const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: false };
     for (const extras of [{ ...all, wingMenu: true }, { ...all, wingMenu: false }]) {
