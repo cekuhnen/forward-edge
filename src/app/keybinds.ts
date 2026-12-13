@@ -57,6 +57,7 @@ export const ACTIONS: Action[] = [
   { code: 'Digit8', label: 'RADAR JAMMER', group: 'COMBAT' },
   { code: 'KeyG', label: 'SPOTTER LASER', group: 'COMBAT' },
   { code: 'KeyJ', label: 'SCOUT FORWARD', group: 'COMBAT' },
+  { code: 'KeyK', label: 'CALL FOR FIRE', group: 'COMBAT' },
   { code: 'Period', label: 'WINGMAN ORDERS', group: 'COMBAT' },
 ];
 

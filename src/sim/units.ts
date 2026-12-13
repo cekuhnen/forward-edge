@@ -162,7 +162,7 @@ export interface Unit {
   /** A standoff strike's air defence umbrella over the primary (mission.ts): not part of the objective. */
   umbrella?: boolean;
   /** Destroyed by the wingman (wingman.ts, half the target points), by the other player in co-op (none of yours), or in the ground fight (troops.ts: nobody's). */
-  killer?: 'wing' | 'mate' | 'troops';
+  killer?: 'wing' | 'mate' | 'troops' | 'arty';
   /** Came with a reinforcement convoy (onpad.ts): not part of any objective. */
   convoy?: boolean;
   /** Raiders being hunted (search.ts): not on the maps, HQ only gives a circle. */

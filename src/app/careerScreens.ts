@@ -479,7 +479,8 @@ export class DebriefScreen extends Menu {
         return [...kinds].map(([k, c]) => `${c} ${unitName(k)}`).join(', ');
       };
       const wing = r.wingKills.length ? `${WING_CALLSIGN} AT HALF: ${tally(r.wingKills)}` : '';
-      const killed = [tally(r.kills), wing].filter(Boolean).join('; ');
+      const guns = r.artyKills?.length ? `REDLEG AT HALF: ${tally(r.artyKills)}` : '';
+      const killed = [tally(r.kills), wing, guns].filter(Boolean).join('; ');
       const help = s.help ? ` INCL HELP -${num(s.help)}` : '';
       g.text(`OBJ ${num(s.objectives)} + TGT ${num(s.targets)}${help}  X RISK ${this.app.risk.toFixed(2)}  X TIME ${s.timeFactor.toFixed(2)}  X ${s.survival.toFixed(1)}`, 10, y, P.text, 'small');
       if (killed) g.text(killed.length > 76 ? killed.slice(0, 74) + '..' : killed, 10, y + 7, P.text, 'small');

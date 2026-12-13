@@ -55,6 +55,8 @@ import { enemySide } from '../sim/war';
 import { flightStyle, type FlightStyle } from '../sim/learn';
 import { createSearch, searchCircle, searchPass, stepSearch, type Search } from '../sim/search';
 import { liveFixes } from '../sim/postfix';
+import type { MapArty } from '../ui/mapdraw';
+import { hasBattery, missionsLeft } from '../sim/redleg';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -81,7 +83,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 /** Seconds the wingman's order menu waits for a number. */
@@ -120,6 +122,8 @@ export interface FlightReport {
   log: FlightLog;
   /** Enemy units the wingman destroyed: half points. */
   wingKills: UnitKind[];
+  /** Enemy units our battery destroyed on your call: half value. */
+  artyKills: UnitKind[];
   /** Help asked for: it costs points. */
   help: HelpUsed;
   /** A standoff strike's primary achieved without the umbrella ever seeing you: a bonus. */
@@ -369,6 +373,15 @@ export class Game {
     };
   }
 
+  /** Our battery on the sector map: the call on its way and missions left; null with no battery. */
+  private mapArty(): { call: MapArty | null; missions: string } | null {
+    const c = this.combat;
+    if (this.training || !hasBattery(c)) return null;
+    const m = c.redleg.mission;
+    const call = m ? { x: m.aim[0], z: m.aim[2], r: m.sheaf * 2, label: m.phase === 'effect' ? 'SPLASH' : 'REDLEG' } : null;
+    return { call, missions: m ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT` };
+  }
+
   private report(): FlightReport {
     return {
       ending: this.ending,
@@ -378,6 +391,7 @@ export class Game {
       night: this.night,
       kills: this.kills(),
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
+      artyKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'arty').map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
       quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten',
@@ -467,6 +481,8 @@ export class Game {
     this.combat.airSight = SKIES[this.mission.sky].sight;
     this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
     this.combat.wing = this.settings.wingman && !this.training ? createWingman(this.world, this.heli) : null;
+    // a standoff strike's orders send the guns along: fire missions are free
+    this.combat.redleg.free = !!this.mission.standoff;
     this.startCoop();
     this.wingMenuAt = -99;
     this.mouseTold = false;
@@ -588,7 +604,7 @@ export class Game {
       }
       if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {
         // F and C mean something else with Shift, judged at the moment of the press
-        this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC' || code === 'KeyT') ? `Shift+${code}` : code);
+        this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC' || code === 'KeyT' || code === 'KeyK') ? `Shift+${code}` : code);
       }
       switch (this.mode) {
         case 'paused':
@@ -1273,6 +1289,10 @@ export class Game {
       clearStored: flying && edges.includes('Shift+KeyT'),
       // the team and the scout answer the radio while the map is up too
       callTeam: (flying || this.mode === 'map') && edges.includes('KeyG'),
+      // K: our battery on the lock, a stored target or a post's fix; on the map, on the INS cross. Shift+K: a barrage
+      callFire: !(flying || this.mode === 'map') ? undefined
+        : edges.includes('Shift+KeyK') || edges.includes('PadBarrage') ? 'barrage' : edges.includes('KeyK') ? 'fire' : undefined,
+      mapIns: this.mode === 'map' ? [this.insX, this.insZ] : null,
       sendScout: (flying || this.mode === 'map') && edges.includes('KeyJ'),
       select: null,
       look: this.look,
@@ -1452,7 +1472,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat));
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty());
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();

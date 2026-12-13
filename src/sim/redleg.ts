@@ -1,0 +1,283 @@
+// Call for fire: our own battery answers the player (PLAN.md 19.2).
+//
+// The M109s of our troops (troops.ts, 17.4) stand behind the front. With K you call a fire
+// mission onto, in order: your lock (laser or sight), the first stored target, the INS cross
+// while the sector map is up, or the newest fix on an observation post (postfix.ts). Shift+K
+// calls a heavy barrage, which costs two missions. A battery fires a few missions a flight
+// (one per gun at the start), rests between them, and is gone if its guns are.
+//
+// After the call, SHOT, then a ranging shell. If your lock is on the target when it lands, the
+// battery adjusts onto it; if not, the fire for effect comes where it was called, error and all.
+// So a map grid alone thins a position out, while a lased target is hit hard. The fire for
+// effect is ground bursts (point fuzes for vehicles), and they hurt units by their armour
+// (KILL_REACH), throw the crews within SUPPRESS_RANGE off for SUPPRESS_TIME, and hurt you too.
+//
+// Kills are 'arty': half points, like the wingman's. Each call is help and costs points
+// (scoring.ts), except a fire mission on a standoff strike. Not on a co-op guest: the lead calls.
+//
+// Pure simulation: no three.js, no DOM.
+
+import { shellBurst } from './artillery';
+import type { Combat } from './combat';
+import { killUnit } from './combat';
+import { MATE_TIMEOUT, type Body } from './coop';
+import { gauss } from './math';
+import { liveFixes } from './postfix';
+import { gridRef, terrainHeight, type World } from './terrain';
+import { UNIT_TYPES, type Armor, type Unit } from './units';
+import type { Vec3 } from './vec';
+
+export type FireKind = 'fire' | 'barrage';
+/** Where the call came from: how well the battery knows the target. */
+export type FireSource = 'lock' | 'stored' | 'map' | 'fix';
+
+export interface OurMission {
+  kind: FireKind;
+  source: FireSource;
+  /** The unit called on (lock or stored), to adjust onto; null for a point. */
+  target: number | null;
+  /** Where the battery aims now. */
+  aim: Vec3;
+  phase: 'flight' | 'ranging' | 'effect';
+  /** SHOT said yet. */
+  shot: boolean;
+  /** Combat time of the next event: SHOT, the ranging shell, or the next shell of the effect. */
+  next: number;
+  /** Where and when the ranging shell lands. */
+  rangingAt: Vec3;
+  rangingDue: number;
+  /** Shells of the effect still to come, and shells in a volley (the guns flash and reload between volleys). */
+  left: number;
+  volleyEvery: number;
+  sheaf: number;
+  whistled: boolean;
+  p: Vec3;
+}
+
+export interface Redleg {
+  /** Missions left this flight (null: not counted yet, the guns are counted at the first call). */
+  missions: number | null;
+  mission: OurMission | null;
+  /** No call before this (combat time). */
+  readyAt: number;
+  /** A standoff strike: fire missions are free (the orders sent them). */
+  free: boolean;
+  /** Units thrown off by the shells: their eyes and tracking are halved until this time, by unit id. */
+  suppressed: Map<number, number>;
+}
+
+export function createRedleg(): Redleg {
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map() };
+}
+
+/** The battery reaches this far from its guns, metres. */
+export const REACH = 18000;
+/** No fire within this of our own troops, metres. */
+export const DANGER_CLOSE_OURS = 600;
+/** It fires within this of you, but warns you, metres. */
+export const DANGER_CLOSE_YOU = 400;
+/** Seconds: SHOT after the call, the ranging shell after the call (Easy, Realistic), the effect after it. */
+export const SHOT_AFTER = 12;
+export const RANGING_AFTER = { easy: 30, realistic: 40 };
+export const EFFECT_AFTER = 10;
+/** Seconds the battery rests after a mission. */
+export const REST = 60;
+/** How far off the battery's aim is, by where the call came from (1 sigma), metres. */
+export const AIM_ERROR: Record<FireSource, number> = { lock: 30, stored: 50, map: 80, fix: 80 };
+/** Adjusted onto a lock: this far off (1 sigma), metres; a target this near the aim is the one called. */
+const ADJUST_ERROR = 15;
+const ADJUST_NEAR = 300;
+/** Shells per gun, volleys, sheaf (1 sigma, metres), seconds between shells, and missions used. */
+export const FIRE = { perGun: 2, volleys: 1, sheaf: 30, gap: [0.5, 1.2], cost: 1 };
+export const BARRAGE = { perGun: 6, volleys: 3, sheaf: 70, gap: [0.9, 1.9], cost: 2 };
+/** A unit within this of a burst may be destroyed, by armour, metres; the chance falls from KILL_CHANCE at the burst to none. */
+export const KILL_REACH: Record<Armor, number> = { soft: 30, light: 20, bunker: 10, heavy: 6 };
+const KILL_CHANCE = 0.9;
+/** Crews within this of a burst see and track at half for this long. */
+export const SUPPRESS_RANGE = 150;
+export const SUPPRESS_TIME = 15;
+/** A shell whistles in this long before it lands, heard near it. */
+const WHISTLE = 2.2;
+const CALLSIGN = 'REDLEG';
+
+const guns = (c: Combat) => c.units.filter((u) => u.alive && u.troop?.role === 'guns' && u.kind === 'm109');
+
+const say = (c: Combat, s: string) => c.troops.radio.push(`${CALLSIGN}: ${s}`);
+
+/** Missions left, counting the guns at the first ask (one mission a gun). */
+export function missionsLeft(c: Combat): number {
+  const r = c.redleg;
+  if (r.missions === null) r.missions = guns(c).length;
+  return r.missions;
+}
+
+/** Is there a battery for the player this flight (for the map's panel)? */
+export function hasBattery(c: Combat): boolean {
+  return guns(c).length > 0 || (c.redleg.missions ?? 0) > 0 || !!c.redleg.mission;
+}
+
+/** What the call is aimed at, in the order the plan gives; null if nothing. */
+export function fireTarget(c: Combat, mapIns: [number, number] | null, world: World): { aim: Vec3; source: FireSource; target: number | null } | null {
+  if (c.lock !== null && c.units[c.lock]?.alive) {
+    const u = c.units[c.lock];
+    return { aim: [u.x, u.y, u.z], source: 'lock', target: u.id };
+  }
+  const st = c.stored.find((s) => c.units[s.id]?.alive);
+  if (st) return { aim: [...st.p] as Vec3, source: 'stored', target: st.id };
+  if (mapIns) return { aim: [mapIns[0], terrainHeight(world, mapIns[0], mapIns[1]), mapIns[1]], source: 'map', target: null };
+  const fix = liveFixes(c)[0];
+  if (fix) return { aim: [fix.x, terrainHeight(world, fix.x, fix.z), fix.z], source: 'fix', target: fix.id };
+  return null;
+}
+
+/**
+ * K (or Shift+K for a barrage): call our battery. `mapIns`: the INS cross, when the sector map is
+ * up. Says on the radio what happens; true if a mission is on its way.
+ */
+export function callForFire(c: Combat, h: Body, world: World, kind: FireKind, mapIns: [number, number] | null, realistic: boolean): boolean {
+  const r = c.redleg;
+  if (c.coop?.role === 'guest') {
+    c.note = 'THE LEAD CALLS THE GUNS';
+    c.noteAt = c.time;
+    return false;
+  }
+  const g = guns(c);
+  const left = missionsLeft(c);
+  const spec = kind === 'barrage' ? BARRAGE : FIRE;
+  if (!g.length) return unable(c, 'NO GUNS IN REACH');
+  if (r.mission) return unable(c, 'MISSION IN PROGRESS');
+  if (left < spec.cost) return unable(c, left > 0 ? 'ONE MISSION LEFT, NO BARRAGE' : 'OUT OF MISSIONS');
+  if (c.time < r.readyAt) return unable(c, `GUNS RELAYING, ${Math.ceil(r.readyAt - c.time)} SECONDS`);
+  const t = fireTarget(c, mapIns, world);
+  if (!t) return unable(c, 'NO TARGET. LOCK, STORE OR MARK ONE');
+  if (Math.hypot(t.aim[0] - g[0].x, t.aim[2] - g[0].z) > REACH) return unable(c, 'OUT OF RANGE');
+  if (nearOurs(c, t.aim)) return unable(c, 'DANGER CLOSE, UNABLE');
+  r.missions = left - spec.cost;
+  // asking for the guns is asking for help: it costs points, unless the orders sent them
+  if (kind === 'barrage') c.help.barrage++;
+  else if (!r.free) c.help.fire++;
+  const err = t.source === 'fix' ? Math.max(AIM_ERROR.fix / 2, (liveFixes(c)[0]?.r ?? AIM_ERROR.fix) / 2) : AIM_ERROR[t.source];
+  const aim = ground(world, t.aim[0] + gauss(c.rand) * err, t.aim[2] + gauss(c.rand) * err);
+  r.mission = {
+    kind, source: t.source, target: t.source === 'fix' ? null : t.target, aim, phase: 'flight', shot: false,
+    next: c.time + SHOT_AFTER, rangingAt: aim, rangingDue: c.time + (realistic ? RANGING_AFTER.realistic : RANGING_AFTER.easy), left: spec.perGun * g.length, volleyEvery: spec.perGun * g.length / spec.volleys,
+    sheaf: spec.sheaf, whistled: false, p: aim,
+  };
+  r.mission.rangingAt = r.mission.p = ground(world, aim[0] + gauss(c.rand) * spec.sheaf * 0.5, aim[2] + gauss(c.rand) * spec.sheaf * 0.5);
+  const what = kind === 'barrage' ? 'BARRAGE' : 'FIRE MISSION';
+  const close = Math.hypot(aim[0] - h.x, aim[2] - h.z) < DANGER_CLOSE_YOU ? ', DANGER CLOSE' : '';
+  say(c, `${what}, GRID ${gridRef(aim[0], aim[2])}${close}, OUT`);
+  holdBarrage(c);
+  return true;
+}
+
+/** Our battery's shells: SHOT, the ranging shell and the adjustment, the fire for effect. */
+export function stepRedleg(c: Combat, h: Body, world: World) {
+  const r = c.redleg;
+  const m = r.mission;
+  if (!m) return;
+  if (m.phase === 'flight') {
+    if (!m.shot && c.time >= m.next) {
+      m.shot = true;
+      gunFlashes(c);
+      say(c, 'SHOT, OVER');
+      m.next = m.rangingDue;
+    }
+    if (m.shot && !m.whistled && c.time >= m.rangingDue - WHISTLE) whistle(c, m);
+    if (c.time < m.rangingDue) return;
+    // the ranging shell
+    burst(c, h, m.rangingAt);
+    const t = m.target !== null && c.lock === m.target ? c.units[m.target] : null;
+    if (t?.alive && Math.hypot(t.x - m.aim[0], t.z - m.aim[2]) < ADJUST_NEAR) {
+      m.aim = ground(world, t.x + gauss(c.rand) * ADJUST_ERROR, t.z + gauss(c.rand) * ADJUST_ERROR);
+      say(c, 'ADJUSTING. FIRE FOR EFFECT');
+    } else say(c, 'FIRE FOR EFFECT');
+    if (nearOurs(c, m.aim)) {
+      say(c, 'DANGER CLOSE, CHECK FIRE');
+      return done(c);
+    }
+    m.phase = 'effect';
+    m.next = c.time + EFFECT_AFTER;
+    m.p = scatterAt(c, world, m.aim, m.sheaf);
+    m.whistled = false;
+    gunFlashes(c);
+    return;
+  }
+  if (!m.whistled && c.time >= m.next - WHISTLE) whistle(c, m);
+  if (c.time < m.next) return;
+  burst(c, h, m.p);
+  m.left--;
+  if (m.left <= 0) {
+    say(c, 'ROUNDS COMPLETE');
+    return done(c);
+  }
+  const spec = m.kind === 'barrage' ? BARRAGE : FIRE;
+  const volleyEnd = m.left % Math.max(1, Math.round(m.volleyEvery)) === 0;
+  // a barrage's volleys come about 8 seconds apart: the guns reload
+  m.next = c.time + (volleyEnd ? 6 : 0) + spec.gap[0] + c.rand() * (spec.gap[1] - spec.gap[0]);
+  if (volleyEnd) gunFlashes(c);
+  m.p = scatterAt(c, world, m.aim, m.sheaf);
+  m.whistled = false;
+}
+
+/** Halved eyes and tracking for a unit our shells have thrown off. */
+export function suppressedNow(c: Combat, u: Unit): boolean {
+  return (c.redleg.suppressed.get(u.id) ?? -1) > c.time;
+}
+
+/** A shell of ours bursts: units by their armour, crews thrown off, and you if you are near. */
+function burst(c: Combat, h: Body, p: Vec3) {
+  shellBurst(c, h, p, true);
+  // the other player can be hurt by it too
+  const co = c.coop;
+  if (co?.role === 'host' && co.mates.some((m) => m.age < MATE_TIMEOUT)) co.fire.push({ k: 'arty', p }, { k: 'sound', sound: 'explosion', p });
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air) continue;
+    const d = Math.hypot(u.x - p[0], u.z - p[2]);
+    if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, c.time + SUPPRESS_TIME);
+    const reach = KILL_REACH[UNIT_TYPES[u.kind].armor];
+    if (d < reach && c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
+  }
+}
+
+function whistle(c: Combat, m: OurMission) {
+  m.whistled = true;
+  c.events.push({ sound: 'incoming', p: m.phase === 'flight' ? m.rangingAt : m.p });
+}
+
+/** The guns flash and smoke as they fire. */
+function gunFlashes(c: Combat) {
+  for (const g of guns(c)) {
+    const p: Vec3 = [g.x + Math.sin(g.heading) * 7, g.y + 2.8, g.z - Math.cos(g.heading) * 7];
+    c.blasts.push({ kind: 'flash', p, age: 0, life: 0.25 }, { kind: 'dust', p: [...p] as Vec3, age: 0, life: 1.5 });
+    c.events.push({ sound: 'enemyGun', p });
+  }
+}
+
+/** Our own barrage waits while the player's mission is on. */
+function holdBarrage(c: Combat) {
+  const b = c.troops.battery;
+  b.next = Math.max(b.next, c.time + RANGING_AFTER.realistic + 60);
+}
+
+function done(c: Combat) {
+  c.redleg.mission = null;
+  c.redleg.readyAt = c.time + REST;
+}
+
+function unable(c: Combat, why: string): false {
+  say(c, why);
+  return false;
+}
+
+function nearOurs(c: Combat, p: Vec3): boolean {
+  return c.units.some((u) => u.alive && !u.enemy && u.troop && Math.hypot(u.x - p[0], u.z - p[2]) < DANGER_CLOSE_OURS);
+}
+
+function ground(world: World, x: number, z: number): Vec3 {
+  return [x, terrainHeight(world, x, z), z];
+}
+
+function scatterAt(c: Combat, world: World, at: Vec3, sigma: number): Vec3 {
+  return ground(world, at[0] + gauss(c.rand) * sigma, at[2] + gauss(c.rand) * sigma);
+}

@@ -122,9 +122,9 @@ export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
 export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
   // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses);
   // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F);
-  // hold LT: the nearest target (as B)
-  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB' },
-  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB' },
+  // hold LT: the nearest target (as B); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K)
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage' },
+  wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage' },
 };
 
 /** Seconds a button is held for its long code. */

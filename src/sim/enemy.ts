@@ -36,6 +36,10 @@
 import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
 import { callShell, shellBurst } from './artillery';
 import { fixPost } from './postfix';
+import { suppressedNow } from './redleg';
+
+/** A crew under our shells sees and tracks this much (redleg.ts). */
+const SUPPRESSED = 0.5;
 import { answerGrid, searchEyes, searchHeading, type GridAnswer } from './scramble';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
@@ -380,7 +384,8 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       // and one a post sent a grid to searches round it
       // and a radar crew that hears your jammer looks along its bearing
       const cone = inSearch(c, u, m.h.x, m.h.z) || !!heard[m.id]?.has(u.id);
-      const seen = m.alive && canSee(m, u, dist, (t.reach && !m.radarBlocked ? m.range * t.reach : m.range) * (cone ? SEARCH_RANGE : 1));
+      // our shells landing round it throw the crew off (redleg.ts)
+      const seen = m.alive && canSee(m, u, dist, (t.reach && !m.radarBlocked ? m.range * t.reach : m.range) * (cone ? SEARCH_RANGE : 1) * (suppressedNow(c, u) ? SUPPRESSED : 1));
       return { dist, cone, seen };
     };
     // the helicopter it has been after; once that one is out of sight, another it can see
@@ -407,7 +412,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     const { hv, kt, radarBlocked } = m;
     const { dist, cone } = v;
     st.seen = v.seen;
-    const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1);
+    const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1) * (suppressedNow(c, u) ? SUPPRESSED : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
     if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {

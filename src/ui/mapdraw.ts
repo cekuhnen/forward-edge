@@ -468,13 +468,26 @@ export interface MapFix {
   r: number;
 }
 
+/** Our battery's fire on your call (redleg.ts): where it is aimed and how wide it falls, metres, and its state. */
+export interface MapArty {
+  x: number;
+  z: number;
+  r: number;
+  label: string;
+}
+
+/** Our fire on its way or falling: a blue dashed circle, REDLEG and what it is doing. */
+export function drawArty(g: Gfx, v: MapView, a: MapArty, labels?: MapLabels) {
+  drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, '#70b0ff', 'rgba(112,176,255,0.15)', labels);
+}
+
 /** A post's fix: a small dashed gold circle, OP?, at least a few pixels across so it is seen. */
 export function drawFix(g: Gfx, v: MapView, f: MapFix, labels?: MapLabels) {
   drawArea(g, v, f.x, f.z, Math.max(f.r, 3 * v.scale), 'OP?', TROOP_GOLD, 'rgba(255,200,60,0.18)', labels);
 }
 
 /** A circle on the ground, dashed over a dark one, lightly filled, with its label over it (or under). */
-function drawArea(g: Gfx, v: MapView, wx: number, wz: number, wr: number, text: string, color: string, fill: string, labels?: MapLabels) {
+export function drawArea(g: Gfx, v: MapView, wx: number, wz: number, wr: number, text: string, color: string, fill: string, labels?: MapLabels) {
   const [x, y] = toScreen(v, wx, wz);
   const r = wr / v.scale;
   const ctx = g.ctx;

@@ -18,10 +18,10 @@ describe('key bindings', () => {
   });
 
   it('move an action to a free key, and its old key does nothing', () => {
-    const b = bind({}, 'KeyW', 'KeyK')!;
-    expect(keyFor(b, 'KeyW')).toBe('KeyK');
-    expect(actionFor(b, 'KeyK')).toBe('KeyW');
-    // W now stands for K, which is no flight action
+    const b = bind({}, 'KeyW', 'Semicolon')!;
+    expect(keyFor(b, 'KeyW')).toBe('Semicolon');
+    expect(actionFor(b, 'Semicolon')).toBe('KeyW');
+    // W now stands for ;, which is no flight action
     expect(ACTIONS.some((a) => a.code === actionFor(b, 'KeyW'))).toBe(false);
     oneToOne(b);
   });

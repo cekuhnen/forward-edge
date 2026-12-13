@@ -10,7 +10,7 @@ import { drawAirframeUnder } from './art/apache';
 import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
-import { drawEnemyAir, drawFix, drawRoute, drawSearch, TROOP_GOLD, type MapAir, type MapFix, type MapSearch, type MapShot, type MapTroop } from './mapdraw';
+import { drawArty, drawEnemyAir, drawFix, drawRoute, drawSearch, TROOP_GOLD, type MapAir, type MapArty, type MapFix, type MapSearch, type MapShot, type MapTroop } from './mapdraw';
 import { drawSectorPage, sectorView, type MapObjective, type MapTeam, type MapWing } from './sectormap';
 import { keyFor, keyName, type Bindings } from '../app/keybinds';
 import { textWidth, wrapText } from './font';
@@ -27,14 +27,15 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = []) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { call: MapArty | null; missions: string } | null) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
     // enemy helicopters HQ reports (flash traffic), and our fixes on posts that transmitted (19.1)
-    overlay: route || search || air.length || fixes.length ? (gg, v, labels) => {
+    overlay: route || search || air.length || fixes.length || arty?.call ? (gg, v, labels) => {
       if (route) drawRoute(gg, v, route);
       for (const f of fixes) drawFix(gg, v, f, labels);
+      if (arty?.call) drawArty(gg, v, arty.call, labels);
       if (search) drawSearch(gg, v, search, labels);
       drawEnemyAir(gg, v, air, clock, labels);
     } : undefined,
@@ -49,8 +50,10 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       ...(wing ? [{ label: 'WING', value: wing.lost ? 'LOST' : gridRef(wing.x, wing.z), color: wing.lost ? PAL.white : '#70b0ff' }] : []),
       // the newest fix only: the panel is short
       ...(fixes.length ? [{ label: 'OP?', value: gridRef(fixes[0].x, fixes[0].z), color: TROOP_GOLD }] : []),
+      // our battery: missions left, or what it is doing (redleg.ts)
+      ...(arty ? [{ label: 'ARTY', value: arty.missions, color: '#70b0ff' }] : []),
     ],
-    keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
+    keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ...(arty ? [['K', 'FIRE ON INS'] as [string, string]] : []), ['=', 'FAST TIME'], ['M', 'BACK']],
   });
   if (radio) drawMapRadio(g, radio);
 }
@@ -104,6 +107,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
     ['G', 'SPOTTER: LASE / LASER OFF', ['KeyG']],
     ['J', 'SCOUT: GO FORWARD / MOVE', ['KeyJ']],
+    ['K', 'GUNS: FIRE, SHIFT+K BARRAGE', ['KeyK']],
     ['PERIOD', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
@@ -116,6 +120,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['X', 'HOVER HOLD'],
     ['Y', 'HEIGHT HOLD (GROUND: START-UP)'],
     ['L3   R3', 'SPOTTER LASER   SCOUT'],
+    ['HOLD LB R3', 'GUNS: FIRE   BARRAGE'],
     ['D-PAD', 'LOOK L / AHEAD / R, DOWN: PAGE'],
     ['BACK', 'MAP. HOLD: WINGMAN (D-PAD, Y)'],
     ['START', 'PAUSE (RB PAGE). HOLD: TIME X2'],

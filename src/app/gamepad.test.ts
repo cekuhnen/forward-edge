@@ -69,17 +69,28 @@ describe('Input with a pad', () => {
     expect(i.padActive).toBe(true);
   });
 
+  it('held LB calls the guns, held R3 a barrage', () => {
+    const i = input();
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.LB])]);
+    expect(i.takePressed()).toEqual(['KeyK']);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]);
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.R3])]);
+    expect(i.takePressed()).toEqual(['PadBarrage']);
+  });
+
   it('turns buttons into the flight keys, with the trigger held as Space', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.X])]);
     i.takeKeys();
     i.poll('flight', 1 / 60, [pad([BTN.RT, BTN.LB], [0, -1, 0.5, 0])]);
-    expect(i.takePressed().sort()).toEqual(['KeyT', 'Space']);
+    // LB stores a target when let go soon (held, it calls the guns)
+    expect(i.takePressed().sort()).toEqual(['Space']);
     expect(i.held('Space')).toBe(true);
     expect(i.axes.collective).toBeCloseTo(1);
     expect(i.axes.cyclicX).toBeGreaterThan(0);
-    i.poll('flight', 1 / 60, [pad([BTN.RT, BTN.LB])]);
-    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 1 / 60, [pad([BTN.RT])]);
+    expect(i.takePressed()).toEqual(['KeyT']);
     i.poll('flight', 1 / 60, [pad()]);
     expect(i.held('Space')).toBe(false);
   });

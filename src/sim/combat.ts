@@ -49,6 +49,7 @@ import { solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
+import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
@@ -169,6 +170,10 @@ export interface CombatInput {
   clearStored?: boolean;
   /** G: call the ground team to lase, or stand them down. */
   callTeam?: boolean;
+  /** K: a fire mission from our battery; Shift+K: a heavy barrage (redleg.ts). */
+  callFire?: 'fire' | 'barrage';
+  /** The INS cross, while the sector map is up: a point to call fire on. */
+  mapIns?: [number, number] | null;
   /** J: send the scout helicopter forward, or to a new station facing you. */
   sendScout?: boolean;
 }
@@ -268,6 +273,8 @@ export interface Combat {
   react: Reactions;
   /** The battery the observation posts call onto you (artillery.ts). */
   arty: Artillery;
+  /** Our own battery, called by the player (redleg.ts). */
+  redleg: Redleg;
   /** The AI wingman, when you took one (wingman.ts). */
   wing: Wingman | null;
   /** Help asked for this flight: it costs points (scoring.ts). */
@@ -287,6 +294,9 @@ export interface Help {
   lase: number;
   scoutLaunch: number;
   scoutMove: number;
+  /** Fire missions and heavy barrages called from our battery (redleg.ts). */
+  fire: number;
+  barrage: number;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -548,8 +558,9 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     downed: null,
     react: createReactions(),
     arty: createArtillery(),
+    redleg: createRedleg(),
     wing: null,
-    help: { lase: 0, scoutLaunch: 0, scoutMove: 0 },
+    help: { lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0 },
     coop: null,
     convoy: null,
     unitsVersion: 0,
@@ -819,6 +830,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
   if (input.callTeam) callTeam(c, world);
+  if (input.callFire) callForFire(c, h, world, input.callFire, input.mapIns ?? null, !!input.realistic);
   if (input.sendScout) sendScout(c, world);
 
   if (!input.fireHeld) c.fireBlocked = false;
@@ -870,6 +882,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   else {
     stepEnemies(c, h, world, dt, input.realistic);
     stepArtillery(c, h, world);
+    stepRedleg(c, h, world);
   }
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
@@ -1362,7 +1375,7 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
 }
 
 /** A unit is destroyed: by you, the wingman, the other player in co-op, or in the ground fight (troops.ts). */
-export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops') {
+export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops' | 'arty') {
   u.alive = false;
   u.hp = Math.min(u.hp, 0);
   if (by) u.killer = by;
