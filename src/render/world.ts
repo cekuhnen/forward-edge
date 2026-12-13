@@ -104,6 +104,9 @@ function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
 
 /** The target camera's half-height in target radii, used when there is no model to frame. */
 const TADS_FRAME = 0.8;
+/** The target camera's near plane with nothing locked, metres: its 6° view sees little close in. */
+const TADS_NEAR_FREE = 10;
+const tadsAim = new THREE.Vector3();
 /**
  * How the world is lit: day; night (moonlight: unlit colours darkened and blued, lights
  * turned down, while tracers, flames and fire keep glowing); or the target camera's
@@ -391,14 +394,19 @@ export class WorldView {
     if (!target) {
       t.quaternion.copy(this.camera.quaternion);
       t.fov = 6;
+      t.near = TADS_NEAR_FREE;
       t.updateProjectionMatrix();
       return;
     }
     t.up.set(0, 1, 0);
+    const d = t.position.distanceTo(tadsAim.set(...target));
+    // Depth precision goes with the near plane: at 1 m a target 3 km off has parts closer than
+    // half a metre fighting each other every frame. The zoomed camera sees a sliver of the world
+    // close in, so push the plane out to a quarter of the range, kept well short of the target.
+    t.near = Math.max(1, Math.min(d * 0.25, d - size * 4));
     let tanHalf = obj ? frameModel(t, obj, aspect) : 0;
     if (tanHalf === 0) {
       t.lookAt(target[0], target[1], target[2]);
-      const d = t.position.distanceTo(new THREE.Vector3(...target));
       tanHalf = (size * TADS_FRAME) / Math.max(1, d);
     }
     t.fov = Math.min(25, Math.max(0.04, (2 * Math.atan(tanHalf) * 180) / Math.PI));
