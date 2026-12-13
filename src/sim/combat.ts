@@ -38,8 +38,8 @@
 //               forward and carrying on.
 //
 // Countermeasures: C chaff (breaks radar tracking for 10 to 20 s), F flares (IR missiles in
-// flight may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; they also make you easier
-// to see). Enemy detection, fire and the Hinds are in enemy.ts; damage in damage.ts.
+// flight may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; radar units hear the
+// radar jammer and locate it if left on, enemy.ts). Enemy detection, fire and the Hinds are in enemy.ts; damage in damage.ts.
 //
 // Pure simulation: no three.js, no DOM. Seeded randomness, so tests are repeatable.
 

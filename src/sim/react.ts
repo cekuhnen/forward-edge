@@ -21,6 +21,9 @@
 // seconds; once it has lost you, they search where you were. Its battery fires on the grid too
 // (artillery.ts).
 //
+// A radar jammer left on is located the same way (direction finding, enemy.ts): a grid off by
+// about JAM_FIX_ERROR, searched and shelled like a post's.
+//
 // Pure simulation: no three.js, no DOM.
 
 import { lineOfSight, type Combat } from './combat';
@@ -102,6 +105,10 @@ export function createReactions() {
     searches: new Map<number, AreaSearch>(),
     /** When each observation post last sent a grid, by unit id. */
     reportedAt: new Map<number, number>(),
+    /** Seconds the enemy has heard each helicopter's radar jammer without a break, by mark id (0 you, 1 the other player). */
+    jamHeard: new Map<number, number>(),
+    /** When each helicopter's jammer was last located (a grid sent), by mark id. */
+    jamFixAt: new Map<number, number>(),
     /** Units driving to cover, waiting there or driving back, by unit id. */
     moves: new Map<number, UnitMove>(),
     /** Smoke salvos fired, by unit id. */

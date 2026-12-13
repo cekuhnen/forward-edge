@@ -2,8 +2,15 @@
 //
 // Detection: a unit sees you only with a clear line of sight and inside its visual range.
 // That range shrinks when you are low and slow (2.5 km at best, about 1 km in a low hover),
-// grows for a few seconds after you fire and while you jam, and ground clutter hides a craft
-// below 12 m beyond 1.2 km.
+// grows for a few seconds after you fire (and by night while the IR jammer glows in their
+// night sights), and ground clutter hides a craft below 12 m beyond 1.2 km.
+// The radar jammer is a transmitter: crews by eye learn nothing from it, but every radar unit
+// and observation post with a line of sight within JAM_HEAR hears it. A radar unit gets your
+// bearing: its group goes on the alert and it looks your way (as in a search cone), though
+// the jamming still denies it a radar track. Heard without a break for JAM_FIX seconds, the
+// jammer is located (direction finding): a grid off by about JAM_FIX_ERROR that the groups
+// near it search and the battery fires on, again every POST_UPDATE seconds while you keep it
+// on. Off the air the count runs down JAM_FORGET times as fast, so short bursts do not add up.
 // Tracking: seconds of continuous sight (see THREATS). Radar tracking is faster; chaff and the
 // radar jammer break it, leaving the slower optical backup. Losing sight decays the track.
 // Firing: guns spray bursts with lead (worse against a fast mover); SAMs launch IR missiles
@@ -26,7 +33,7 @@
 // seconds while it keeps you in sight. You are MASKED when no enemy within 6 km has a line of
 // sight to you (or ground clutter hides you from it).
 
-import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, searchAround } from './react';
+import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, searchAround, SPOT_SEARCH } from './react';
 import { callFire, callShell, shellBurst } from './artillery';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
@@ -77,6 +84,16 @@ export const ALERT_TIME = 90;
 const ALERT_TRACK = 2;
 /** Enemies further off than this do not count against MASKED, metres. */
 export const MASK_RANGE = 6000;
+/** A radar jammer is heard by radar units and posts with a line of sight this far off, metres. */
+export const JAM_HEAR = 6000;
+/** Heard this long without a break, the jammer is located (by the crews' line, as tracking), seconds. */
+export const JAM_FIX = 25;
+/** Off the air, the count runs down this many times as fast as it built. */
+export const JAM_FORGET = 3;
+/** A direction-finding fix is off by about this much, metres. */
+export const JAM_FIX_ERROR = 250;
+/** By night the IR jammer glows in their night sights: their eyes reach this much farther. */
+export const IR_JAM_NIGHT = 1.15;
 /** By night the eye reaches 1 km instead of 2.5 (PLAN.md section 6). */
 export const NIGHT_EYES = 0.4;
 const CLUTTER_AGL = 12;
@@ -202,14 +219,14 @@ function jamWorks(c: Combat, aft: number): boolean {
 
 /** How far enemy eyes reach right now, metres. */
 export function visualRange(c: Combat, h: Body): number {
-  return sightRange(c, h, c.firedAt, c.radarJam || c.irJam);
+  return sightRange(c, h, c.firedAt, c.irJam);
 }
 
-function sightRange(c: Combat, h: Body, firedAt: number, jamming: boolean): number {
+function sightRange(c: Combat, h: Body, firedAt: number, irJam: boolean): number {
   const kt = Math.hypot(h.vx, h.vz) / KT;
   let vis = 0.4 + 0.6 * Math.max(clamp(h.agl / 60, 0, 1), clamp(kt / 140, 0, 1));
   if (c.time - firedAt < 6) vis = Math.max(vis, 1) * 1.4;
-  if (jamming) vis *= 1.3;
+  if (irJam && c.night) vis *= IR_JAM_NIGHT;
   // a small helicopter (the Kiowa) is picked up later
   return VISUAL_RANGE * vis * c.skill.sight * c.airSight * (c.night ? NIGHT_EYES : 1) * frameOf(h.frame).seen;
 }
@@ -243,16 +260,18 @@ interface Mark {
   range: number;
   kt: number;
   radarBlocked: boolean;
+  /** Its radar jammer is transmitting (working or not: it is heard either way). */
+  radarJam: boolean;
   alive: boolean;
   /** Its own enemy line of fire and its calls go out to this list (the other player); null: here. */
   out: EnemyFire[] | null;
 }
 
 function makeMark(c: Combat, world: World, id: number, h: Body, los: boolean[], radarJam: boolean, irJam: boolean, chaffUntil: number, firedAt: number, aft: number, out: EnemyFire[] | null): Mark {
-  const range = sightRange(c, h, firedAt, radarJam || irJam) * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1);
+  const range = sightRange(c, h, firedAt, irJam) * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1);
   const kt = Math.hypot(h.vx, h.vz) / KT;
   const radarBlocked = c.time < chaffUntil || (radarJam && jamWorks(c, aft));
-  return { id, h, los, hc: heliCentre(h), hv: [h.vx, h.vy, h.vz], range, kt, radarBlocked, alive: !h.crashed, out };
+  return { id, h, los, hc: heliCentre(h), hv: [h.vx, h.vy, h.vz], range, kt, radarBlocked, radarJam, alive: !h.crashed, out };
 }
 
 /** You, and on a co-op host the other player. */
@@ -323,6 +342,7 @@ export function stepEnemyShots(c: Combat, h: Heli, world: World, dt: number) {
 
 export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realistic = false) {
   const marks = marksFor(c, h, world);
+  const heard = listen(c, marks, world, dt, realistic);
 
   for (const u of c.units) {
     const st = c.threats[u.id];
@@ -349,7 +369,8 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       const dist = len(sub(m.hc, uc));
       // a group that was just hit searches hard toward where it thinks the shot came from,
       // and one a post sent a grid to searches round it
-      const cone = inSearch(c, u, m.h.x, m.h.z);
+      // and a radar crew that hears your jammer looks along its bearing
+      const cone = inSearch(c, u, m.h.x, m.h.z) || !!heard[m.id]?.has(u.id);
       const seen = m.alive && canSee(m, u, dist, (t.reach && !m.radarBlocked ? m.range * t.reach : m.range) * (cone ? SEARCH_RANGE : 1));
       return { dist, cone, seen };
     };
@@ -449,6 +470,49 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
   stepEnemyRounds(c, h, world, dt);
   stepShells(c, h, dt);
   stepEnemyMissiles(c, h, world, dt);
+}
+
+/**
+ * Who hears each helicopter's radar jammer (unit ids, by mark id), and direction finding: heard
+ * long enough, the jammer is located, and its grid searched and shelled as a post's is.
+ */
+function listen(c: Combat, marks: Mark[], world: World, dt: number, realistic: boolean): Set<number>[] {
+  const heard: Set<number>[] = [];
+  const r = c.react;
+  for (const m of marks) {
+    const by = new Set<number>();
+    heard[m.id] = by;
+    let caller: Unit | null = null;
+    if (m.alive && m.radarJam) {
+      for (const u of c.units) {
+        if (!u.alive || !u.enemy || u.air || !m.los[u.id]) continue;
+        if (!u.post && threatOf(u.kind, c.line)?.track !== 'radar') continue;
+        if (Math.hypot(u.x - m.h.x, u.y - m.h.y, u.z - m.h.z) > JAM_HEAR) continue;
+        by.add(u.id);
+        caller ??= u;
+        // the bearing puts the group on the alert (a post's own report says more, so leave its group be)
+        if (!u.post) c.alerted[u.group] = Math.max(c.alerted[u.group] ?? -99, c.time + ALERT_TIME);
+      }
+    }
+    const was = r.jamHeard.get(m.id) ?? 0;
+    const now = caller ? was + dt : Math.max(0, was - JAM_FORGET * dt);
+    r.jamHeard.set(m.id, now);
+    if (!caller || !r.on || now < JAM_FIX * c.skill.track) continue;
+    const last = r.jamFixAt.get(m.id) ?? -99;
+    if (c.time - last < POST_UPDATE) continue;
+    r.jamFixAt.set(m.id, c.time);
+    const x = m.h.x + gauss(c.rand) * JAM_FIX_ERROR, z = m.h.z + gauss(c.rand) * JAM_FIX_ERROR;
+    const grid: Vec3 = [x, terrainHeight(world, x, z), z];
+    searchAround(c, caller.group, grid);
+    callFire(c, world, caller.id, grid);
+    // Easy: you are told the first time they have you; Realistic: you find out when the shells come
+    if (!realistic && c.time - last > SPOT_SEARCH) {
+      const e: EnemyFire = { k: 'alert', text: 'JAMMER LOCATED BY ENEMY' };
+      if (m.out) m.out.push(e);
+      else if (c.time - c.alertAt > 2) enemyFire(c, m.h, e);
+    }
+  }
+  return heard;
 }
 
 /** A radio call as the guns open up, so you know where to look. */
