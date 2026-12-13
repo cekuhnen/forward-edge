@@ -140,7 +140,8 @@ export interface Blast {
   life: number;
 }
 
-export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby' | 'incoming';
+/** `cookoff`: an ammunition truck's load going off round by round (the combat view's cook-offs). */
+export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby' | 'incoming' | 'cookoff';
 
 export interface CombatEvent {
   sound: CombatSound;

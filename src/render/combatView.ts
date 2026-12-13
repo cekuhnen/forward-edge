@@ -4,7 +4,7 @@
 import { MATE_TIMEOUT } from '../sim/coop';
 import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
-import type { BlastKind, Combat } from '../sim/combat';
+import type { BlastKind, Combat, CombatEvent } from '../sim/combat';
 import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
 import { approach, clamp, wrapPi } from '../sim/math';
 import { searchPoint } from '../sim/react';
@@ -320,9 +320,11 @@ export class CombatView {
   private fallFireCore = new THREE.MeshBasicMaterial({ color: FIRE_CORE, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   private fallFire!: Pool<THREE.Mesh>;
   /** An ammunition truck's cook-off: its bursts to come, the fireballs and the burning fragments. */
-  private cookOffs: { x: number; y: number; z: number; at: number; big: boolean; seed: number }[] = [];
+  private cookOffs: { x: number; y: number; z: number; at: number; big: boolean; seed: number; heard?: boolean }[] = [];
   private cooked = new Set<number>();
   private cookFire!: Pool<THREE.Mesh>;
+  /** Sounds this frame's cook-offs make, for the game to play (it empties the list). */
+  readonly heard: CombatEvent[] = [];
   private cookSparks!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
@@ -611,6 +613,7 @@ export class CombatView {
     this.splashes.clear();
     this.cookOffs = [];
     this.cooked.clear();
+    this.heard.length = 0;
     this.gunBursts.clear();
     this.gunBurstsIr.clear();
   }
@@ -1106,6 +1109,12 @@ export class CombatView {
       const age = c.time - b.at;
       if (age < 0) continue;
       const d = eye.distanceTo(tmp.set(b.x, b.y, b.z));
+      // heard once, as it goes off: the big ones as an explosion
+      if (!b.heard) {
+        b.heard = true;
+        // (one that went off long ago, as when this view first sees an old wreck, is not heard now)
+        if (age < 0.5) this.heard.push({ sound: b.big ? 'explosion' : 'cookoff', p: [b.x, b.y, b.z] });
+      }
       // the fireball: a flash swelling and gone in a moment
       const dur = b.big ? 0.7 : 0.3;
       if (age < dur) {

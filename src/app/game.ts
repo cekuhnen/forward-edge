@@ -1499,6 +1499,8 @@ export class Game {
     this.view.setLook(outside);
     this.view.setStars(this.night ? (fullGoggles ? 'goggles' : 'eye') : 'off', d.pixelSize());
     this.view.combat.sync(this.combat, this.view.camera.position);
+    // what the view's own effects make heard (an ammunition truck cooking off)
+    for (const e of this.view.combat.heard.splice(0)) this.sound.sfx(e.sound, Math.hypot(e.p[0] - this.heli.x, e.p[1] - this.heli.y, e.p[2] - this.heli.z));
     d.render3D(this.view.scene, this.view.camera, FULL_SCREEN);
     if (windowGoggles) {
       this.view.setLook('flir');
