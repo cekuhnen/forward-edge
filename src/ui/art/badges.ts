@@ -6,7 +6,7 @@
 
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
-import { arcText, at, box, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
+import { arcText, at, box, ellipse, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
 
 export type Duty = 'training' | 'seasia' | 'camerica' | 'mideast' | 'europe';
 
@@ -159,22 +159,28 @@ function airborne82(c: Ctx) {
   const sq = new Path2D();
   sq.roundRect(9, 36, 82, 86, 3);
   cloth(c, sq, R, '#981420', () => {
-    oval(c, 50, 79, 35, 35, WH);
-    oval(c, 50, 79, 31.5, 31.5, '#1c2c8c');
-    // the two A's, side by side and overlapping at the middle, a blue gap round each
-    const A = (x: number) => {
-      const p = new Path2D(`M ${x - 12} 100 L ${x - 3} 60 C ${x - 2} 56 ${x + 2} 56 ${x + 3} 60 L ${x + 12} 100 L ${x + 6} 100 L ${x + 4} 90 L ${x - 4} 90 L ${x - 6} 100 Z M ${x - 2.6} 83.6 L ${x + 2.6} 83.6 L ${x} 70 Z`);
-      c.save();
-      c.fillStyle = '#1c2c8c';
-      c.strokeStyle = '#1c2c8c';
-      c.lineWidth = 2.4;
-      c.stroke(p);
-      c.fillStyle = WH;
-      c.fill(p, 'evenodd');
-      c.restore();
-    };
-    A(40.5);
-    A(59.5);
+    oval(c, 50, 79, 35, 35, '#1c2c8c');
+    // the two A's back to back, as on the insignia: each a straight stem either side of the
+    // middle, an arch round the inside of the disc from the stem's top, and a bar across; the arch's
+    // leg cut off level above the bottom, the stem running down to the arch's circle
+    const cx = 50, cy = 79, ro = 31.3, ri = 26.8;
+    const outer = ellipse(cx, cy, ro, ro);
+    for (const sx of [1, -1]) {
+      at(c, cx, 0, 0, 1, () => {
+        c.scale(sx, 1);
+        c.translate(-cx, 0);
+        within(c, outer, () => {
+          within(c, [[52.2, 0], [100, 0], [100, 95.3], [52.2, 95.3]], () => {
+            const ring = new Path2D();
+            ring.arc(cx, cy, ro, 0, Math.PI * 2);
+            ring.arc(cx, cy, ri, 0, Math.PI * 2, true);
+            shape(c, ring, WH);
+          });
+          box(c, 52.2, 46, 4.2, 66, WH);
+          box(c, 52.2, 76.7, 30, 5, WH);
+        });
+      });
+    }
   });
 }
 
