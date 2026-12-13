@@ -10,7 +10,7 @@ import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
 import { drawPortrait } from '../ui/art/portraits';
 
 const s = Number(new URLSearchParams(location.search).get('s') ?? 4);
-const LW = 400, LH = 330;
+const LW = 400, LH = 400;
 const canvas = document.createElement('canvas');
 canvas.width = LW * s;
 canvas.height = LH * s * PIXEL_ASPECT;
@@ -54,6 +54,9 @@ const duties: Duty[] = ['training', 'seasia', 'camerica', 'mideast', 'europe'];
 label('patches 26 x 27, then 30 x 32', 4, 123);
 duties.forEach((d, i) => drawDutyPatch(g, { x: 4 + i * 32, y: 126, w: 26, h: 27 }, d));
 duties.forEach((d, i) => drawDutyPatch(g, { x: 170 + i * 36, y: 126, w: 30, h: 32 }, d));
+// and large, to check their detail
+label('patches large, 64 x 66', 4, 330);
+duties.forEach((d, i) => drawDutyPatch(g, { x: 4 + i * 74, y: 333, w: 64, h: 66 }, d));
 
 // medals in the record's case: 24 x 66 on dark
 const medals: Medal[] = ['nds', 'acm', 'am', 'bsm', 'ph', 'ss', 'dsc', 'moh', 'ecm', 'mecm', 'seacm', 'cacm'];
