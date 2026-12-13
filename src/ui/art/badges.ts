@@ -127,19 +127,28 @@ function training(c: Ctx) {
 
 // ------------------------------------------------------------------ 1st Cavalry
 
-/** 1st Cavalry Division: yellow shield, the black bend, the black horse's head above it. */
+/**
+ * 1st Cavalry Division, traced from the insignia: the yellow shield, the black bend, and above it
+ * the horse's head in plain silhouette, ears up and the neck cut off square.
+ */
+const CAV_SHIELD = path(
+  'M 4.5 22.5 L 5.9 12.9 L 8.0 10.2 L 13.1 7.3 L 18.0 5.4 L 33.4 2.4 L 55.7 2.0 L 69.2 3.5 L 78.6 5.4 ' +
+  'L 84.7 7.3 L 90.8 10.2 L 93.0 12.2 L 94.5 17.8 L 95.6 25.8 L 95.6 37.8 L 93.3 51.8 L 87.7 69.9 ' +
+  'L 81.4 83.6 L 72.0 99.0 L 64.8 108.1 L 58.4 114.5 L 51.1 119.2 L 48.5 119.6 L 42.7 116.3 L 33.7 107.3 ' +
+  'L 25.4 95.6 L 16.1 78.2 L 9.7 61.6 L 6.3 48.4 L 4.4 35.6 Z');
+const CAV_HORSE = path(
+  'M 49.7 31.9 L 50.3 30.5 L 51.4 29.0 L 58.0 21.0 L 58.3 18.2 L 58.9 17.0 L 61.3 14.1 L 60.6 8.8 ' +
+  'L 61.1 8.7 L 62.3 10.0 L 63.1 10.2 L 62.9 7.4 L 66.0 9.4 L 68.7 11.9 L 76.4 14.8 L 82.9 18.5 ' +
+  'L 89.3 23.0 L 92.2 26.1 L 92.0 27.0 L 77.4 40.3 L 74.9 31.8 L 73.9 29.8 L 72.6 28.8 L 70.4 30.3 ' +
+  'L 69.2 30.7 L 66.6 30.7 L 62.3 32.8 L 60.4 33.9 L 58.4 36.1 L 56.4 37.1 L 55.7 37.1 L 53.9 36.2 ' +
+  'L 53.1 35.1 L 50.6 34.2 L 50.0 33.3 Z');
+
 function firstCav(c: Ctx) {
-  const shield = path('M 8 14 Q 50 4 92 14 C 96 50 90 90 50 122 C 10 90 4 50 8 14 Z');
-  cloth(c, shield, '#f8c40c', GREEN_EDGE, () => {
-    shape(c, [[-5, 9], [105, 73], [105, 92], [-5, 28]], K);
-    // the head above the bend, looking down to the left: ears, a straight face to a closed muzzle,
-    // the round of the jaw, the neck cut off by the band
-    shape(c, 'M 60 20 L 61 12.5 L 64 17.4 L 66.6 12 L 67.6 18.4 C 73 19 79 21.4 84 26 C 88.4 30.4 90.6 38 90.6 50 L 82 53.6 C 79 49 75.4 44.6 71.6 42 C 69.4 44.4 65.4 45 61.6 43.4 L 55.6 41.2 C 52.8 40.4 51.2 38.6 51.8 36.4 L 57.8 24.4 C 58.4 22.6 59 21.2 60 20 Z', K);
-    // the eye, the nostril, and the line of the cheek in yellow
-    shape(c, [[59.6, 25.4], [63.2, 23.6], [62.6, 26.2]], '#f8c40c');
-    oval(c, 54.4, 36.6, 0.8, 1.1, '#f8c40c', undefined, 1, 0.5);
-    shape(c, 'M 63 31 C 66 32.6 68.6 35.6 69.6 39.4', undefined, '#f8c40c', 0.45);
-  });
+  cloth(c, CAV_SHIELD, '#f8c40c', GREEN_EDGE, () => {
+    // the bend, top left to bottom right, its two edges parallel
+    shape(c, [[-5, -16.8], [105, 89], [105, 120.5], [-5, 14.6]], K);
+    shape(c, CAV_HORSE, K);
+  }, 3.6);
 }
 
 // ------------------------------------------------------------------ 82nd Airborne
@@ -171,50 +180,96 @@ function airborne82(c: Ctx) {
 
 // ------------------------------------------------------------------ 101st Airborne
 
-/** 101st Airborne: one white-edged piece, the black AIRBORNE tab over the black shield and the eagle. */
+// Traced from the insignia: the white piece is the tab and the shield together, the tab the wider of
+// the two, pinched in where it meets the shield; the shield squared off on top and drawn in to a
+// small point.
+const E101_OUTER = path(
+  'M 7.5 12.1 L 8.3 10.5 L 9.5 9.6 L 15.8 6.5 L 21.4 4.5 L 31.2 2.1 L 44.5 0.5 L 59.4 0.7 L 71.8 2.7 ' +
+  'L 84.2 6.5 L 88.1 8.3 L 91.7 10.5 L 92.6 12.3 L 92.6 37.2 L 87.2 45.7 L 85.8 48.5 L 84.9 52.1 ' +
+  'L 84.5 91.9 L 83.4 97.4 L 81.5 102.2 L 78.6 106.2 L 75.8 108.5 L 70.6 110.9 L 56.4 114.2 L 54.0 116.5 ' +
+  'L 53.2 119.4 L 52.3 120.7 L 51.2 121.3 L 49.0 121.5 L 46.9 120.1 L 45.4 116.1 L 43.2 114.2 L 26.9 110.2 ' +
+  'L 22.8 107.7 L 19.4 104.2 L 16.4 98.0 L 14.9 89.9 L 14.9 53.6 L 14.5 51.1 L 13.6 48.1 L 8.7 40.2 ' +
+  'L 7.4 37.0 Z');
+const E101_TAB = path(
+  'M 11.1 12.7 L 18.5 9.2 L 26.2 6.7 L 34.1 5.0 L 42.4 4.0 L 54.3 3.8 L 60.0 4.2 L 67.1 5.2 L 75.9 7.3 ' +
+  'L 84.4 10.4 L 88.9 12.7 L 89.0 36.2 L 88.8 36.3 L 77.5 31.4 L 70.2 29.3 L 62.2 28.0 L 48.6 27.4 ' +
+  'L 37.8 28.0 L 30.0 29.3 L 21.1 32.0 L 11.2 36.3 L 11.0 35.8 Z');
+const E101_TAB_IN = path(
+  'M 15.2 14.7 L 18.6 13.2 L 25.3 11.1 L 33.5 9.1 L 40.2 8.1 L 44.9 7.8 L 55.1 7.8 L 62.9 8.5 L 69.4 9.7 ' +
+  'L 78.1 12.0 L 84.8 14.6 L 85.1 16.6 L 85.0 30.1 L 84.4 30.2 L 74.2 26.7 L 66.1 25.0 L 55.1 24.0 ' +
+  'L 45.1 24.0 L 36.9 24.6 L 29.8 25.8 L 22.5 27.7 L 15.3 30.2 Z');
+const E101_SHIELD = path(
+  'M 12.1 38.6 L 87.5 38.6 L 83.1 45.7 L 82.1 48.1 L 81.2 52.7 L 81.2 88.6 L 80.6 93.3 L 79.3 98.2 ' +
+  'L 77.9 101.0 L 76.6 102.8 L 74.7 104.8 L 72.4 106.3 L 69.1 107.6 L 58.2 109.7 L 54.2 111.2 L 51.8 113.3 ' +
+  'L 50.5 115.5 L 49.8 117.7 L 48.7 114.7 L 47.8 113.3 L 45.4 111.2 L 42.0 109.9 L 33.5 108.4 L 28.9 107.1 ' +
+  'L 24.9 104.8 L 23.0 102.8 L 20.3 98.2 L 19.2 94.2 L 18.6 90.7 L 18.2 51.3 L 16.7 46.1 L 15.2 43.2 ' +
+  'Z');
+/** The eagle's head looking left with its beak raised, screaming, the neck feathers ragged. */
+const E101_HEAD = path(
+  'M 33.8 49.2 L 34.7 48.0 L 37.2 46.7 L 38.8 46.7 L 38.7 46.4 L 40.2 46.2 L 44.9 46.2 L 49.6 46.8 ' +
+  'L 52.1 47.4 L 52.8 47.6 L 52.7 47.9 L 53.6 47.9 L 56.6 49.3 L 57.0 49.8 L 59.6 51.4 L 60.6 52.8 ' +
+  'L 61.9 53.7 L 64.2 57.1 L 65.0 58.9 L 65.0 59.5 L 65.4 59.7 L 66.6 62.5 L 67.0 62.7 L 69.3 66.7 ' +
+  'L 73.7 70.6 L 77.6 71.8 L 77.7 73.3 L 77.3 74.5 L 76.4 76.0 L 75.5 76.9 L 73.2 78.2 L 71.0 78.9 ' +
+  'L 70.1 78.9 L 69.7 79.4 L 69.7 81.5 L 70.0 81.3 L 70.2 83.3 L 69.9 86.6 L 69.0 87.2 L 68.0 87.0 ' +
+  'L 64.6 85.1 L 64.0 85.3 L 65.1 89.9 L 65.1 92.3 L 64.6 93.7 L 63.1 93.7 L 61.6 92.9 L 61.2 92.2 ' +
+  'L 59.7 91.7 L 59.6 95.0 L 59.3 95.2 L 59.4 97.0 L 59.1 98.0 L 57.0 97.5 L 55.2 95.6 L 54.8 95.9 ' +
+  'L 54.5 97.6 L 53.2 100.8 L 51.1 103.6 L 50.2 103.2 L 48.2 100.0 L 44.2 103.1 L 42.5 103.7 L 41.6 103.2 ' +
+  'L 41.8 95.6 L 42.0 93.3 L 42.2 93.7 L 42.4 93.5 L 42.4 90.3 L 43.2 86.6 L 43.4 86.6 L 43.4 86.0 ' +
+  'L 43.6 86.0 L 44.7 81.9 L 45.0 81.9 L 44.3 75.4 L 44.9 73.9 L 48.6 70.9 L 49.1 70.0 L 49.2 68.6 ' +
+  'L 48.9 67.5 L 47.7 65.7 L 46.7 65.2 L 46.5 64.7 L 45.3 64.0 L 42.7 61.5 L 42.4 60.5 L 42.0 60.4 ' +
+  'L 40.3 57.5 L 37.0 50.9 L 34.0 49.6 Z');
+const E101_BEAK = path(
+  'M 21.4 57.1 L 22.7 54.2 L 25.8 51.4 L 29.6 50.3 L 32.9 50.3 L 35.2 51.0 L 36.7 52.4 L 42.4 62.4 ' +
+  'L 46.6 66.0 L 47.6 67.2 L 48.2 68.6 L 48.1 70.2 L 46.9 71.2 L 45.3 71.9 L 43.6 73.7 L 42.4 72.3 ' +
+  'L 39.5 70.8 L 36.3 70.1 L 32.4 69.9 L 30.3 69.2 L 28.5 68.3 L 26.3 66.5 L 25.7 65.4 L 25.8 63.8 ' +
+  'L 29.3 66.7 L 32.0 67.2 L 34.9 67.2 L 37.8 68.0 L 40.2 68.0 L 41.1 67.3 L 41.4 66.0 L 40.7 64.7 ' +
+  'L 39.5 63.6 L 36.4 62.4 L 34.4 61.2 L 28.3 56.5 L 26.5 56.2 L 21.7 57.7 L 21.4 57.5 Z');
+const E101_TONGUE = path(
+  'M 27.4 60.6 L 28.2 60.6 L 29.7 61.8 L 32.9 63.1 L 37.6 64.4 L 39.1 64.5 L 40.2 65.3 L 40.3 66.3 ' +
+  'L 39.4 67.0 L 37.4 67.0 L 32.8 65.5 L 28.5 62.6 L 27.3 61.0 Z');
+const E101_EYE = path(
+  'M 41.7 50.8 L 43.7 51.5 L 47.5 52.2 L 49.7 53.6 L 52.2 54.3 L 50.9 54.5 L 50.1 55.3 L 50.1 56.5 ' +
+  'L 50.7 57.6 L 46.9 55.9 L 41.7 54.7 L 42.7 54.0 L 42.9 53.4 L 42.8 52.4 Z');
+const E101_EYE_IN = path(
+  'M 43.2 52.5 L 43.6 52.0 L 44.4 52.0 L 45.0 52.8 L 45.0 53.9 L 46.4 54.9 L 47.9 54.1 L 47.9 53.8 ' +
+  'L 48.6 53.3 L 49.3 53.8 L 49.3 54.5 L 47.8 55.6 L 45.5 55.3 L 43.6 53.8 Z');
+/** AIRBORNE, each letter upright, their feet along the arch of the tab. */
+const E101_LETTERS: [string, number, number][] = [
+  ['A', 23.3, 26], ['I', 29.4, 23.4], ['R', 35.9, 22.7], ['B', 43.8, 21.3],
+  ['O', 52, 20.9], ['R', 61, 22.1], ['N', 69, 23.6], ['E', 77.2, 26],
+];
+
+/** 101st Airborne: one white piece, the black AIRBORNE tab over the black shield and the eagle. */
 function airborne101(c: Ctx) {
-  const outer = path('M 6 13 Q 50 -2 94 13 L 93 72 C 93 94 70 107 54 114 L 50 122 L 46 114 C 30 107 7 94 7 72 Z');
-  cloth(c, outer, '#f2f2ee', '#d8d8d4', () => {
-    // the tab, gold lettering inside a fine white line
-    const tab = new Path2D();
-    tab.arc(50, 92, 84, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
-    tab.arc(50, 92, 67, -Math.PI / 2 + 0.5, -Math.PI / 2 - 0.5, true);
-    tab.closePath();
-    shape(c, tab, K);
-    const inner = new Path2D();
-    inner.arc(50, 92, 81.4, -Math.PI / 2 - 0.47, -Math.PI / 2 + 0.47);
-    inner.arc(50, 92, 69.6, -Math.PI / 2 + 0.47, -Math.PI / 2 - 0.47, true);
-    inner.closePath();
-    shape(c, inner, undefined, '#f2f2ee', 0.5);
-    arcText(c, 'AIRBORNE', 50, 92, 75.4, -Math.PI / 2, 'bold 11px Arial, Helvetica, sans-serif', '#f0b820');
-    // the shield, and the eagle's head on it looking left
-    const shield = path('M 12 32 Q 50 25 88 32 L 88 72 C 88 91 68 102 52.6 109.6 L 50 115 L 47.4 109.6 C 32 102 12 91 12 72 Z');
-    shape(c, shield, K);
-    within(c, shield, () => {
-      // a flat crown sloping into the beak, the neck feathers ragged where it is cut off
-      const head = path('M 45 50 C 50 46 57 43.6 66 43.6 C 76 43.6 83 50 85 60 C 87 70 85 80 90 90 L 84 88 L 86 96 L 79 92 L 80 100 L 73 95 L 72 103 L 66 97 L 63 104 C 60 95 56 84 51 77 L 46 72 Z');
-      shape(c, head, '#f6f6f2');
-      // grey in the feathers down the back of the neck
-      within(c, head, () => {
-        for (const [x, y] of [[78, 70], [74, 80], [70, 90]]) shape(c, [[x, y], [x + 10, y + 6], [x + 4, y + 7]], '#c8c8c4');
-      });
-      // the beak open on the red tongue: the upper half hooked down to a sharp point, shaded along
-      // its cutting edge; the lower half thin beneath
-      shape(c, 'M 32.4 61.6 L 47.6 61.8 L 47.4 66.2 L 34 67.2 Z', '#d8202c');
-      shape(c, 'M 34 66.4 L 47.4 65.4 L 47.8 70 C 42 70.6 37.4 69.4 34 66.4 Z', GOLD, '#7a5808', 0.5);
-      const upper = path('M 47.6 48 C 40 47 31 48.6 26 53.6 C 22.4 57.4 22.2 63.4 25.2 67.6 C 25.8 64.4 27.8 62 31 61.6 L 47.8 62.6 Z');
-      shape(c, upper, GOLD);
-      within(c, upper, () => shape(c, 'M 20 66 C 24 58 34 57.4 50 58.4 L 50 70 L 20 70 Z', '#d89a10'));
-      shape(c, upper, undefined, '#7a5808', 0.5);
-      // the nostril, and the light along the top of the beak
-      line(c, [[38.6, 51.6], [41.8, 52.2]], '#7a5808', 0.8);
-      shape(c, 'M 28 54 C 32 50.2 38 49 45 49.4 L 45 50.8 C 38 50.6 32.6 51.6 28 54 Z', '#ffe066');
-      // the eye under a hard, flat brow
-      shape(c, [[46.6, 49.2], [59, 47.4], [57.2, 50.8], [48, 51.6]], K);
-      oval(c, 53.6, 53.2, 1.6, 1.4, '#f0b820');
-      oval(c, 53.2, 53.2, 0.8, 0.8, K);
+  const WHITE = '#f2f2ee';
+  at(c, 2.5, 3.5, 0, 1, () => shape(c, E101_OUTER, shadow, shadow, 1.6));
+  shape(c, E101_OUTER, WHITE);
+  within(c, E101_OUTER, () => {
+    // the tab: gold lettering inside a fine white line
+    shape(c, E101_TAB, K);
+    shape(c, E101_TAB_IN, K, WHITE, 1.1);
+    shape(c, E101_TAB_IN, K);
+    c.fillStyle = '#f0b820';
+    c.font = 'bold 15.6px Arial, Helvetica, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'alphabetic';
+    for (const [ch, x, y] of E101_LETTERS) at(c, x, y, 0, 1, () => {
+      c.scale(0.62, 1);
+      c.fillText(ch, 0, 0);
     });
-  }, 3.6);
+    shape(c, E101_SHIELD, K);
+    within(c, E101_SHIELD, () => {
+      // a hair of stroke on each piece closes the seams between them
+      shape(c, E101_HEAD, WHITE, WHITE, 0.5);
+      shape(c, E101_BEAK, GOLD, GOLD, 0.4);
+      shape(c, E101_TONGUE, '#d8202c');
+      shape(c, E101_EYE, K);
+      shape(c, E101_EYE_IN, WHITE);
+    });
+  });
+  // the merrowed edge: a light roll of thread just inside a dark line
+  within(c, E101_OUTER, () => shape(c, E101_OUTER, undefined, '#dcdcd6', 2.4));
+  shape(c, E101_OUTER, undefined, INK, 0.9);
 }
 
 // ------------------------------------------------------------------ 3rd Armored
