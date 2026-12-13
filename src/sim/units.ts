@@ -116,12 +116,20 @@ export interface AirState {
   vx: number;
   vy: number;
   vz: number;
-  /** wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts); lift: a Hip flying its own way (airmobile.ts). */
-  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid' | 'lift';
+  /**
+   * wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts);
+   * lift: a Hip flying its own way (airmobile.ts); search: scrambled to a post's grid to look for you (scramble.ts).
+   */
+  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid' | 'lift' | 'search';
   /** A raider's target base centre (raid.ts), and seconds left on its run out. Cleared when the raid ends. */
   raidX?: number;
   raidZ?: number;
   raidOut?: number;
+  /** Scrambled (scramble.ts): the grid it searches, when it stops looking there (set on arriving), and whether it has flown its one search. */
+  searchX?: number;
+  searchZ?: number;
+  lookUntil?: number;
+  searched?: boolean;
   /** Where it waits; set on its first step. */
   homeX?: number;
   homeZ?: number;

@@ -105,6 +105,8 @@ export function createReactions() {
     searches: new Map<number, AreaSearch>(),
     /** When each observation post last sent a grid, by unit id. */
     reportedAt: new Map<number, number>(),
+    /** When a Hind was last scrambled to a grid (scramble.ts). */
+    scrambledAt: -999,
     /** Seconds the enemy has heard each helicopter's radar jammer without a break, by mark id (0 you, 1 the other player). */
     jamHeard: new Map<number, number>(),
     /** When each helicopter's jammer was last located (a grid sent), by mark id. */

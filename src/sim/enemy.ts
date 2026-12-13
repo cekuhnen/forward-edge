@@ -30,11 +30,12 @@
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
 // and an alerted group tracks you twice as fast for a while. Its grid sets the groups near it
 // searching there (react.ts) and calls the battery onto it (artillery.ts), again every few
-// seconds while it keeps you in sight. You are MASKED when no enemy within 6 km has a line of
+// seconds while it keeps you in sight; when the battery can't, a Hind goes to look (scramble.ts). You are MASKED when no enemy within 6 km has a line of
 // sight to you (or ground clutter hides you from it).
 
-import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, searchAround, SPOT_SEARCH } from './react';
-import { callFire, callShell, shellBurst } from './artillery';
+import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
+import { callShell, shellBurst } from './artillery';
+import { answerGrid, searchEyes, searchHeading, type GridAnswer } from './scramble';
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
@@ -504,8 +505,7 @@ function listen(c: Combat, marks: Mark[], world: World, dt: number, realistic: b
     r.jamFixAt.set(m.id, c.time);
     const x = m.h.x + gauss(c.rand) * JAM_FIX_ERROR, z = m.h.z + gauss(c.rand) * JAM_FIX_ERROR;
     const grid: Vec3 = [x, terrainHeight(world, x, z), z];
-    searchAround(c, caller.group, grid);
-    callFire(c, world, caller.id, grid);
+    tellScramble(c, m, answerGrid(c, world, caller, grid));
     // Easy: you are told the first time they have you; Realistic: you find out when the shells come
     if (!realistic && c.time - last > SPOT_SEARCH) {
       const e: EnemyFire = { k: 'alert', text: 'JAMMER LOCATED BY ENEMY' };
@@ -730,8 +730,15 @@ function stepPost(c: Combat, marks: Mark[], world: World, u: Unit, st: ThreatSta
   c.react.reportedAt.set(u.id, c.time);
   const x = by.h.x + gauss(c.rand) * REPORT_ERROR, z = by.h.z + gauss(c.rand) * REPORT_ERROR;
   const grid: Vec3 = [x, terrainHeight(world, x, z), z];
-  searchAround(c, u.group, grid);
-  callFire(c, world, u.id, grid);
+  tellScramble(c, by, answerGrid(c, world, u, grid));
+}
+
+/** A Hind lifting off for your grid shows on the warning receiver: called, so you know. */
+function tellScramble(c: Combat, m: Mark, ans: GridAnswer) {
+  if (ans.by !== 'hind' || !ans.sent) return;
+  const u = ans.hind;
+  const km = Math.hypot(u.x - m.h.x, u.z - m.h.z) / 1000;
+  shoot(c, m, { k: 'alert', text: `HIND LAUNCHED ${clockBearing(m.h, u.x, u.z)} ${km.toFixed(1)} KM` });
 }
 
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
@@ -763,7 +770,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     a.homeZ = u.z;
   }
   // same sight rules as the ground crews, from higher up: low and slow near the ground hides you
-  const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1));
+  // (sent to a grid, it looks hard round it)
+  const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1)) * searchEyes(u, h.x, h.z, SEARCH_RANGE);
   st.seen = !h.crashed && c.los[u.id] && dist < sight && !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
   // our scout helicopter, if it sees it and it is nearer than you, is the prey instead
   let prey: Vec3 = hc, preyV: Vec3 = [h.vx, h.vy, h.vz], preyDist = dist, onScout = false;
@@ -800,7 +808,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   for (const m of marks) {
     if (!m.out) continue;
     const md = len(sub(m.hc, pos));
-    const sees = m.alive && m.los[u.id] && md < Math.min(HIND_SIGHT, m.range * HIND_EYES) && !(m.h.agl < CLUTTER_AGL && md > CLUTTER_RANGE);
+    const sees = m.alive && m.los[u.id] && md < Math.min(HIND_SIGHT, m.range * HIND_EYES) * searchEyes(u, m.h.x, m.h.z, SEARCH_RANGE) && !(m.h.agl < CLUTTER_AGL && md > CLUTTER_RANGE);
     if (sees && (!(st.seen || onScout || onWing) || md * pull(m.h) < (onScout || onWing ? preyDist : preyScore))) {
       prey = m.hc;
       preyV = m.hv;
@@ -821,7 +829,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
     a.modeTime = 0;
-  } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid') && seen && !covered) {
+  } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid' || a.mode === 'search') && seen && !covered) {
     if (a.mode === 'wait' && !other) {
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
@@ -839,9 +847,25 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     a.modeTime = 0;
   }
 
+  // scrambled to a grid: lifting off, flying there, circling; its look over, home
+  const sortie = a.mode === 'search' ? searchHeading(c, u) : null;
+  if (sortie?.done) {
+    a.mode = 'return';
+    a.modeTime = 0;
+  }
+
   let speed = 0;
   let wantY = terrainHeight(world, u.x, u.z) + 15;
-  if (a.mode !== 'wait') {
+  if (a.mode === 'search' && sortie) {
+    if (sortie.fly) {
+      speed = HIND_SPEED;
+      let diff = sortie.heading - u.heading;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
+      const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
+      wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
+    }
+  } else if (a.mode !== 'wait') {
     speed = HIND_SPEED;
     if (a.mode === 'attack' || a.mode === 'return' || a.mode === 'raid') {
       const lead = add(prey, [preyV[0], 0, preyV[2]], preyDist / 400);
