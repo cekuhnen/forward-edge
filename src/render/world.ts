@@ -517,6 +517,8 @@ export class WorldView {
     }
     const up = new THREE.Vector3(0, EYE_HEIGHT, 0).applyQuaternion(cam.quaternion);
     cam.position.set(h.x + up.x, h.y + up.y, h.z + up.z);
+    // its rotor blows up dust near the ground (combatView.ts)
+    this.combat.own = h;
     this.stars.position.copy(cam.position);
   }
 }

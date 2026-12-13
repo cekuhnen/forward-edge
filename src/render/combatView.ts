@@ -14,6 +14,7 @@ import type { Look } from './world';
 import type { World } from '../sim/terrain';
 import { Headlights } from './headlights';
 import { GroundFlashes } from './groundFlash';
+import { RotorWash, type WashSource } from './rotorWash';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -228,6 +229,10 @@ export class CombatView {
   private fallFire!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
+  /** Dust blown up by the rotors of helicopters low over the ground. */
+  private wash: RotorWash;
+  /** Your own helicopter this frame (WorldView.updateCamera sets it): its rotor raises dust too. */
+  own: WashSource & { crashed?: boolean } | null = null;
   /** The ground lit by gunfire, by night. */
   private groundFlash: GroundFlashes;
   /** Rounds, missiles and the ground fight's shots already seen leave the gun (their flash is lit once). */
@@ -271,6 +276,7 @@ export class CombatView {
     this.headlights = new Headlights(world);
     this.headlights.group.visible = false;
     this.group.add(this.headlights.group);
+    this.wash = new RotorWash(this.effects, world);
     this.groundFlash = new GroundFlashes(world);
     this.group.add(this.groundFlash.mesh);
     // a flame: a five-sided cone standing on its base
@@ -459,6 +465,7 @@ export class CombatView {
     this.craters = [];
     this.trail = [];
     this.trailFrom.clear();
+    this.wash.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -830,6 +837,17 @@ export class CombatView {
     }
     this.flamesOuter.end();
     this.flamesCore.end();
+
+    // rotor wash: dust under every helicopter low over the ground, yours too
+    const washers: WashSource[] = [];
+    if (this.own && !this.own.crashed) washers.push(this.own);
+    if (c.wing && c.wing.mode !== 'down' && c.wing.mode !== 'wreck') washers.push({ x: c.wing.x, y: c.wing.y, z: c.wing.z, rotor: 1 });
+    if (scout && scout.mode !== 'down' && scout.mode !== 'wreck') washers.push({ x: scout.x, y: scout.y, z: scout.z, rotor: 1 });
+    const mate = c.coop?.mates[0];
+    if (mate && mate.age < MATE_TIMEOUT && !mate.h.crashed) washers.push({ x: mate.h.x, y: mate.h.y, z: mate.h.z, rotor: mate.rotor });
+    // the enemy's helicopters while flying (one waiting on the ground has its rotors idling)
+    for (const u of c.units) if (u.alive && u.air && u.air.mode !== 'wait') washers.push({ x: u.x, y: u.y, z: u.z, rotor: 1 });
+    this.wash.update(washers, this.look, c.time, dt);
 
     // the ground lit by this frame's gunfire
     if (night) this.groundFlash.draw(c.time);
