@@ -11,10 +11,11 @@ import { searchPoint } from '../sim/react';
 import { paint } from './shapes';
 import { apacheModel, scoutModel, spinRotors, unitModel, WRECK } from './unitModels';
 import type { Look } from './world';
-import type { World } from '../sim/terrain';
+import { onWater, terrainHeight, type World } from '../sim/terrain';
 import { Headlights } from './headlights';
 import { GroundFlashes } from './groundFlash';
 import { RotorWash, type WashSource } from './rotorWash';
+import { Splashes } from './splash';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -89,6 +90,10 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaf
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
 const BLAST_MIN: Partial<Record<BlastKind, number>> = { shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
+/** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
+const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
+/** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
+const DRY_ONLY = new Set<BlastKind>(['dust', 'earth', 'dud', 'pall']);
 /** Kinds that do not burn when destroyed: troops. */
 const NO_FIRE = new Set<UnitKind>(['infantry', 'gi']);
 /** Fire in a wreck: its outer flames and the yellow heart, and as the infrared camera sees it. */
@@ -229,6 +234,11 @@ export class CombatView {
   private fallFire!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
+  /** Water thrown up where strikes land in a river. */
+  private splashes: Splashes;
+  /** Bursts that fell in water: their dust and earth are not drawn. */
+  private wet = new WeakSet<object>();
+  private world?: World;
   /** Dust blown up by the rotors of helicopters low over the ground. */
   private wash: RotorWash;
   /** Your own helicopter this frame (WorldView.updateCamera sets it): its rotor raises dust too. */
@@ -277,6 +287,8 @@ export class CombatView {
     this.headlights.group.visible = false;
     this.group.add(this.headlights.group);
     this.wash = new RotorWash(this.effects, world);
+    this.splashes = new Splashes(this.effects);
+    this.world = world;
     this.groundFlash = new GroundFlashes(world);
     this.group.add(this.groundFlash.mesh);
     // a flame: a five-sided cone standing on its base
@@ -466,6 +478,7 @@ export class CombatView {
     this.trail = [];
     this.trailFrom.clear();
     this.wash.clear();
+    this.splashes.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -669,9 +682,16 @@ export class CombatView {
       // a burst lights the ground round it by night, once as it goes off
       const light = BLAST_LIGHT[b.kind];
       const isNew = fresh(b);
+      // into a river: water thrown up, no dust or earth
+      if (isNew && this.world && (SPLASH_OF[b.kind] !== undefined || DRY_ONLY.has(b.kind)) && onWater(this.world, b.p[0], b.p[2])) {
+        this.wet.add(b);
+        const h = SPLASH_OF[b.kind];
+        if (h) this.splashes.add(b.p[0], terrainHeight(this.world, b.p[0], b.p[2]), b.p[2], h, c.time - b.age);
+      }
+      if (DRY_ONLY.has(b.kind) && this.wet.has(b)) m.visible = false;
       if (light && isNew && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
       // the shell hole smoulders after the burst is gone
-      if (isNew && b.kind === 'shell') {
+      if (isNew && b.kind === 'shell' && !this.wet.has(b)) {
         if (this.craters.length >= MAX_CRATERS) this.craters.shift();
         this.craters.push({ x: b.p[0], y: b.p[1] - 2, z: b.p[2], at: c.time - b.age, seed: Math.abs(b.p[0] * 0.13 + b.p[2] * 0.07) % 1 });
       }
@@ -684,6 +704,7 @@ export class CombatView {
       mat.opacity = s.opacity * (1 - t * t);
     }
     this.blasts.end();
+    this.splashes.update(this.look, c.time, eye);
 
     // wrecks keep smoking: a tall column from each, leaning and spreading with the wind, a
     // landmark from kilometres off; it climbs from the moment the vehicle is hit

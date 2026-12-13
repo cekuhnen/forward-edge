@@ -232,6 +232,22 @@ function inBuilding(b: Building, x: number, z: number): boolean {
 }
 
 /** Height of the hills alone at (x, z), ignoring buildings. Cheap; used for line of sight. */
+/** Open water at (x, z): in a river, not a desert's dry wadi. */
+export function onWater(world: World, x: number, z: number): boolean {
+  for (const r of world.rivers) {
+    if (r.dry) continue;
+    const h = r.width / 2;
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+      if (x < Math.min(ax, bx) - h || x > Math.max(ax, bx) + h || z < Math.min(az, bz) - h || z > Math.max(az, bz) + h) continue;
+      const dx = bx - ax, dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / Math.max(1e-9, dx * dx + dz * dz)));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < h) return true;
+    }
+  }
+  return false;
+}
+
 export function terrainHeight(world: World, x: number, z: number): number {
   if (world.heights) return fieldHeight(world.heights, x, z);
   let h = 0;
