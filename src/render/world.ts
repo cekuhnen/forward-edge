@@ -11,6 +11,7 @@ import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
 import { addBuildings } from './buildingModels';
+import { NightLights } from './nightLights';
 import type { Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
 import { flirAware, GroundLayers, tileGeometry } from './tiles';
@@ -266,6 +267,7 @@ export class WorldView {
   private rugged: boolean;
   private stars = starField();
   private moon = moonSprite();
+  private lights: NightLights;
 
   constructor(world: World) {
     const scene = this.scene;
@@ -364,6 +366,8 @@ export class WorldView {
     }
 
     addBuildings(scene, world);
+    this.lights = new NightLights(world);
+    scene.add(this.lights.group);
     addSceneryMeshes(scene, world, ground);
     ground.build(scene);
     this.combat = new CombatView(scene);
@@ -447,6 +451,8 @@ export class WorldView {
     this.sun.intensity = sun;
     this.sun.color.set(col);
     this.sun.position.copy(look === 'day' ? SUN_DIR : MOON_LIGHT);
+    // lamps and windows by night; the infrared pictures see heat, not light
+    this.lights.group.visible = look === 'night';
     this.background.set(look === 'night' ? NIGHT_SKY : look === 'flir' ? FLIR_SKY : PAL.sky);
     // the haze takes the colour of the sky behind it
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.background);
@@ -468,6 +474,7 @@ export class WorldView {
     if (!s.visible) return;
     const m = s.material as THREE.PointsMaterial;
     m.size = Math.max(1, Math.round(px / 3));
+    this.lights.setPixel(px);
     const moon = this.moon.material;
     if (look === 'goggles') {
       m.color.setRGB(0.55, 1.6, 0.6);
