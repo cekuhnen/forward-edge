@@ -71,6 +71,15 @@ const GLOW_MIN = 0.3;
 const ROCKET_TAIL = 45;
 const ROCKET_TAIL_WIDTH = 0.3;
 const ROCKET_TAIL_MIN = 0.0012;
+/**
+ * Motor smoke by night (Hellfire, Sidewinder, the rockets): a faint moonlit grey line, fainter than
+ * by day (a share of its day opacity), warm just behind the motor where its light still falls on it
+ * (that glow fades over this share of a puff's life).
+ */
+const SMOKE_MOONLIT = new THREE.Color('#5e6576');
+const SMOKE_MOTORLIT = new THREE.Color('#b8743c');
+const SMOKE_NIGHT_FADE = 0.55;
+const SMOKE_MOTORLIT_FOR = 0.12;
 /** A rocket motor's glow, as a share of a Hellfire's: smaller, but a point to follow by night. */
 const ROCKET_GLOW = 0.7;
 /**
@@ -118,7 +127,7 @@ const SMOKE_PUFFS: [number, number, number, number][] = [
   [0.25, 0.7, 0.2, 0.38], [-0.3, 0.65, -0.2, 0.36], [0.05, 0.95, 0, 0.3],
 ];
 
-const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
+const DARK_BY_NIGHT = new Set<BlastKind>(['trail', 'dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
 /**
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
@@ -748,8 +757,8 @@ export class CombatView {
     this.hellGlow.begin();
     this.rocketTails.begin();
     this.rocketGlow.begin();
-    this.rocketTailMat.color.set('#e6e6e0');
-    if (night) this.rocketTailMat.color.multiplyScalar(0.05);
+    this.rocketTailMat.color.set(night ? SMOKE_MOONLIT : '#e6e6e0');
+    this.rocketTailMat.opacity = night ? 0.55 * SMOKE_NIGHT_FADE : 0.55;
     for (const ms of both(c.missiles, gh?.missiles)) {
       const m = ms.kind === 'hellfire' ? this.hellfires.next() : this.missiles.next();
       m.position.set(ms.p[0], ms.p[1], ms.p[2]);
@@ -825,6 +834,11 @@ export class CombatView {
       // by night only fire shows; smoke and dust are faint shapes in the moonlight
       if (this.look === 'night' && DARK_BY_NIGHT.has(b.kind)) mat.color.multiplyScalar(0.05);
       mat.opacity = s.opacity * (1 - t * t);
+      // motor smoke by night: a faint moonlit line, lit warm just behind the motor
+      if (night && b.kind === 'smoke') {
+        mat.color.copy(SMOKE_MOONLIT).lerp(SMOKE_MOTORLIT, Math.max(0, 1 - t / SMOKE_MOTORLIT_FOR));
+        mat.opacity *= SMOKE_NIGHT_FADE;
+      }
     }
     this.blasts.end();
     this.splashes.update(this.look, c.time, eye);
