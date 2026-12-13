@@ -119,6 +119,15 @@ const SMOULDER = new THREE.Color('#5e5850');
 const SMOULDER_NIGHT = new THREE.Color('#0e0c0b');
 /** At most this many shell holes smoke at once (the oldest stop first). */
 const MAX_CRATERS = 60;
+/**
+ * A helicopter falling on fire leaves a trail of smoke: a puff every few metres of its fall, each
+ * hanging this many seconds, spreading to this radius, and at most this many in the sky at once.
+ */
+const TRAIL_STEP = 2.5;
+const TRAIL_LIFE = 9;
+const TRAIL_SPREAD = 7;
+const MAX_TRAIL = 500;
+const TRAIL_DARK = new THREE.Color('#262422');
 /** How each burst lights the ground by night (groundFlash.ts): strength, radius in metres, seconds. */
 const BLAST_LIGHT: Partial<Record<BlastKind, [number, number, number]>> = {
   shell: [1.3, 45, 0.6],
@@ -197,6 +206,8 @@ export class CombatView {
     this.fires.visible = look !== 'day';
     this.fireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
     this.fireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
+    this.fallFireOuter.color.copy(look === 'flir' ? FIRE_HOT : FIRE_OUTER);
+    this.fallFireCore.color.copy(look === 'flir' ? FIRE_HOT : FIRE_CORE);
     this.groundFlash.mesh.visible = look === 'night';
   }
   /** Fires in the wrecks, by night: tongues of flame, the outer ones orange, the hearts yellow. */
@@ -207,6 +218,14 @@ export class CombatView {
   private flamesCore!: Pool<THREE.Mesh>;
   /** Combat time each unit was first seen wrecked, so its smoke climbs from then on. */
   private wreckedAt: number[] = [];
+  /** The smoke trails of helicopters falling on fire: puffs where they were and when. */
+  private trail: { x: number; y: number; z: number; at: number; seed: number }[] = [];
+  /** Where each falling helicopter last left a puff, so the next ones fill the gap evenly. */
+  private trailFrom = new Map<string, [number, number, number]>();
+  /** The fire on a falling helicopter, by day and night. */
+  private fallFireOuter = new THREE.MeshBasicMaterial({ color: FIRE_OUTER, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  private fallFireCore = new THREE.MeshBasicMaterial({ color: FIRE_CORE, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  private fallFire!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
   /** The ground lit by gunfire, by night. */
@@ -262,6 +281,11 @@ export class CombatView {
     this.group.add(this.fires);
     this.flamesOuter = new Pool(this.fires, () => new THREE.Mesh(flameGeo, this.fireOuter));
     this.flamesCore = new Pool(this.fires, () => new THREE.Mesh(flameGeo, this.fireCore));
+    // a falling helicopter's fire: an orange ball with a yellow heart, seen by day too
+    const ballGeo = new THREE.IcosahedronGeometry(1, 1);
+    this.fallFireOuter.userData.glow = this.fallFireCore.userData.glow = true;
+    let core = false;
+    this.fallFire = new Pool(this.group, () => new THREE.Mesh(ballGeo, (core = !core) ? this.fallFireOuter : this.fallFireCore));
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -433,6 +457,8 @@ export class CombatView {
     this.groundFlash.clear();
     this.wreckedAt = [];
     this.craters = [];
+    this.trail = [];
+    this.trailFrom.clear();
   }
 
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
@@ -712,6 +738,62 @@ export class CombatView {
         const mat = puffColour(m, t, SMOULDER, null, SMOULDER_NIGHT, false);
         mat.opacity = 0.65 * fade * (1 - t) ** 0.7;
       }
+    }
+
+    // helicopters falling on fire: a ball of flame on each, and smoke left all down the way it fell
+    const fallers: [string, number, number, number][] = [];
+    for (const u of c.units) if (u.air?.falling) fallers.push([`u${u.id}`, u.x, u.y, u.z]);
+    if (c.wing?.mode === 'down') fallers.push(['wing', c.wing.x, c.wing.y, c.wing.z]);
+    const scout = c.team?.scout;
+    if (scout?.mode === 'down') fallers.push(['scout', scout.x, scout.y, scout.z]);
+    const falling = new Set<string>();
+    this.fallFire.begin();
+    for (const [key, x, y, z] of fallers) {
+      falling.add(key);
+      const from = this.trailFrom.get(key);
+      if (!from) {
+        this.trailFrom.set(key, [x, y, z]);
+        this.trail.push({ x, y, z, at: c.time, seed: Math.random() });
+      } else {
+        // a puff every few metres along the way it came this frame
+        const d = Math.hypot(x - from[0], y - from[1], z - from[2]);
+        const n = Math.min(40, Math.floor(d / TRAIL_STEP));
+        for (let i = 1; i <= n; i++) {
+          const f = (i * TRAIL_STEP) / d;
+          this.trail.push({ x: from[0] + (x - from[0]) * f, y: from[1] + (y - from[1]) * f, z: from[2] + (z - from[2]) * f, at: c.time - dt * (1 - f), seed: Math.random() });
+        }
+        if (n > 0) {
+          const f = (n * TRAIL_STEP) / d;
+          this.trailFrom.set(key, [from[0] + (x - from[0]) * f, from[1] + (y - from[1]) * f, from[2] + (z - from[2]) * f]);
+        }
+      }
+      const flick = 1 + 0.25 * Math.sin(c.time * 37 + x) * Math.sin(c.time * 23 + z);
+      const size = Math.max(2.4, glow(x, y, z) * 1.6) * flick;
+      const outer = this.fallFire.next();
+      outer.position.set(x, y + 1, z);
+      outer.scale.setScalar(size);
+      outer.rotation.set(c.time * 3, c.time * 2, 0);
+      const heart = this.fallFire.next();
+      heart.position.set(x, y + 1, z);
+      heart.scale.setScalar(size * 0.55);
+      if (night) gf.flash(x, y, z, 0.5 * flick, 25, c.time);
+    }
+    this.fallFire.end();
+    for (const key of this.trailFrom.keys()) if (!falling.has(key)) this.trailFrom.delete(key);
+    if (this.trail.length > MAX_TRAIL) this.trail.splice(0, this.trail.length - MAX_TRAIL);
+    this.trail = this.trail.filter((p) => c.time - p.at < TRAIL_LIFE);
+    for (const p of this.trail) {
+      const age = Math.max(0, c.time - p.at);
+      const t = age / TRAIL_LIFE;
+      const m = this.burning.next();
+      // it billows out, rises a little as it cools, and drifts off with the wind
+      m.scale.setScalar(1.2 + TRAIL_SPREAD * Math.sqrt(t) * (0.8 + 0.4 * p.seed));
+      m.position.set(p.x + windX * age * 0.7, p.y + age * 0.8, p.z + windZ * age * 0.7);
+      m.rotation.set(p.seed * 6, p.seed * 3, 0);
+      const mat = puffColour(m, t, TRAIL_DARK, SMOKE_HIGH, SMOKE_NIGHT, false);
+      // fresh smoke right behind the fire glows by night
+      if (this.look !== 'day' && age < 0.4) mat.color.lerp(SMOKE_FIRELIT, 1 - age / 0.4);
+      mat.opacity = (this.look === 'day' ? 0.75 : 0.8) * (1 - t) ** 1.2;
     }
     this.burning.end();
 
