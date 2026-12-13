@@ -1,0 +1,180 @@
+// The war map (PLAN.md 17.5): the sector's zones at a glance, for the war turn and the choice of
+// missions. Who holds each zone (zonemap.ts), its strength in figures, the bases, arrows for the
+// attacks and numbered marks for the missions offered.
+
+import { PAL } from '../render/palette';
+import { shortName } from '../sim/offers';
+import { SECTOR, type World } from '../sim/terrain';
+import type { ZoneLayout, ZoneState } from '../sim/war';
+import type { Gfx } from './gfx';
+import { drawTerrainMap, toScreen, type MapView } from './mapdraw';
+import { drawZones } from './zonemap';
+
+export const WAR_BLUE = '#70b0ff';
+export const WAR_RED = '#ff5050';
+
+/** A map `w` wide at the top left (x, y), its cells square on the 4:3 screen. */
+export function warView(x: number, y: number, w: number): MapView {
+  return { x, y, w, h: Math.round(w / 1.2), cx: 0, cz: 0, scale: SECTOR / w };
+}
+
+export interface WarArrow {
+  from: number;
+  to: number;
+  side: 'us' | 'enemy';
+  /** It got nowhere: drawn short, with a bar across its head. */
+  held?: boolean;
+  /** Next turn's plan: dashed. */
+  planned?: boolean;
+  /** How far drawn, 0 to 1 (the war turn draws them in). */
+  grow?: number;
+}
+
+export interface WarMark {
+  label: string;
+  x: number;
+  z: number;
+  /** The one chosen: bright, and blinking. */
+  on: boolean;
+}
+
+export interface WarMapOptions {
+  clock: number;
+  arrows?: WarArrow[];
+  marks?: WarMark[];
+  /** Zones to name under their figures. */
+  names?: number[];
+  /** A zone to ring (the one a mission is about). */
+  ring?: number | null;
+}
+
+
+/** Strength as shown: whole numbers, at least 1 where there is any. */
+const fig = (n: number) => (n > 0 ? String(Math.max(1, Math.round(n))) : '0');
+
+export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout, zones: ZoneState[], o: WarMapOptions) {
+  drawTerrainMap(g, world, v, PAL.grass, true);
+  drawZones(g, v, { layout, zones });
+  g.frame(v.x - 1, v.y - 1, v.w + 2, v.h + 2, PAL.black);
+  const ctx = g.ctx;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(v.x, v.y, v.w, v.h);
+  ctx.clip();
+  if (o.ring !== undefined && o.ring !== null && Math.floor(o.clock * 3) % 2 === 0) {
+    const zone = layout.zones[o.ring];
+    ctx.beginPath();
+    zone.poly.forEach(([x, z], k) => (k ? ctx.lineTo(...toScreen(v, x, z)) : ctx.moveTo(...toScreen(v, x, z))));
+    ctx.closePath();
+    ctx.strokeStyle = PAL.yellow;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  for (const a of o.arrows ?? []) drawArrow(g, v, layout, a);
+  // each zone's figures at its place: ours blue, theirs red, both where it is contested
+  for (const zone of layout.zones) {
+    const s = zones[zone.id];
+    const [x, y] = toScreen(v, zone.x, zone.z).map(Math.round);
+    const base = zone.kind === 'base';
+    if (base) {
+      g.rect(x - 3, y - 2, 6, 5, PAL.black);
+      g.rect(x - 2, y - 1, 4, 3, s.owner === 'us' ? PAL.white : WAR_RED);
+    }
+    const ty = base ? y + 4 : y - 2;
+    const parts: [string, string][] = s.owner === 'contested' ? [[fig(s.us), WAR_BLUE], [':', PAL.white], [fig(s.enemy), WAR_RED]]
+      : s.owner === 'us' ? [[fig(s.us), WAR_BLUE]] : [[zone.id === layout.hq ? `HQ ${fig(s.enemy)}` : fig(s.enemy), WAR_RED]];
+    const w = parts.reduce((a, [t]) => a + t.length * 4, 0) + 1;
+    g.rect(x - Math.ceil(w / 2) - 1, ty - 1, w + 1, 7, 'rgba(0,0,0,0.65)');
+    let cx = x - Math.ceil(w / 2) + 1;
+    for (const [t, c] of parts) {
+      g.text(t, cx, ty, c, 'small');
+      cx += t.length * 4;
+    }
+    if (o.names?.includes(zone.id)) {
+      const name = shortName(zone.name);
+      // kept inside the map
+      const half = name.length * 2 + 1;
+      const nx = Math.max(v.x + half, Math.min(v.x + v.w - half, x));
+      g.rect(nx - half, ty + 6, half * 2, 7, 'rgba(0,0,0,0.65)');
+      g.text(name, nx, ty + 7, PAL.white, 'small', 'center');
+    }
+  }
+  for (const m of o.marks ?? []) {
+    const [px, py] = toScreen(v, m.x, m.z).map(Math.round);
+    const [x, y] = markAt(v, layout, px, py);
+    if (x !== px || y !== py) g.line(px, py, x, y, PAL.black, 1);
+    const lit = !m.on || Math.floor(o.clock * 3) % 2 === 0;
+    g.rect(x - 4, y - 4, 9, 9, PAL.black);
+    g.rect(x - 3, y - 3, 7, 7, m.on ? (lit ? PAL.yellow : PAL.white) : '#a0a0a0');
+    g.text(m.label, x + 1, y - 2, PAL.black, 'small', 'center');
+  }
+  ctx.restore();
+}
+
+/** Where a mark goes: on its point, or lifted clear when a zone's figures are there. */
+export function markAt(v: MapView, layout: ZoneLayout, px: number, py: number): [number, number] {
+  const near = layout.zones.some((z) => {
+    const [zx, zy] = toScreen(v, z.x, z.z);
+    return Math.abs(zx - px) < 12 && py - zy > -8 && py - zy < 16;
+  });
+  if (!near) return [px, py];
+  // above, or below at the top edge
+  return py - 16 > v.y + 5 ? [px, py - 16] : [px, py + 18];
+}
+
+/** An attack from one zone's place toward another's, or a burst inside a contested zone. */
+function drawArrow(g: Gfx, v: MapView, layout: ZoneLayout, a: WarArrow) {
+  const colour = a.side === 'us' ? WAR_BLUE : WAR_RED;
+  const grow = Math.max(0, Math.min(1, a.grow ?? 1));
+  if (grow <= 0) return;
+  const ctx = g.ctx;
+  const f = layout.zones[a.from], t = layout.zones[a.to];
+  ctx.save();
+  ctx.lineCap = 'round';
+  if (a.from === a.to) {
+    // inside the zone: crossed swords, as it were
+    const [x, y] = toScreen(v, f.x, f.z);
+    const r = 6 * grow;
+    for (const [w, c] of [[2.6, 'rgba(0,0,0,0.7)'], [1.2, colour]] as const) {
+      ctx.strokeStyle = c;
+      ctx.lineWidth = w;
+      ctx.setLineDash(a.planned ? [2, 2] : []);
+      ctx.beginPath();
+      ctx.arc(x, y + 1, r + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+  const [x0, y0] = toScreen(v, f.x, f.z), [x1, y1] = toScreen(v, t.x, t.z);
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  const ux = (x1 - x0) / len, uy = (y1 - y0) / len;
+  // from just off the start's figures to short of the target's (half way when it was held)
+  const s0 = 7, s1 = (a.held ? len * 0.55 : len - 8) * grow + s0 * (1 - grow);
+  const ax = x0 + ux * s0, ay = y0 + uy * s0, bx = x0 + ux * Math.max(s0, s1), by = y0 + uy * Math.max(s0, s1);
+  const head = (w: number) => {
+    ctx.beginPath();
+    if (a.held) {
+      ctx.moveTo(bx - uy * 4, by + ux * 4);
+      ctx.lineTo(bx + uy * 4, by - ux * 4);
+    } else {
+      ctx.moveTo(bx - ux * 5 - uy * 3.5, by - uy * 5 + ux * 3.5);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx - ux * 5 + uy * 3.5, by - uy * 5 - ux * 3.5);
+    }
+    ctx.lineWidth = w;
+    ctx.stroke();
+  };
+  for (const [w, c] of [[3.4, 'rgba(0,0,0,0.7)'], [1.6, colour]] as const) {
+    ctx.strokeStyle = c;
+    ctx.setLineDash(a.planned ? [3, 2] : []);
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (grow >= 1) head(w);
+  }
+  ctx.restore();
+}

@@ -832,23 +832,32 @@ function ambushOn(world: World, route: XZ[], kinds: UnitKind[], group: number, r
   return null;
 }
 
+/** A ground mission asked for by name (offers.ts): the task, and the zone attacked (ours into it, or theirs at our position there). */
+export interface GroundWant {
+  task: 'attack' | 'contact';
+  zone: number;
+}
+
 /**
  * The war's ground mission for this seed, or null for a strike (most missions, and any whose
  * pieces don't fit). `groups` are the sector's enemy groups: the enemy part gets the next id.
+ * `want` asks for one task at one zone (a mission chosen on the war map); null if it doesn't fit.
  */
-export function planGround(world: World, seed: number, groups: UnitGroup[]): GroundPlan | null {
+export function planGround(world: World, seed: number, groups: UnitGroup[], want?: GroundWant): GroundPlan | null {
   const map = world.war;
   if (!map) return null;
   const rand = rng(seed * 43 + 29);
-  if (rand() >= GROUND_SHARE) return null;
+  if (rand() >= GROUND_SHARE && !want) return null;
   let r = rand();
   const first = TASK_ODDS.findIndex(([, p]) => (r -= p) < 0);
-  const order = [...TASK_ODDS.slice(first), ...TASK_ODDS.slice(0, first)].map(([t]) => t);
+  const order = want ? [want.task] : [...TASK_ODDS.slice(first), ...TASK_ODDS.slice(0, first)].map(([t]) => t);
   const callsign = CALLSIGNS[Math.floor(rand() * CALLSIGNS.length)];
   const id = groups.length;
   for (const task of order) {
     const ours = positions(world, map, seed, groups);
-    const plan = task === 'attack' ? planAttack(world, map, id, rand, ours, groups) : task === 'contact' ? planContact(world, map, ours, id, rand) : planEscort(world, map, id, rand, ours);
+    const plan = task === 'attack' ? planAttack(world, map, id, rand, ours, groups, want?.zone)
+      : task === 'contact' ? planContact(world, map, want ? ours.filter((p) => p.zone === want.zone) : ours, id, rand)
+      : planEscort(world, map, id, rand, ours);
     if (plan) return { ...plan, callsign };
   }
   return null;
@@ -857,11 +866,14 @@ export function planGround(world: World, seed: number, groups: UnitGroup[]): Gro
 type Planned = Omit<GroundPlan, 'callsign'>;
 
 /** SUPPORT THE ATTACK: from a zone of ours into the contested zone next to it, nearest home. */
-function planAttack(world: World, map: WarMap, id: number, rand: () => number, ours: Position[], groups: UnitGroup[]): Planned | null {
+function planAttack(world: World, map: WarMap, id: number, rand: () => number, ours: Position[], groups: UnitGroup[], zone?: number): Planned | null {
   const { layout, zones } = map;
   const home = world.home;
-  const targets = layout.zones
-    .filter((z) => zones[z.id].owner === 'contested' && z.id !== layout.hq && z.neighbours.some((n) => zones[n].owner === 'us'))
+  // the zone HQ means to take (offers.ts), contested or the enemy's; or the contested one nearest home
+  const targets = (zone !== undefined
+    ? [layout.zones[zone]].filter((z) => zones[z.id].owner !== 'us')
+    : layout.zones.filter((z) => zones[z.id].owner === 'contested' && z.id !== layout.hq))
+    .filter((z) => z.neighbours.some((n) => zones[n].owner === 'us'))
     .sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
   for (const t of targets) {
     // the place itself may be a hill or a church in the trees: the open ground in its zone nearest it

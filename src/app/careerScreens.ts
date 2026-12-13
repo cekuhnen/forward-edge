@@ -25,6 +25,7 @@ import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
 import { settleWar, warKm, warNews, type Settlement } from '../sim/war';
 import { saveSettings } from './settings';
+import { WarScreen } from './warScreens';
 
 const P = PAPER;
 
@@ -78,6 +79,14 @@ export class SummaryScreen extends Menu {
     else if (code === 'KeyR') this.app.go(new RealityScreen(this.app));
     else if (code === 'KeyK') this.app.go(new KeysScreen(this.app, this));
     else if (code === 'KeyC') this.app.coopRoom();
+    else if (code === 'KeyW' && !this.app.ctx.settings.training) this.toggleWar();
+  }
+
+  /** The war on the zones, or the straight line (PLAN.md 17): each is kept, so the war waits while off. */
+  private toggleWar() {
+    const s = this.app.ctx.settings;
+    s.war = !s.war;
+    saveSettings(s);
   }
 
   protected draw(g: Gfx) {
@@ -109,6 +118,8 @@ export class SummaryScreen extends Menu {
     drawDutyPatch(g, { x: x + 10, y: 60, w: 24, h: 27 }, duty.id);
     g.text(duty.title.replace(':', ''), x + 50, 64, P.blue, 'body');
     g.text(duty.id === 'training' ? 'Practice targets, not scored' : `vs ${LINE_NAMES[app.roster.line].replace('LINE', 'Line').toLowerCase().replace('line', 'Line')} Enemy`, x + 58, 74, P.blue, 'body');
+    // the war on the zones, or the straight line of old; training has neither
+    if (!s.training) button(g, this.hits, { x: 222, y: 60, w: 92, h: 22 }, 'WAR (W)', () => this.toggleWar(), { style: s.war ? 'cyan' : 'grey', sub: s.war ? 'ZONES' : 'STRAIGHT LINE' });
 
     // co-op: fly with a friend; while in a room, who with
     const co = app.coop?.open ? app.coop : null;
@@ -137,7 +148,7 @@ export class SummaryScreen extends Menu {
       g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 177, W - 50, P.ink, PAPER_COLORS);
       g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 179, P.text, 'small', 'right');
     }
-    g.text('D DUTY  S STYLE  R REALITY  K KEYS  C CO-OP  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
+    g.text(`D DUTY  S STYLE  R REALITY  K KEYS  C CO-OP${s.training ? '' : '  W WAR'}  ENTER ORDERS  ESC PILOTS`, W / 2, 192, P.text, 'small', 'center');
   }
 }
 
@@ -391,7 +402,10 @@ export class DebriefScreen extends Menu {
 
   private next() {
     const medals = this.change.medals;
-    this.app.go(medals.length ? new CeremonyScreen(this.app, medals, this.r.training) : new RecordScreen(this.app));
+    const after = () => this.app.go(medals.length ? new CeremonyScreen(this.app, medals, this.r.training) : new RecordScreen(this.app));
+    // the war turn plays out on the war map first
+    if (this.settled) this.app.go(new WarScreen(this.app, this.settled.zones, after));
+    else after();
   }
 
   protected key(code: string) {

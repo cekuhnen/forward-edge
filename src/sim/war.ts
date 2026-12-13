@@ -9,6 +9,14 @@
 // inside it, and the zones next door move up to hold it. The enemy HQ never attacks. The enemy's zones regrow up to what its overall strength allows (front.ts), and
 // shrink towards it when that falls; ours regrow up to a garrison.
 //
+// The war turn (PLAN.md 17.5): only zones linked to their side's rear get that supply (ours to
+// the home base, the enemy's to the north edge, through zones it holds or fights for). A
+// cut-off pocket loses 1 a turn and gives up at 0. Supply trucks destroyed starve the enemy's
+// front. At the end of each turn both sides plan: the enemy masses at the border where its odds
+// are best, HQ at the zone it means to take next (2 more strength each). A strike that hits the
+// massing zone hard enough breaks the attack up before it goes in. Their HQ, once it is all they
+// have left, is under siege and loses 1 a turn.
+//
 // The layout comes from the terrain, on its own random stream, so a sector always has the same
 // zones. Pure: no three.js, no DOM.
 
@@ -54,6 +62,18 @@ export interface ZoneState {
   enemy: number;
 }
 
+/** An attack one side means to make next turn: massed in `from`, going into `to` (the same zone when it fights inside a contested one). */
+export interface Thrust {
+  from: number;
+  to: number;
+}
+
+/** What each side means to do next turn, chosen at the end of the last (planWar). */
+export interface WarPlan {
+  enemy: Thrust | null;
+  ours: Thrust | null;
+}
+
 /** A pilot's war in a region, as saved. */
 export interface War {
   /** The layout it was made for (`ZoneLayout.key`); another layout (the terrain changed) starts again from the front. */
@@ -61,12 +81,16 @@ export interface War {
   zones: ZoneState[];
   /** Times the front has collapsed. */
   collapsed?: number;
+  /** The plans for the next turn, their massing already in the zones' strength. Missing in older saves: made on first use (ensurePlan). */
+  plan?: WarPlan;
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
 export interface WarMap {
   layout: ZoneLayout;
   zones: ZoneState[];
+  /** Next turn's plans: the enemy's massing zone and HQ's target get the first groups (units.ts). */
+  plan?: WarPlan;
 }
 
 export const MIN_ZONES = 12;
@@ -96,6 +120,16 @@ export const TAKE = 1.5;
 export const CONTEST = 1.2;
 /** A column that dug in (digin.ts) adds this much enemy strength to its zone. */
 export const DUG_IN = 2;
+/** A side massing for an attack adds this much to the zone it attacks from. */
+export const MASS = 2;
+/** Hits on the enemy's massing zone that break its attack up (the massing goes too), in strength: the primary, or six kill points. */
+export const SPOIL_HIT = 2;
+/** A pocket that gives up: the other side moves in this strong. */
+export const POCKET_HOLD = 2;
+/** Each supply truck destroyed keeps one enemy zone, the front first, from growing back this turn. */
+export const INTERDICT = 1;
+/** Their HQ, the last of their ground, loses this much a turn. */
+export const SIEGE = 1;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
 const CONTESTED_BAND = 5000;
 
@@ -392,7 +426,7 @@ export function applyWar(world: World, war: War | null) {
     world.war = undefined;
     return;
   }
-  world.war = { layout, zones: war.zones };
+  world.war = { layout, zones: war.zones, plan: war.plan };
   world.front = undefined;
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
@@ -452,6 +486,28 @@ export interface Settlement {
   won: boolean;
   /** Both forward bases' zones fell to the enemy: HQ pulls the line back to the start. */
   collapsed: boolean;
+  /** The attacks across the borders, for the war map's arrows; a planned one that got nowhere is `held`. */
+  moves: Move[];
+  /** The enemy's planned attack was broken up before it went in (its zone hit hard enough): the zone it was aimed at. */
+  spoiled: string | null;
+  /** Pockets that gave up, and which side gave them up. */
+  surrendered: { name: string; side: 'us' | 'enemy' }[];
+  /** Zones cut off from their side's rear after the attacks: they lose strength each turn. */
+  cut: { name: string; side: 'us' | 'enemy' }[];
+  /** Enemy zones that got no supply because trucks were destroyed. */
+  interdicted: number;
+  /** The zones at each step of the turn, for the war map: before, after the mission, after the attacks, after supply, with next turn's massing. */
+  frames: { start: ZoneState[]; mission: ZoneState[]; attacks: ZoneState[]; supply: ZoneState[]; plans: ZoneState[] };
+  /** The plans for next turn (also on the war). */
+  plan: WarPlan;
+}
+
+/** An attack across a border, or inside a contested zone (from === to). */
+export interface Move extends Thrust {
+  side: 'us' | 'enemy';
+  result: 'taken' | 'contested' | 'held';
+  /** The side's planned attack (its massing). */
+  planned: boolean;
 }
 
 const tenth = (n: number) => Math.round(n * 10) / 10;
@@ -459,7 +515,10 @@ const tenth = (n: number) => Math.round(n * 10) / 10;
 /** Settle the borders after a mission. Changes the war; a won region or a collapse starts it again. */
 export function settleWar(world: World, war: War, b: Battle): Settlement {
   const layout = zoneLayout(world);
+  // the plans made last turn (none in an older save: nothing massed this time)
+  const plan: WarPlan = war.plan ?? { enemy: null, ours: null };
   const zs = war.zones;
+  const start = snapshot(zs);
   const at = (x: number, z: number) => zoneAt(layout, x, z);
   const hitEnemy = zs.map(() => 0), hitUs = zs.map(() => 0);
   for (const k of b.kills) hitEnemy[at(k.x, k.z)] += (KILL_VALUE[k.kind] ?? 1) / POINTS_PER_STRENGTH;
@@ -494,13 +553,41 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     if (s.owner === 'us') s.owner = 'contested';
   }
 
+  // hit hard enough, the zone the enemy massed in calls its attack off: the massing goes as well
+  let spoiled: string | null = null;
+  if (plan.enemy && hitEnemy[plan.enemy.from] >= SPOIL_HIT && zs[plan.enemy.from].owner !== 'us') {
+    const s = zs[plan.enemy.from];
+    s.enemy = tenth(Math.max(0, s.enemy - MASS));
+    spoiled = layout.zones[plan.enemy.to].name;
+  }
+
   const before = zs.map((s) => ({ ...s }));
-  const out: Settlement = { taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false };
+  const out: Settlement = {
+    taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
+    moves: [], spoiled, surrendered: [], cut: [], interdicted: 0,
+    frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
+  };
   // the bases' zones are told as the bases, below
   const note = (list: string[], i: number) => layout.zones[i].kind !== 'base' && list.push(layout.zones[i].name);
   // the strongest zone next door on a side; the enemy HQ holds its own ground but sends nobody
-  const strongest = (i: number, side: Owner) =>
-    Math.max(0, ...layout.zones[i].neighbours.filter((n) => before[n].owner === side && n !== layout.hq).map((n) => (side === 'us' ? before[n].us : before[n].enemy)));
+  const strongestZone = (i: number, side: Owner): number | null => {
+    let best: number | null = null;
+    for (const n of layout.zones[i].neighbours) {
+      if (before[n].owner !== side || n === layout.hq) continue;
+      if (best === null || power(before[n], side) > power(before[best], side)) best = n;
+    }
+    return best;
+  };
+  const strongest = (i: number, side: Owner) => {
+    const n = strongestZone(i, side);
+    return n === null ? 0 : Math.max(0, power(before[n], side));
+  };
+  const planned = (side: 'us' | 'enemy', from: number, to: number) => {
+    const t = side === 'us' ? plan.ours : plan.enemy;
+    return !!t && t.to === to && (t.from === from || t.from === to);
+  };
+  const move = (side: 'us' | 'enemy', from: number | null, to: number, result: Move['result']) =>
+    out.moves.push({ side, from: from ?? to, to, result, planned: planned(side, from ?? to, to) });
   zs.forEach((s, i) => {
     if (i === layout.home) return;
     const was = before[i];
@@ -510,9 +597,11 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       if (a >= TAKE * was.enemy) {
         Object.assign(s, { owner: 'us', us: a, enemy: 0 });
         note(out.taken, i);
+        move('us', strongestZone(i, 'us'), i, 'taken');
       } else if (a >= CONTEST * was.enemy) {
         Object.assign(s, { owner: 'contested', us: a });
         note(out.contested, i);
+        move('us', strongestZone(i, 'us'), i, 'contested');
       }
     } else if (was.owner === 'us') {
       const e = strongest(i, 'enemy');
@@ -520,27 +609,101 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       if (e >= TAKE * was.us) {
         Object.assign(s, { owner: 'enemy', us: 0, enemy: e });
         note(out.lost, i);
+        move('enemy', strongestZone(i, 'enemy'), i, 'taken');
       } else if (e >= CONTEST * was.us) {
         Object.assign(s, { owner: 'contested', enemy: e });
         note(out.contested, i);
+        move('enemy', strongestZone(i, 'enemy'), i, 'contested');
       }
     } else if (was.us > 0 && was.us >= TAKE * was.enemy) {
       // won inside: the troops next door move up to hold it
       Object.assign(s, { owner: 'us', us: Math.max(was.us, strongest(i, 'us')), enemy: 0 });
       note(out.taken, i);
+      move('us', i, i, 'taken');
     } else if (was.enemy > 0 && was.enemy >= TAKE * was.us) {
       Object.assign(s, { owner: 'enemy', us: 0, enemy: Math.max(was.enemy, strongest(i, 'enemy')) });
       note(out.lost, i);
+      move('enemy', i, i, 'taken');
     }
   });
+  // the planned attacks that got nowhere: held (or broken up before they went in)
+  for (const side of ['us', 'enemy'] as const) {
+    const t = side === 'us' ? plan.ours : plan.enemy;
+    if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true });
+  }
+  out.frames.attacks = snapshot(zs);
 
-  // between missions: zones not fought over this time regrow; the enemy's shrink to what it can hold
+  // between missions, supply: zones linked to their side's rear and not fought over regrow, the
+  // enemy's towards what it can hold (and down to it), less what the trucks destroyed would have
+  // brought; a pocket cut off loses 1, and at 0 gives up
   const cap = Math.min(ZONE_MAX, Math.ceil(b.strength / 10));
-  zs.forEach((s, i) => {
-    if (s.owner !== before[i].owner || hitEnemy[i] > 0 || hitUs[i] > 0) return;
-    if (s.owner === 'us') s.us = Math.min(GARRISON, s.us + 1);
-    else if (s.owner === 'enemy' && i !== layout.hq) s.enemy = s.enemy < cap ? Math.min(cap, s.enemy + 1) : Math.max(cap, s.enemy - 1);
-  });
+  const fed = { us: supplied(layout, zs, 'us'), enemy: supplied(layout, zs, 'enemy') };
+  let trucks = Math.floor(b.kills.filter((k) => k.kind === 'truck' && zs[at(k.x, k.z)].owner !== 'us').length * INTERDICT);
+  // the enemy feeds its front first
+  const order = layout.zones.map((z) => z.id).sort((a, c) => frontRank(layout, zs, a) - frontRank(layout, zs, c));
+  // their HQ with no other ground left is under siege (a mountain HQ no mission can reach still falls)
+  const besieged = zs.every((z, j) => j === layout.hq || z.owner === 'us');
+  for (const i of order) {
+    const s = zs[i];
+    const quiet = s.owner === before[i].owner && hitEnemy[i] === 0 && hitUs[i] === 0;
+    if (s.owner === 'us' && i !== layout.home) {
+      if (!fed.us[i]) {
+        s.us = tenth(Math.max(0, s.us - 1));
+        if (s.us > 0) out.cut.push({ name: layout.zones[i].name, side: 'us' });
+        else {
+          Object.assign(s, { owner: 'enemy', us: 0, enemy: POCKET_HOLD });
+          out.surrendered.push({ name: layout.zones[i].name, side: 'us' });
+          note(out.lost, i);
+        }
+      } else if (quiet) s.us = Math.min(GARRISON, s.us + 1);
+    } else if (s.owner === 'us' && quiet) s.us = Math.min(GARRISON, s.us + 1);
+    else if (s.owner === 'contested') {
+      // a fight cut off from one side's rear: that side withers in it (their HQ, alone, is under siege)
+      const name = layout.zones[i].name;
+      if (i === layout.hq ? besieged : !fed.enemy[i]) {
+        s.enemy = tenth(Math.max(0, s.enemy - (i === layout.hq ? SIEGE : 1)));
+        if (s.enemy > 0) out.cut.push({ name, side: 'enemy' });
+        else {
+          Object.assign(s, { owner: 'us', us: Math.max(s.us, POCKET_HOLD), enemy: 0 });
+          out.surrendered.push({ name, side: 'enemy' });
+          note(out.taken, i);
+        }
+      } else if (!fed.us[i]) {
+        s.us = tenth(Math.max(0, s.us - 1));
+        if (s.us > 0) out.cut.push({ name, side: 'us' });
+        else {
+          Object.assign(s, { owner: 'enemy', us: 0, enemy: Math.max(s.enemy, POCKET_HOLD) });
+          out.surrendered.push({ name, side: 'us' });
+          note(out.lost, i);
+        }
+      }
+    } else if (s.owner === 'enemy' && i === layout.hq) {
+      if (besieged) {
+        s.enemy = tenth(Math.max(0, s.enemy - SIEGE));
+        if (s.enemy > 0) out.cut.push({ name: layout.zones[i].name, side: 'enemy' });
+        else {
+          Object.assign(s, { owner: 'us', us: POCKET_HOLD, enemy: 0 });
+          out.surrendered.push({ name: layout.zones[i].name, side: 'enemy' });
+        }
+      }
+    } else if (s.owner === 'enemy') {
+      if (!fed.enemy[i]) {
+        s.enemy = tenth(Math.max(0, s.enemy - 1));
+        if (s.enemy > 0) out.cut.push({ name: layout.zones[i].name, side: 'enemy' });
+        else {
+          Object.assign(s, { owner: 'us', us: POCKET_HOLD, enemy: 0 });
+          out.surrendered.push({ name: layout.zones[i].name, side: 'enemy' });
+          note(out.taken, i);
+        }
+      } else if (quiet) {
+        if (s.enemy < cap && trucks > 0) {
+          trucks--;
+          out.interdicted++;
+        } else s.enemy = s.enemy < cap ? Math.min(cap, s.enemy + 1) : Math.max(cap, s.enemy - 1);
+      }
+    }
+  }
+  out.frames.supply = snapshot(zs);
 
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => {
@@ -555,7 +718,102 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     war.zones = newWar(world, 0).zones;
     if (out.collapsed) war.collapsed = (war.collapsed ?? 0) + 1;
   }
+  // and both sides plan the next turn
+  war.plan = undefined;
+  out.plan = ensurePlan(world, war);
+  out.frames.plans = snapshot(war.zones);
   return out;
+}
+
+const snapshot = (zs: ZoneState[]): ZoneState[] => zs.map((s) => ({ ...s }));
+
+/** A side's strength in a zone. */
+const power = (s: ZoneState, side: Owner) => (side === 'us' ? s.us : s.enemy);
+
+/** Where a zone stands from the front, for who gets fed first: 0 contested or on the border, 1 behind. */
+function frontRank(layout: ZoneLayout, zs: ZoneState[], i: number): number {
+  if (zs[i].owner === 'contested') return 0;
+  return layout.zones[i].neighbours.some((n) => zs[n].owner !== zs[i].owner) ? 0 : 1;
+}
+
+/** The zones on the sector's north edge: the enemy's rear. */
+export function enemyRear(layout: ZoneLayout): number[] {
+  return layout.zones.filter((z) => z.poly.some(([, pz]) => pz <= -HALF + 1)).map((z) => z.id);
+}
+
+/**
+ * Which zones a side can supply: those linked to its rear (ours the home base, the enemy's the
+ * north edge) through zones it holds or is fighting for.
+ */
+export function supplied(layout: ZoneLayout, zs: ZoneState[], side: 'us' | 'enemy'): boolean[] {
+  const pass = (i: number) => zs[i].owner === side || zs[i].owner === 'contested';
+  const out = zs.map(() => false);
+  const queue = (side === 'us' ? [layout.home] : enemyRear(layout)).filter(pass);
+  for (const i of queue) out[i] = true;
+  while (queue.length) {
+    const i = queue.shift()!;
+    for (const n of layout.zones[i].neighbours) {
+      if (out[n] || !pass(n)) continue;
+      out[n] = true;
+      queue.push(n);
+    }
+  }
+  return out;
+}
+
+/**
+ * Next turn's attacks: each side where its odds are best. The enemy from a zone it holds (never
+ * its HQ) into one of ours or a contested one (inside it); we into an enemy zone (the HQ too) or
+ * a contested one, away from the enemy's when we can (HQ holds there, and attacks elsewhere).
+ * Massing takes supply: never from a zone cut off from its side's rear, nor in their HQ under
+ * siege. Ties go to a forward base for the enemy, and the zone nearest home for both.
+ */
+export function planWar(layout: ZoneLayout, zs: ZoneState[]): WarPlan {
+  const fedUs = supplied(layout, zs, 'us'), fedThem = supplied(layout, zs, 'enemy');
+  const siege = zs.every((z, j) => j === layout.hq || z.owner === 'us');
+  const fedEnemy = (i: number) => fedThem[i] && !siege;
+  const home = layout.zones[layout.home];
+  const far = (i: number) => Math.hypot(layout.zones[i].x - home.x, layout.zones[i].z - home.z);
+  const best = (list: (Thrust & { odds: number; base: boolean })[]): Thrust | null => {
+    list.sort((a, b) => b.odds - a.odds || Number(b.base) - Number(a.base) || far(a.to) - far(b.to));
+    return list.length ? { from: list[0].from, to: list[0].to } : null;
+  };
+  const theirs: (Thrust & { odds: number; base: boolean })[] = [];
+  const ours: (Thrust & { odds: number; base: boolean })[] = [];
+  for (const z of layout.zones) {
+    const s = zs[z.id];
+    const base = layout.forward.includes(z.id);
+    if (s.owner === 'contested') {
+      if (s.enemy > 0 && fedEnemy(z.id)) theirs.push({ from: z.id, to: z.id, odds: (s.enemy + MASS) / Math.max(0.5, s.us), base });
+      if (s.us > 0 && fedUs[z.id]) ours.push({ from: z.id, to: z.id, odds: (s.us + MASS) / Math.max(0.5, s.enemy), base });
+      continue;
+    }
+    for (const n of z.neighbours) {
+      const t = zs[n];
+      if (s.owner === 'enemy' && z.id !== layout.hq && fedEnemy(z.id) && t.owner === 'us' && n !== layout.home)
+        theirs.push({ from: z.id, to: n, odds: (s.enemy + MASS) / Math.max(0.5, t.us), base: layout.forward.includes(n) });
+      if (s.owner === 'us' && fedUs[z.id] && t.owner === 'enemy') ours.push({ from: z.id, to: n, odds: (s.us + MASS) / Math.max(0.5, t.enemy), base: false });
+    }
+  }
+  const enemy = best(theirs);
+  const away = enemy ? ours.filter((t) => t.to !== enemy.to && t.to !== enemy.from && t.from !== enemy.to) : ours;
+  return { enemy, ours: best(away.length ? away : ours) };
+}
+
+/** The war's plans for next turn, made (and their massing added) if it has none yet. */
+export function ensurePlan(world: World, war: War): WarPlan {
+  if (war.plan) return war.plan;
+  const plan = planWar(zoneLayout(world), war.zones);
+  if (plan.enemy) {
+    const s = war.zones[plan.enemy.from];
+    s.enemy = Math.min(ZONE_MAX, s.enemy + MASS);
+  }
+  if (plan.ours) {
+    const s = war.zones[plan.ours.from];
+    s.us = Math.min(ZONE_MAX, s.us + MASS);
+  }
+  war.plan = plan;
+  return plan;
 }
 
 /** Zones held, contested and the total, for the orders. */
@@ -563,15 +821,22 @@ export function warCount(war: War): { ours: number; contested: number; all: numb
   return { ours: war.zones.filter((z) => z.owner === 'us').length, contested: war.zones.filter((z) => z.owner === 'contested').length, all: war.zones.length };
 }
 
+/** What the debrief says about the turn: the lists, and the war turn's news where there is any. */
+export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'basesLost' | 'basesAttacked' | 'basesRetaken' | 'won' | 'collapsed'>
+  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted'>>;
+
 /** The debrief's lines on the zones. */
-export function warNews(s: Settlement): string[] {
+export function warNews(s: WarNewsOf): string[] {
   const list = (names: string[]) => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   const out: string[] = [];
   if (s.won) return ['The enemy HQ has {green:fallen}. The region is won.'];
+  if (s.spoiled) out.push(`Their attack on {blue:${s.spoiled}} was {green:broken up}.`);
+  for (const p of s.surrendered ?? []) out.push(p.side === 'enemy' ? `Cut off, {green:${p.name}} has given up.` : `Cut off, {red:${p.name}} has given up.`);
   if (s.taken.length) out.push(`We have taken {green:${list(s.taken)}}.`);
   if (s.contested.length) out.push(`{blue:${list(s.contested)}} ${s.contested.length > 1 ? 'are' : 'is'} contested.`);
   if (s.lost.length) out.push(`The enemy has taken {red:${list(s.lost)}}.`);
   if (!out.length) out.push('The front has {blue:held} where it was.');
+  if (s.interdicted) out.push(`Short of trucks, {green:${s.interdicted}} of their zones got no supply.`);
   for (const b of s.basesLost) out.push(`{red:${b}} is overrun.`);
   for (const b of s.basesAttacked) out.push(`{red:${b}} is under attack: no landing there.`);
   for (const b of s.basesRetaken) out.push(`{green:${b}} is ours again.`);

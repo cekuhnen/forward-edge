@@ -11,7 +11,10 @@ import { WorldView } from '../render/world';
 import { loadRoster, saveRoster, type Roster } from '../save/roster';
 import { DEFAULT_KIOWA, DEFAULT_LOADOUT, type KiowaLoadout, type Loadout } from '../sim/loadout';
 import { KiowaArmingScreen } from './kiowaArming';
-import type { Mission } from '../sim/mission';
+import type { Mission, MissionOptions } from '../sim/mission';
+import type { UnitGroup } from '../sim/units';
+import { warOffers } from '../sim/offers';
+import { ChoiceScreen } from './warScreens';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
@@ -19,7 +22,7 @@ import type { PadMode } from './gamepad';
 import { hush } from './voice';
 import { KeysScreen } from './keysScreen';
 import { applyFront, frontStrength, newFront, type Front } from '../sim/front';
-import { applyWar, newWar, warFits, type War } from '../sim/war';
+import { applyWar, ensurePlan, newWar, warFits, type War } from '../sim/war';
 import { drawPadPointer } from '../ui/widgets';
 import { H, W } from '../ui/gfx';
 import { drawTurnCard, needsTurn, touchOnly } from './orientation';
@@ -137,16 +140,21 @@ export class App {
     return ((p.fronts ??= {})[regionFor(s)] ??= newFront());
   }
 
-  /** The pilot's war in the region flown now (war.ts); null in training. Made from the front on first use, and again when the zones changed (another terrain). */
+  /**
+   * The pilot's war in the region flown now (war.ts); null in training or with the war set off.
+   * Made from the front on first use, and again when the zones changed (another terrain); its
+   * plans for the next turn made when it has none.
+   */
   get war(): War | null {
     const p = this.pilot;
     const f = this.front;
-    if (!p || !f) return null;
+    if (!p || !f || !this.ctx.settings.war) return null;
     const wars = (p.wars ??= {});
     const id = regionFor(this.ctx.settings);
-    const w = wars[id];
-    if (warFits(this.ctx.world, w)) return w;
-    return (wars[id] = newWar(this.ctx.world, f.km));
+    let w = wars[id];
+    if (!warFits(this.ctx.world, w)) w = wars[id] = newWar(this.ctx.world, f.km);
+    ensurePlan(this.ctx.world, w);
+    return w;
   }
 
   /** The flight in progress, for the browser console. */
@@ -181,7 +189,7 @@ export class App {
   briefing() {
     this.go(new BriefingScreen(this));
   }
-  /** Orders for a fresh mission, then the briefing. */
+  /** A fresh mission: with the war, HQ offers three on the war map (offers.ts); otherwise straight to the orders. */
   newMission() {
     const co = this.coop?.open ? this.coop : null;
     // in co-op the lead chooses: the wingman waits in the room for the orders
@@ -194,9 +202,20 @@ export class App {
     applyFront(this.ctx.world, frontKm, strength);
     applyWar(this.ctx.world, war);
     const groups = createCombat(this.ctx.world, seed).groups;
-    this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: this.ctx.settings.timeOfDay, weather: this.ctx.settings.weather });
+    const offers = war ? warOffers(this.ctx.world, seed, groups) : [];
+    if (war && offers.length) return this.go(new ChoiceScreen(this, { seed, groups, offers }, war));
+    this.orders(seed, groups);
+  }
+
+  /** The orders for a seed, aimed at the mission chosen on the war map if one was; then the briefing. */
+  orders(seed: number, groups: UnitGroup[], aim?: MissionOptions['aim']) {
+    const co = this.coop?.open && this.coop.state === 'ready' ? this.coop : null;
     const s = this.ctx.settings;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null });
+    this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: s.timeOfDay, weather: s.weather, aim });
+    const war = this.war;
+    const frontKm = this.front?.km ?? null;
+    const strength = this.front ? frontStrength(this.front) : null;
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null });
     this.briefing();
   }
 
@@ -230,7 +249,7 @@ export class App {
     }
     applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
     // an older lead sends no zones: the straight line then
-    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war } : null);
+    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined } : null);
     this.mission = m.mission;
     this.briefing();
   }

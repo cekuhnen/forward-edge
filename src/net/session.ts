@@ -11,7 +11,7 @@ import type { Mission } from '../sim/mission';
 import type { FrameId } from '../sim/airframe';
 import type { RegionId } from '../sim/region';
 import type { TerrainKind } from '../sim/terrain';
-import type { ZoneState } from '../sim/war';
+import type { WarPlan, ZoneState } from '../sim/war';
 import { isFlightMsg, type FlightMsg } from './coopFlight';
 import { joinRoom, openRoom, type Link, type Room } from './transport';
 
@@ -36,6 +36,8 @@ export interface MissionMsg {
   strength?: number | null;
   /** The host's zones there (war.ts), so both have the same front. Missing from older hosts. */
   war?: ZoneState[] | null;
+  /** The host's war plans (war.ts): the first groups stand where they point. Missing from older hosts. */
+  plan?: WarPlan | null;
 }
 
 export type LobbyMsg =

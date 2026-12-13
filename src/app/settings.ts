@@ -29,6 +29,8 @@ export interface Settings extends FlightSettings {
   training: boolean;
   /** The enemy pops smoke, scatters to cover and searches toward you when hit (reality page). */
   enemyReactions: boolean;
+  /** Careers fight the war on the zones (war.ts, PLAN.md 17); off, the straight line of front.ts. */
+  war: boolean;
   /** Flight keys moved from their defaults (keybinds.ts). */
   keys: Bindings;
   /** Mouse flying: a click on the view captures the mouse, which then moves the cyclic. */
@@ -53,7 +55,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, voice: false, wingman: false, support: 'none', keys: {}, mouseFlight: false, mouseInvert: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', enemyReactions: true, war: true, voice: false, wingman: false, support: 'none', keys: {}, mouseFlight: false, mouseInvert: false, training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

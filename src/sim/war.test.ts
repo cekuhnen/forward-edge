@@ -4,8 +4,8 @@ import { setRegion } from './region';
 import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
-  applyWar, enemySide, frontZones, GARRISON, MAX_ZONES, MIN_ZONES, newWar, settleWar, warFits, warKm, warNews, zoneAt, zoneLayout, ZONE_MAX,
-  type Battle, type War,
+  applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
+  supplied, warFits, warKm, warNews, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
 } from './war';
 
 let world: World;
@@ -17,6 +17,12 @@ beforeAll(() => {
 const quiet = (over: Partial<Battle> = {}): Battle => ({ kills: [], losses: [], objectives: [], strength: 70, ...over });
 /** n tanks destroyed at a zone's place. */
 const tanksAt = (id: number, n: number) => Array.from({ length: n }, () => ({ kind: 'tank' as const, x: zoneLayout(world).zones[id].x, z: zoneLayout(world).zones[id].z }));
+/** A new war as it stands after a reset: next turn's plans made and massed. */
+const fresh = (): War => {
+  const w = newWar(world, 0);
+  ensurePlan(world, w);
+  return w;
+};
 const area = (poly: [number, number][]) => Math.abs(poly.reduce((a, [x, z], i) => a + x * poly[(i + 1) % poly.length][1] - poly[(i + 1) % poly.length][0] * z, 0)) / 2;
 
 describe('zones', () => {
@@ -195,7 +201,7 @@ describe('the war on the zones', () => {
     war.zones[L.hq].enemy = 3;
     const s = settleWar(world, war, quiet({ kills: tanksAt(L.hq, 3) }));
     expect(s.won).toBe(true);
-    expect(war.zones).toEqual(newWar(world, 0).zones);
+    expect(war.zones).toEqual(fresh().zones);
     expect(warNews(s)[0]).toMatch(/region is won/);
   });
 
@@ -210,7 +216,7 @@ describe('the war on the zones', () => {
     expect(s.collapsed).toBe(true);
     expect(s.basesLost.length).toBe(2);
     expect(war.collapsed).toBe(1);
-    expect(war.zones).toEqual(newWar(world, 0).zones);
+    expect(war.zones).toEqual(fresh().zones);
     expect(warNews(s).join(' ')).toMatch(/collapsed/);
   });
 
@@ -231,5 +237,164 @@ describe('the war on the zones', () => {
     expect(warNews({ taken: ['ALTDORF', 'HILL 412'], lost: [], contested: ['CROSSROADS'], basesLost: [], basesAttacked: ['FORWARD BASE BRAVO'], basesRetaken: [], won: false, collapsed: false }))
       .toEqual(['We have taken {green:ALTDORF and HILL 412}.', '{blue:CROSSROADS} is contested.', '{red:FORWARD BASE BRAVO} is under attack: no landing there.']);
     expect(warNews({ taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false })[0]).toMatch(/held/);
+  });
+});
+
+describe('the war turn', () => {
+  /** Every zone one side's at `n`, but home ours, and the forward bases contested (so the front does not collapse). */
+  const board = (owner: 'us' | 'enemy', n: number): War => {
+    const L = zoneLayout(world);
+    const zones: ZoneState[] = L.zones.map(() => (owner === 'us' ? { owner, us: n, enemy: 0 } : { owner, us: 0, enemy: n }));
+    zones[L.home] = { owner: 'us', us: n, enemy: 0 };
+    if (owner === 'enemy') for (const f of L.forward) zones[f] = { owner: 'contested', us: n, enemy: n };
+    return { key: L.key, zones };
+  };
+
+  it('feeds zones linked to their rear: ours to home, the enemy\'s to the north edge', () => {
+    const L = zoneLayout(world);
+    const war = newWar(world, 0);
+    const us = supplied(L, war.zones, 'us'), them = supplied(L, war.zones, 'enemy');
+    war.zones.forEach((z, i) => {
+      if (z.owner === 'us') expect(us[i]).toBe(true);
+      if (z.owner === 'enemy') expect(them[i]).toBe(true);
+    });
+    expect(enemyRear(L)).toContain(L.hq);
+    // a zone of ours with only the enemy round it is cut off
+    const deep = L.zones.find((z) => z.id !== L.home && !z.neighbours.includes(L.home))!;
+    const cut = board('enemy', 1);
+    cut.zones[deep.id] = { owner: 'us', us: 3, enemy: 0 };
+    expect(supplied(L, cut.zones, 'us')[deep.id]).toBe(false);
+  });
+
+  it('a pocket loses 1 a turn and gives up at 0, on either side', () => {
+    const L = zoneLayout(world);
+    // ours: one zone among the enemy's, as strong as they are, so nobody attacks
+    const deep = L.zones.find((z) => z.id !== L.home && z.id !== L.hq && !L.forward.includes(z.id) && ![L.home, ...L.forward].some((n) => z.neighbours.includes(n)))!;
+    const war = board('enemy', 2);
+    war.zones[deep.id] = { owner: 'us', us: 2, enemy: 0 };
+    // (after supply, before next turn's massing)
+    const a = settleWar(world, war, quiet({ strength: 20 }));
+    expect(a.frames.supply[deep.id].us).toBe(1);
+    expect(a.cut).toContainEqual({ name: deep.name, side: 'us' });
+    const last = board('enemy', 1);
+    last.zones[deep.id] = { owner: 'us', us: 1, enemy: 0 };
+    const b = settleWar(world, last, quiet({ strength: 10 }));
+    expect(b.frames.supply[deep.id]).toEqual({ owner: 'enemy', us: 0, enemy: POCKET_HOLD });
+    expect(b.surrendered).toContainEqual({ name: deep.name, side: 'us' });
+    // the enemy's: one zone away from the north edge among ours
+    const rear = new Set(enemyRear(L));
+    const pocket = L.zones.find((z) => !rear.has(z.id) && z.id !== L.hq && z.id !== L.home && !z.neighbours.some((n) => rear.has(n)))!;
+    const ours = board('us', 1);
+    ours.zones[L.hq] = { owner: 'enemy', us: 0, enemy: ZONE_MAX };
+    ours.zones[pocket.id] = { owner: 'enemy', us: 0, enemy: 1 };
+    const c = settleWar(world, ours, quiet({ strength: 10 }));
+    expect(c.surrendered).toContainEqual({ name: pocket.name, side: 'enemy' });
+    expect(ours.zones[pocket.id]).toEqual({ owner: 'us', us: POCKET_HOLD, enemy: 0 });
+    expect(warNews(c).join(' ')).toMatch(/given up/);
+  });
+
+  /** Our zones at 7 (the contested ones ours too), the enemy's at 6, one of them at 8 next to one of ours. */
+  const massed = () => {
+    const L = zoneLayout(world);
+    const war = newWar(world, 0);
+    war.zones.forEach((z, i) => {
+      if (z.owner === 'contested') war.zones[i] = { owner: 'us', us: GARRISON, enemy: 0 };
+      else if (z.owner === 'enemy' && i !== L.hq) z.enemy = 6;
+    });
+    const from = L.zones.find((z) => z.id !== L.hq && war.zones[z.id].owner === 'enemy'
+      && z.neighbours.some((n) => n !== L.home && war.zones[n].owner === 'us' && !L.forward.includes(n)))!;
+    war.zones[from.id].enemy = 8;
+    const plan = ensurePlan(world, war);
+    return { L, war, from, plan };
+  };
+
+  it('the enemy masses where its odds are best; ignored, its attack goes in', () => {
+    const { L, war, from, plan } = massed();
+    expect(plan.enemy?.from).toBe(from.id);
+    expect(war.zones[from.id].enemy).toBe(8 + MASS);
+    expect(planWar(L, war.zones).enemy?.from).toBe(from.id);
+    const to = plan.enemy!.to;
+    const s = settleWar(world, war, quiet());
+    // 10 against 7: contested
+    expect(war.zones[to].owner).toBe('contested');
+    expect(s.moves).toContainEqual({ side: 'enemy', from: from.id, to, result: 'contested', planned: true });
+    expect(s.spoiled).toBeNull();
+    // and HQ masses too: one of ours 2 stronger, going in
+    expect(s.moves.some((m) => m.side === 'us' && m.planned)).toBe(true);
+  });
+
+  it('a strike that hits the massing zone hard enough breaks the attack up', () => {
+    const { L, war, from, plan } = massed();
+    const to = plan.enemy!.to;
+    // one tank is not enough to call it off
+    const weak = structuredClone(war);
+    expect(settleWar(world, weak, quiet({ kills: tanksAt(from.id, 1) })).spoiled).toBeNull();
+    // the primary there is
+    const s = settleWar(world, war, quiet({ objectives: [{ x: from.x, z: from.z, done: true, primary: true }] }));
+    expect(SPOIL_HIT).toBeLessThanOrEqual(2);
+    expect(s.spoiled).toBe(L.zones[to].name);
+    expect(war.zones[to].owner).toBe('us');
+    expect(s.moves).toContainEqual({ side: 'enemy', from: from.id, to, result: 'held', planned: true });
+    expect(warNews(s).join(' ')).toMatch(/broken up/);
+  });
+
+  it('supply trucks destroyed starve the enemy\'s zones, the front first', () => {
+    const L = zoneLayout(world);
+    const war = newWar(world, 0);
+    war.plan = { enemy: null, ours: null };
+    war.zones.forEach((z, i) => z.owner === 'enemy' && i !== L.hq && (z.enemy = 5));
+    const fed = structuredClone(war), starved = structuredClone(war);
+    const hq = L.zones[L.hq];
+    settleWar(world, fed, quiet({ kills: [{ kind: 'tank', x: hq.x, z: hq.z }] }));
+    const s = settleWar(world, starved, quiet({ kills: [{ kind: 'tank', x: hq.x, z: hq.z }, { kind: 'truck', x: hq.x, z: hq.z }, { kind: 'truck', x: hq.x, z: hq.z }] }));
+    expect(s.interdicted).toBe(2);
+    const sum = (w: War) => w.zones.reduce((a, z, i) => a + (i === L.hq ? 0 : z.enemy), 0);
+    // the plans made at the end mass the same either way
+    expect(sum(fed) - sum(starved)).toBeCloseTo(2, 5);
+    expect(warNews(s).join(' ')).toMatch(/no supply/);
+  });
+
+  it('their HQ alone is under siege: it loses 1 a turn and falls', () => {
+    const L = zoneLayout(world);
+    const war = newWar(world, 0);
+    war.zones.forEach((z, i) => i !== L.hq && Object.assign(z, { owner: 'us', us: 1, enemy: 0 }));
+    war.zones[L.hq].enemy = 3;
+    war.plan = { enemy: null, ours: null };
+    const a = settleWar(world, war, quiet());
+    expect(war.zones[L.hq].enemy).toBe(2);
+    expect(a.cut).toContainEqual({ name: L.zones[L.hq].name, side: 'enemy' });
+    // too weak round it to attack: it gives up on its own
+    war.zones.forEach((z, i) => i !== L.hq && Object.assign(z, { owner: 'us', us: 1, enemy: 0 }));
+    war.zones[L.hq].enemy = 1;
+    war.plan = { enemy: null, ours: null };
+    const b = settleWar(world, war, quiet());
+    expect(b.won).toBe(true);
+    expect(b.surrendered).toContainEqual({ name: L.zones[L.hq].name, side: 'enemy' });
+    // contested, the same
+    const fight = newWar(world, 0);
+    fight.zones.forEach((z, i) => i !== L.hq && Object.assign(z, { owner: 'us', us: 1, enemy: 0 }));
+    fight.zones[L.hq] = { owner: 'contested', us: 10, enemy: 10 };
+    fight.plan = { enemy: null, ours: null };
+    expect(settleWar(world, fight, quiet()).frames.supply[L.hq]).toEqual({ owner: 'contested', us: 10, enemy: 9 });
+    // not while they hold anything else
+    const held = newWar(world, 0);
+    const hq = held.zones[L.hq].enemy;
+    settleWar(world, held, quiet());
+    expect(held.zones[L.hq].enemy).toBe(hq);
+  });
+
+  it('keeps each step of the turn for the war map, and the plans for the next', () => {
+    const { war } = massed();
+    const before = structuredClone(war.zones);
+    const s = settleWar(world, war, quiet());
+    expect(s.frames.start).toEqual(before);
+    expect(s.frames.plans).toEqual(war.zones);
+    expect(s.plan).toEqual(war.plan);
+    expect(s.frames.attacks).not.toEqual(s.frames.mission);
+    // a war made before plans existed gets them on first use, massed once
+    const old = newWar(world, 0);
+    const p = ensurePlan(world, old);
+    expect(ensurePlan(world, old)).toBe(p);
+    if (p.enemy) expect(old.zones[p.enemy.from].enemy).toBe(Math.min(ZONE_MAX, newWar(world, 0).zones[p.enemy.from].enemy + MASS));
   });
 });

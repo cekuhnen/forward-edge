@@ -10,7 +10,7 @@ import type { UnitGroup, UnitKind } from './units';
 import { lineOfSight } from './combat';
 import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
 import { frontZones, zoneAt } from './war';
-import { COLUMN_GROUP, groundDone, planGround, type GroundPlan } from './troops';
+import { COLUMN_GROUP, groundDone, planGround, type GroundPlan, type GroundWant } from './troops';
 
 export type EnemyLine = 1 | 2 | 3;
 
@@ -31,6 +31,11 @@ export const SKIES: Record<Sky, { name: string; visibility: number; sight: numbe
 export interface MissionOptions {
   time?: TimeOfDay;
   weather?: WeatherSetting;
+  /**
+   * Chosen on the war map (offers.ts): the primary's group for a strike, or the ground mission
+   * to fly (it wins when it fits). Left out, the seed decides as before.
+   */
+  aim?: { group: number | null; ground: GroundWant | null };
 }
 
 export interface Objective {
@@ -131,7 +136,9 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const atFront = fight ? byDistance.filter((g) => fight.has(zoneAt(war!.layout, g.x, g.z))) : [];
   const pool = atFront.length ? atFront : byDistance;
   const near = pool.slice(0, Math.min(3, pool.length));
-  const primary = near[Math.floor(rand() * near.length)];
+  const drawn = near[Math.floor(rand() * near.length)];
+  const aim = opts.aim;
+  const primary = aim?.group != null ? groups[aim.group] ?? drawn : drawn;
   // a different kind of target for the secondary when the sector has one
   const others = byDistance.filter((g) => g !== primary);
   const unlike = others.filter((g) => g.label !== primary.label);
@@ -139,7 +146,7 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const secondary = rest[Math.floor(rand() * Math.min(rest.length, 4))];
   const [password, countersign] = WORDS[Math.floor(rand() * WORDS.length)];
   // with the war on, some missions are with our troops (its own stream: the rest stays put)
-  const ground = world.war ? planGround(world, seed, groups) : null;
+  const ground = !world.war ? null : aim ? (aim.ground ? planGround(world, seed, groups, aim.ground) : null) : planGround(world, seed, groups);
   let hour = 5 + Math.floor(rand() * 10);
   // time of day and weather have their own stream, so the targets stay the same whatever the settings
   const skyRand = rng(seed * 13 + 3);

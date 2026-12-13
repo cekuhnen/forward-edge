@@ -1,0 +1,283 @@
+// The war's two pages (PLAN.md 17.5): before a mission HQ offers three on the war map and the
+// pilot chooses; after the debrief the war turn plays out on it, under half a minute, any key
+// to the end.
+
+import { shortName, type Offer, type OfferKind } from '../sim/offers';
+import type { UnitGroup } from '../sim/units';
+import { warTag, zoneLayout, type Move, type Settlement, type War, type WarPlan, type ZoneLayout, type ZoneState } from '../sim/war';
+import { Gfx, H, W } from '../ui/gfx';
+import { PAPER, PAPER_COLORS, paperBar, paperPage } from '../ui/theme';
+import { toScreen } from '../ui/mapdraw';
+import { drawWarMap, markAt, warView, type WarArrow } from '../ui/warmap';
+import { button } from '../ui/widgets';
+import type { App } from './app';
+import { Menu } from './menu';
+
+const P = PAPER;
+
+/** The intel on next turn's plans: where the enemy masses, what HQ means to take. */
+function planLines(layout: ZoneLayout, plan: WarPlan): string[] {
+  const out: string[] = [];
+  const name = (i: number) => shortName(layout.zones[i].name);
+  if (plan.enemy) out.push(plan.enemy.from === plan.enemy.to ? `{red:ENEMY MASSING IN ${name(plan.enemy.to)}}` : `{red:ENEMY MASSING NEAR ${name(plan.enemy.to)}}`);
+  if (plan.ours) out.push(`{blue:HQ PLANS TO TAKE ${name(plan.ours.to)}}`);
+  return out;
+}
+
+/** Next turn's plans as dashed arrows. */
+function planArrows(plan: WarPlan | undefined): WarArrow[] {
+  const out: WarArrow[] = [];
+  if (plan?.enemy) out.push({ ...plan.enemy, side: 'enemy', planned: true });
+  if (plan?.ours) out.push({ ...plan.ours, side: 'us', planned: true });
+  return out;
+}
+
+// ------------------------------------------------------------------------------ choice
+
+/** A mission's seed, its groups and the missions offered for it (offers.ts). */
+export interface Choice {
+  seed: number;
+  groups: UnitGroup[];
+  offers: Offer[];
+}
+
+const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT' };
+
+export class ChoiceScreen extends Menu {
+  private pick = 0;
+
+  constructor(app: App, private c: Choice, private war: War) {
+    super(app);
+  }
+
+  private fly() {
+    this.app.orders(this.c.seed, this.c.groups, this.c.offers[this.pick].aim);
+  }
+
+  protected key(code: string) {
+    const n = this.c.offers.length;
+    if (code === 'Escape') this.app.summary();
+    else if (code === 'Enter' || code === 'Space') this.fly();
+    else if (/^(Digit|Numpad)[1-3]$/.test(code)) {
+      const i = Number(code.slice(-1)) - 1;
+      if (i < n) this.pick = i;
+    } else if (code === 'ArrowUp' || code === 'ArrowLeft') this.pick = (this.pick + n - 1) % n;
+    else if (code === 'ArrowDown' || code === 'ArrowRight' || code === 'Tab') this.pick = (this.pick + 1) % n;
+  }
+
+  protected draw(g: Gfx) {
+    const world = this.app.ctx.world;
+    const layout = zoneLayout(world);
+    const offers = this.c.offers;
+    const chosen = offers[this.pick];
+    paperPage(g);
+    paperBar(g, 16);
+    button(g, this.hits, { x: 3, y: 2, w: 44, h: 12 }, 'BACK', () => this.app.summary(), { style: 'grey' });
+    g.text('CHOOSE THE MISSION', 104, 5, P.ink, 'bold');
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => this.fly(), { style: 'green' });
+
+    const v = warView(6, 21, 162);
+    const zones = new Set<number>([...offers.map((o) => o.zone)]);
+    const plan = this.war.plan;
+    if (plan?.enemy) zones.add(plan.enemy.to);
+    drawWarMap(g, world, v, layout, this.war.zones, {
+      clock: this.clock, arrows: planArrows(plan), names: [...zones], ring: chosen.zone,
+      marks: offers.map((o, i) => ({ label: String(i + 1), x: o.x, z: o.z, on: i === this.pick })),
+    });
+    // a click on a mark chooses it
+    offers.forEach((o, i) => {
+      const [px, py] = toScreen(v, o.x, o.z).map(Math.round);
+      const [mx, my] = markAt(v, layout, px, py);
+      this.hits.add({ x: mx - 5, y: my - 5, w: 11, h: 11 }, () => (this.pick = i));
+    });
+
+    // under the map: the intel, and how the war stands
+    let y = v.y + v.h + 5;
+    for (const line of planLines(layout, plan ?? { enemy: null, ours: null })) {
+      g.rich(line, 6, y, 154, P.text, PAPER_COLORS, 'small');
+      y += 8;
+    }
+    g.text(warTag(this.war), 6, y, P.text, 'small');
+
+    // the missions, one card each
+    const x = 174, w = W - x - 4;
+    let cy = 21;
+    offers.forEach((o, i) => {
+      const on = i === this.pick;
+      // (coloured words draw a little wider than wrapping counts: a margin)
+      const tw = w - 24;
+      const titleH = g.rich(o.title, 0, -100, tw, P.ink, PAPER_COLORS, 'bold');
+      const stakeH = g.rich(o.stake, 0, -100, tw, P.ink, PAPER_COLORS, 'small', 7);
+      const h = 10 + titleH + stakeH + 4;
+      const box = { x, y: cy, w, h };
+      g.rect(box.x, box.y, box.w, box.h, on ? '#e8ecff' : P.bg);
+      g.frame(box.x, box.y, box.w, box.h, on ? P.blue : '#c0c0c0', on ? 1.5 : 1);
+      g.rect(x + 3, cy + 3, 9, 9, on ? P.blue : '#a0a0a0');
+      g.text(String(i + 1), x + 8, cy + 5, P.bg, 'small', 'center');
+      g.text(KIND_NAME[o.kind], x + 16, cy + 5, on ? P.blue : P.text, 'small');
+      g.rich(o.title, x + 16, cy + 13, tw, on ? P.ink : P.text, PAPER_COLORS, 'bold');
+      g.rich(o.stake, x + 16, cy + 13 + titleH + 2, tw, P.text, PAPER_COLORS, 'small', 7);
+      this.hits.add(box, () => (on ? this.fly() : (this.pick = i)));
+      cy += h + 4;
+    });
+    g.text('1 2 3 CHOOSE   ENTER FLY IT   ESC BACK', W / 2 + 74, H - 9, P.text, 'small', 'center');
+  }
+}
+
+// ------------------------------------------------------------------------------ the war turn
+
+interface Beat {
+  /** Seconds from the start. */
+  at: number;
+  title: string;
+  lines: string[];
+}
+
+/** How long the figures take to tick from one step to the next, seconds. */
+const TICK = 0.8;
+/** Between arrows. */
+const ARROW = 0.55;
+
+const lerpZones = (a: ZoneState[], b: ZoneState[], t: number): ZoneState[] =>
+  a.map((s, i) => (t >= 1 ? b[i] : { owner: s.owner, us: s.us + (b[i].us - s.us) * t, enemy: s.enemy + (b[i].enemy - s.enemy) * t }));
+
+/** A move in words. */
+function moveLine(layout: ZoneLayout, m: Move): string {
+  const name = shortName(layout.zones[m.to].name);
+  if (m.side === 'enemy') {
+    if (m.result === 'taken') return `{red:THEY TAKE ${name}}`;
+    if (m.result === 'contested') return `{red:THEY ATTACK ${name}}`;
+    return `{blue:${name} HOLDS}`;
+  }
+  if (m.result === 'taken') return `{green:WE TAKE ${name}}`;
+  if (m.result === 'contested') return `{blue:WE ATTACK ${name}}`;
+  return `OUR ATTACK ON {blue:${name}} {red:STALLS}`;
+}
+
+export class WarScreen extends Menu {
+  private beats: Beat[] = [];
+  private end = 0;
+  /** When the figures move between the steps of the turn, and to what. */
+  private steps: { at: number; zones: ZoneState[] }[] = [];
+  private arrowsAt = 0;
+  /** The attacks shown, one arrow each. */
+  private moves: Move[] = [];
+
+  constructor(app: App, private s: Settlement, private then: () => void) {
+    super(app);
+    const layout = zoneLayout(app.ctx.world);
+    const f = s.frames;
+    const name = (i: number) => shortName(layout.zones[i].name);
+    let t = 0.6;
+
+    // your mission: what it did to the zones
+    const mission: string[] = [];
+    f.start.forEach((a, i) => {
+      const b = f.mission[i];
+      if (a.owner !== b.owner && b.owner === 'contested') mission.push(`{blue:WE ATTACK ${name(i)}}`);
+      else if (a.enemy - b.enemy >= 0.5) mission.push(b.enemy < 0.5 ? `{green:${name(i)}}: NOTHING LEFT OF THEM` : `{green:${name(i)}}: THEY ARE DOWN TO ${Math.round(b.enemy)}`);
+      else if (a.us - b.us >= 0.5 && i !== layout.home) mission.push(`{red:${name(i)}}: WE ARE DOWN TO ${Math.max(0, Math.round(b.us))}`);
+    });
+    if (s.spoiled) mission.unshift(`{green:THEIR ATTACK ON ${shortName(s.spoiled)} IS CALLED OFF}`);
+    if (!mission.length) mission.push('NO CHANGE ON THE GROUND');
+    this.beats.push({ at: t, title: 'YOUR MISSION', lines: mission.slice(0, 5) });
+    this.steps.push({ at: t + 0.5, zones: f.mission });
+    t += 0.5 + TICK + 0.8;
+
+    // the attacks across the borders, one arrow after another
+    this.arrowsAt = t;
+    // (an attack broken up is told under the mission)
+    const moves = s.moves.filter((m) => !(s.spoiled && m.side === 'enemy' && m.planned && m.result === 'held'));
+    this.moves = moves;
+    this.beats.push({ at: t, title: 'THE ATTACKS', lines: moves.length ? moves.map((m) => moveLine(layout, m)).slice(0, 6) : ['THE FRONT IS QUIET'] });
+    t += Math.max(1, moves.length) * ARROW;
+    this.steps.push({ at: t, zones: f.attacks });
+    t += TICK + 0.8;
+
+    // supply: pockets, trucks, both sides rebuild
+    const supply: string[] = [];
+    for (const p of s.surrendered) supply.push(p.side === 'enemy' ? `{green:${shortName(p.name)} GIVES UP}` : `{red:${shortName(p.name)} GIVES UP}`);
+    for (const c of s.cut) supply.push(c.side === 'enemy' ? `{green:${shortName(c.name)}} IS CUT OFF` : `{red:${shortName(c.name)}} IS CUT OFF`);
+    if (s.interdicted) supply.push(`{green:${s.interdicted} OF THEIR ZONES} SHORT OF TRUCKS`);
+    if (!supply.length) supply.push('BOTH SIDES BRING UP MORE');
+    this.beats.push({ at: t, title: 'SUPPLY', lines: supply.slice(0, 4) });
+    this.steps.push({ at: t + 0.3, zones: f.supply });
+    t += 0.3 + TICK + 0.8;
+
+    // the region won or the front collapsed: the war starts again
+    if (s.won || s.collapsed) {
+      this.beats.push({ at: t, title: s.won ? 'THE REGION IS WON' : 'THE FRONT COLLAPSED', lines: [s.won ? '{green:A NEW OFFENSIVE BEGINS}' : '{red:BACK TO THE START LINE}'] });
+      t += 1.2;
+    }
+
+    // next turn: both sides mass
+    this.beats.push({ at: t, title: 'NEXT TURN', lines: planLines(layout, s.plan) });
+    this.steps.push({ at: t + 0.2, zones: f.plans });
+    this.end = t + 0.2 + TICK;
+  }
+
+  private get done() {
+    return this.clock >= this.end;
+  }
+
+  private onward() {
+    if (this.done) this.then();
+    else this.clock = this.end;
+  }
+
+  protected key() {
+    this.onward();
+  }
+
+  /** The zones as they stand at the clock: the last step reached, ticking towards the next. */
+  private zonesNow(): ZoneState[] {
+    let zones = this.s.frames.start;
+    for (const st of this.steps) {
+      if (this.clock < st.at) break;
+      zones = lerpZones(zones, st.zones, (this.clock - st.at) / TICK);
+    }
+    return zones;
+  }
+
+  protected draw(g: Gfx) {
+    const world = this.app.ctx.world;
+    const layout = zoneLayout(world);
+    const s = this.s;
+    paperPage(g);
+    paperBar(g, 16);
+    g.text('THE WAR', 6, 5, P.ink, 'bold');
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, this.done ? 'CONTINUE' : 'SKIP', () => this.onward(), { style: this.done ? 'green' : 'grey' });
+
+    const v = warView(6, 21, 186);
+    const t = this.clock;
+    const nextTurn = this.steps[this.steps.length - 1].at;
+    // this turn's attacks while they play, then next turn's plans
+    const arrows: WarArrow[] = t >= nextTurn ? planArrows(s.plan)
+      : this.moves.map((m, i) => ({ from: m.from, to: m.to, side: m.side, held: m.result === 'held', grow: (t - this.arrowsAt - i * ARROW) / ARROW }));
+    const names = new Set<number>();
+    for (const m of this.moves) names.add(m.to);
+    if (t >= nextTurn) {
+      names.clear();
+      if (s.plan.enemy) names.add(s.plan.enemy.to);
+      if (s.plan.ours) names.add(s.plan.ours.to);
+    }
+    drawWarMap(g, world, v, layout, this.zonesNow(), { clock: t, arrows: t >= this.arrowsAt ? arrows : [], names: [...names] });
+
+    // the story so far, on the right
+    const x = 198, w = W - x - 4;
+    let y = 21;
+    for (const b of this.beats) {
+      if (t < b.at) break;
+      if (y > H - 20) break;
+      g.text(b.title, x, y, P.ink, 'bold');
+      y += 10;
+      for (const line of b.lines) {
+        y += g.rich(line, x + 2, y, w - 10, P.text, PAPER_COLORS, 'small', 7) + 1;
+        if (y > H - 20) break;
+      }
+      y += 4;
+    }
+    g.text(this.done ? 'ENTER CONTINUE' : 'ANY KEY SKIPS', W - 6, H - 9, P.text, 'small', 'right');
+    g.text(warTag({ key: '', zones: this.zonesNow() }), 6, v.y + v.h + 5, P.text, 'small');
+  }
+}

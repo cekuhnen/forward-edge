@@ -215,18 +215,25 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const war = world.war;
   const inZone = war ? war.zones.map(() => 0) : [];
   const fight = new Set(war ? frontZones(war) : []);
+  // the war's plans (war.ts): the first group masses where the enemy will attack, the second holds the zone HQ means to take
+  const aimed = war?.plan ? [war.plan.enemy?.from ?? null, war.plan.ours?.to ?? null] : [];
+  /** The zone the next group is sent to, while there is time to find room in it. */
+  const aim = () => (war && tries < 300 * k * k ? aimed[groups.length] ?? null : null);
   const fits = (x: number, z: number, near: boolean) => {
     // a mission needs two groups: late in the search the first two may stand anywhere
     const late = groups.length < 2 && tries > 400 * k * k;
     if (!late && !enemySide(world, x, z)) return false;
+    const want = aim();
+    const aiming = want !== null;
     if (war && !late) {
       const zi = zoneAt(war.layout, x, z);
       if (inZone[zi] >= zoneCap(war.zones[zi])) return false;
+      if (aiming && zi !== want) return false;
       if (near && fight.size && !fight.has(zi) && tries < 250 * k * k) return false;
     }
     const d = Math.hypot(x - home.x, z - home.z);
-    // first groups closer to home so there is something to find quickly
-    if (d < 2500 * k || d > (near && tries < 250 * k * k ? 5000 * k : 9000 * k) + toLine) return false;
+    // first groups closer to home so there is something to find quickly (unless sent somewhere)
+    if (d < 2500 * k || d > (near && !aiming && tries < 250 * k * k ? 5000 * k : 9000 * k) + toLine) return false;
     if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) return false;
     return !groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k);
   };
@@ -235,10 +242,17 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     // jungle and highland: infantry, bunkers and supplies hide in a camp in the woods, if one is free
     const open = CAMPED.includes(themeOf(groups.length).label) ? camps.filter((c) => fits(c.x, c.z, groups.length < 2)) : [];
     const camp = open.length > 0;
-    const guard = !camp && passes.length > 0 && (themeOf(groups.length).label === 'AIR DEFENSE' || themeOf(groups.length).label === 'BUNKERS') && tries < 300 * k * k;
+    const want = aim();
+    const guard = !camp && want === null && passes.length > 0 && (themeOf(groups.length).label === 'AIR DEFENSE' || themeOf(groups.length).label === 'BUNKERS') && tries < 300 * k * k;
     let x: number, z: number;
     if (camp) {
       ({ x, z } = open[Math.floor(rand() * open.length)]);
+    } else if (want !== null) {
+      // somewhere in the zone it is sent to
+      const poly = war!.layout.zones[want].poly;
+      const xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]);
+      x = Math.min(...xs) + rand() * (Math.max(...xs) - Math.min(...xs));
+      z = Math.min(...zs) + rand() * (Math.max(...zs) - Math.min(...zs));
     } else if (guard) {
       // beside the road, not on it
       const p = passes[Math.floor(rand() * passes.length)];
@@ -249,7 +263,8 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       z = (rand() - 0.5) * (2 * HALF - 1600);
     }
     if (!fits(x, z, groups.length < 2 && !guard)) continue;
-    if (!camp && !flat(world, x, z, guard ? 80 : 160)) continue;
+    // (a group sent to a hilly zone, like one guarding a pass, makes do with less flat ground)
+    if (!camp && !flat(world, x, z, guard || want !== null ? 80 : 160)) continue;
     const theme = themeOf(groups.length);
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
