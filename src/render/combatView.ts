@@ -63,6 +63,13 @@ const GLOW_FROM = 700;
 const GLOW_SIZE = 0.0035;
 const GLOW_MIN = 0.3;
 /**
+ * A rocket's smoke tail: how long behind it (metres), how wide at the motor, and the least width
+ * per metre of distance, so a pair flying out kilometres still draws a thin grey line.
+ */
+const ROCKET_TAIL = 45;
+const ROCKET_TAIL_WIDTH = 0.3;
+const ROCKET_TAIL_MIN = 0.0012;
+/**
  * The same for the glow of an enemy tracer round: a thin streak along its flight, so far-off
  * fire stays visible without turning into balls. Radius, its limits, and half the length.
  */
@@ -105,7 +112,7 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaf
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { smoke: 0.001, shell: 0.01, earth: 0.006, pall: 0.012, rocket: 0.008, hellfire: 0.008, flash: 0.009 };
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -294,6 +301,9 @@ export class CombatView {
   private flames: Pool<THREE.Mesh>;
   private hellfires: Pool<THREE.Group>;
   private hellGlow: Pool<THREE.Mesh>;
+  /** The smoke tail behind each rocket in flight. */
+  private rocketTails: Pool<THREE.Mesh>;
+  private rocketTailMat = new THREE.MeshBasicMaterial({ color: '#e6e6e0', transparent: true, opacity: 0.55, depthWrite: false });
   /** The ground fight's tracers (troops.ts): ours red, the enemy's green. */
   private groundTracers: Pool<THREE.Mesh>;
   /** By night: the glow round each tracer and the streak it leaves, by kind (HALO_*). */
@@ -376,6 +386,9 @@ export class CombatView {
     });
     this.flames = new Pool(this.group, glowing({ color: '#fff4c0' }));
     this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
+    // a cone, its base at the motor and its point the tail's far end (along -z, behind lookAt)
+    const tailGeo = new THREE.ConeGeometry(1, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
+    this.rocketTails = new Pool(this.effects, () => new THREE.Mesh(tailGeo, this.rocketTailMat));
     this.smoke = new Pool(this.group, () => new THREE.Mesh(blastGeo, new THREE.MeshBasicMaterial({ color: '#b4b4ac', transparent: true, depthWrite: false })));
     this.ourTracer.userData.glow = this.theirTracer.userData.glow = true;
     this.halos = new Pool(this.group, () => {
@@ -706,10 +719,21 @@ export class CombatView {
     this.missiles.begin();
     this.hellfires.begin();
     this.hellGlow.begin();
+    this.rocketTails.begin();
+    this.rocketTailMat.color.set('#e6e6e0');
+    if (night) this.rocketTailMat.color.multiplyScalar(0.05);
     for (const ms of both(c.missiles, gh?.missiles)) {
       const m = ms.kind === 'hellfire' ? this.hellfires.next() : this.missiles.next();
       m.position.set(ms.p[0], ms.p[1], ms.p[2]);
       m.lookAt(look.set(ms.p[0] + ms.v[0], ms.p[1] + ms.v[1], ms.p[2] + ms.v[2]));
+      if (ms.kind === 'rocket') {
+        // its smoke tail, short off the rail and growing to full length (the other pilot's: full)
+        const t = this.rocketTails.next();
+        const w = Math.max(ROCKET_TAIL_WIDTH, eye.distanceTo(tmp.set(ms.p[0], ms.p[1], ms.p[2])) * ROCKET_TAIL_MIN);
+        t.position.copy(m.position);
+        t.quaternion.copy(m.quaternion);
+        t.scale.set(w, w, Math.min(ROCKET_TAIL, ms.travelled || ROCKET_TAIL));
+      }
       if (ms.kind === 'hellfire') {
         // the motor's glow, the big yellow light you follow along the arc
         const f = this.hellGlow.next();
@@ -720,6 +744,7 @@ export class CombatView {
     this.missiles.end();
     this.hellfires.end();
     this.hellGlow.end();
+    this.rocketTails.end();
     this.flames.end();
 
     this.blasts.begin();

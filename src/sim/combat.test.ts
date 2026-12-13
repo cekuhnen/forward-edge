@@ -354,6 +354,19 @@ describe('weapons', () => {
     expect(c.units[0].alive).toBe(false);
   });
 
+  it('rockets fired at a far target come down and burst on the ground', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -3500]]);
+    c.units[0].hp = 1e6;
+    aimAt(h, c.units[0]);
+    select(c, h, world, 'rockets');
+    c.lock = 0;
+    press(c, h, world);
+    run(c, h, world, 9);
+    expect(c.missiles.filter((m) => m.kind === 'rocket')).toHaveLength(0);
+    expect(c.blasts.filter((b) => b.kind === 'earth' && b.p[2] < -2500).length).toBeGreaterThanOrEqual(1);
+  });
+
   it('rockets and Hellfires only fire looking ahead', () => {
     const world = flatWorld();
     const { c, h } = setup(world, []);
