@@ -4,8 +4,11 @@
 //
 // Pure functions only: input.ts reads the pad and keeps the state.
 
-/** What the buttons mean depends on what is on screen. wingMenu: flying with the wingman's order menu open. */
-export type PadMode = 'flight' | 'wingMenu' | 'gameMenu' | 'menu' | 'typing' | 'none';
+/**
+ * What the buttons mean depends on what is on screen. wingMenu: flying with the wingman's order menu open;
+ * map: flying with the sector map up.
+ */
+export type PadMode = 'flight' | 'map' | 'wingMenu' | 'gameMenu' | 'menu' | 'typing' | 'none';
 
 /** Shaped stick values, -1 to 1, 0 inside the dead zone. */
 export interface PadAxes {
@@ -67,6 +70,8 @@ const FLIGHT_KEYS: Partial<Record<number, string>> = {
 
 export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, string>>> = {
   flight: FLIGHT_KEYS,
+  // on the map the D-pad's looks do nothing, so UP opens the mission orders (Enter); the rest still flies
+  map: { ...FLIGHT_KEYS, [BTN.UP]: 'Enter' },
   // the wingman's orders (the number keys), for the few seconds the menu is open; the rest still flies
   wingMenu: {
     ...FLIGHT_KEYS,
@@ -125,6 +130,7 @@ export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>>
   // hold LT: the nearest target (as B); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K);
   // hold DOWN: night vision on or off (as Y; not with the wingman's menu up, where DOWN is an order)
   flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
+  map: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
   wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage' },
 };
 

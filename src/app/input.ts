@@ -244,7 +244,7 @@ export class Input {
       const code = keys[b];
       if (r.buttons[b] && code && PAD_HELD.has(code)) this.padHeld.add(code);
     }
-    if (mode === 'flight' || mode === 'wingMenu') {
+    if (mode === 'flight' || mode === 'map' || mode === 'wingMenu') {
       this.padAxes = flightAxes(r);
       for (const code of pedalTaps(this.pedalPrev, this.padAxes.pedal)) this.pressed.push({ code, char: null, shift: false, direct: true });
       this.pedalPrev = this.padAxes.pedal;

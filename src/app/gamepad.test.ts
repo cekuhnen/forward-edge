@@ -95,6 +95,20 @@ describe('Input with a pad', () => {
     expect(i.held('Space')).toBe(false);
   });
 
+  it('on the map D-pad UP opens the orders, the sticks still fly and BACK still calls the wingman', () => {
+    const i = input();
+    i.poll('map', 1 / 60, [pad([BTN.UP], [0, -1, 0.5, 0])]);
+    expect(i.takePressed()).toEqual(['Enter']);
+    expect(i.axes.collective).toBeCloseTo(1);
+    expect(i.axes.cyclicX).toBeGreaterThan(0);
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('map', 1 / 60, [pad([BTN.BACK])]);
+    expect(i.takePressed()).toEqual(['Period']);
+    // in flight UP is still the look ahead
+    i.poll('flight', 1 / 60, [pad()]);
+    i.poll('flight', 1 / 60, [pad([BTN.UP])]);
+    expect(i.takePressed()).toEqual(['KeyR']);
+  });
+
   it('in menus moves a pointer and A clicks where it is', () => {
     const i = input();
     i.poll('menu', 1 / 60, [pad([BTN.A])]);

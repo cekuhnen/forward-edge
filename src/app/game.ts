@@ -268,7 +268,7 @@ export class Game {
 
   /** What the pad's buttons do: fly in the air and on the map, menus on the cards, the letter picker for the countersign. */
   padMode(): PadMode {
-    if (this.mode === 'flying' || this.mode === 'map') return this.wingMenuOpen() ? 'wingMenu' : 'flight';
+    if (this.mode === 'flying' || this.mode === 'map') return this.wingMenuOpen() ? 'wingMenu' : this.mode === 'map' ? 'map' : 'flight';
     if (this.mode === 'challenge') return 'typing';
     return 'gameMenu';
   }
@@ -1514,7 +1514,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty(), { hits: this.hits, open: () => this.openOrders() });
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty(), { hits: this.hits, open: () => this.openOrders(), key: this.input.padActive ? 'UP' : 'ENTER' });
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
