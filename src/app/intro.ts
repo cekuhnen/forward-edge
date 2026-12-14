@@ -9,6 +9,9 @@
 //
 // Browsers allow sound only after a key or click, so a first visit waits for one over the empty
 // sky before the helicopter comes up; coming back from the roster it plays at once.
+//
+// Under it all plays a synth arrangement of Wagner's Ride of the Valkyries (audio/music.ts), its
+// last chord on the Hellfire hit.
 
 import { clamp, rng, smoothstep } from '../sim/math';
 import {
@@ -16,6 +19,7 @@ import {
   paintImpact, paintIncoming, paintLaunch, paintMuzzleFlash, paintSky, paintTitle, paintTrees, titleLayout,
   type HeliPose,
 } from '../ui/art/intro';
+import type { Music } from '../audio/music';
 import { Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { area } from '../ui/widgets';
 import type { App } from './app';
@@ -187,6 +191,7 @@ export class IntroScreen extends Menu {
   private done = false;
   private readonly cues: [number, () => void][] = [];
   private cued = 0;
+  private music: Music | null = null;
 
   /** The first screen everyone sees: the full-screen button is in its corner (fullscreen.ts). */
   fullscreenButton() {
@@ -223,6 +228,8 @@ export class IntroScreen extends Menu {
     if (this.done) return;
     this.done = true;
     this.app.ctx.sound.update(null);
+    // after the hit the chord rings on over the roster; skipped, the music goes at once
+    this.music?.stop(blast ? 2.5 : 0.3);
     this.app.rosterScreen();
     if (blast) this.app.fadeFrom('#ffffff', 0.6);
   }
@@ -230,6 +237,7 @@ export class IntroScreen extends Menu {
   update(dt: number) {
     super.update(dt);
     if (this.done || this.app.current !== this || !this.started) return;
+    if (this.t === 0) this.music = this.app.ctx.sound.valkyries(HIT[0]);
     this.t += dt;
     const t = this.t;
     while (this.cued < this.cues.length && this.cues[this.cued][0] <= t) this.cues[this.cued++][1]();
