@@ -234,10 +234,12 @@ export class BriefingScreen extends Menu {
     paperBar(g, 16);
     const tab = (x: number, w: number, label: string, p: BriefPage) =>
       button(g, this.hits, { x, y: 2, w, h: 12 }, label, () => (this.page = p), { style: this.page === p ? 'grey' : 'cyan' });
-    tab(3, 50, 'ORDERS', 'orders');
-    tab(56, 44, 'INTEL', 'intel');
-    tab(103, 36, 'MAP', 'map');
-    button(g, this.hits, { x: 168, y: 2, w: 70, h: 12 }, 'SICK CALL', () => this.sick());
+    // back to the summary, as Esc does from the orders; grey and first, as on the war map
+    button(g, this.hits, { x: 3, y: 2, w: 38, h: 12 }, 'BACK', () => this.app.summary(), { style: 'grey' });
+    tab(44, 48, 'ORDERS', 'orders');
+    tab(95, 42, 'INTEL', 'intel');
+    tab(140, 32, 'MAP', 'map');
+    button(g, this.hits, { x: 178, y: 2, w: 68, h: 12 }, 'SICK CALL', () => this.sick());
     button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, 'CONTINUE', () => this.app.checklist(), { style: 'green' });
     if (this.page === 'intel') this.drawIntel(g);
     else this.drawOrders(g);
