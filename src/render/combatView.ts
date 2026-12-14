@@ -1093,7 +1093,8 @@ export class CombatView {
     this.flamesCore.begin();
     if (this.look !== 'day') {
       const burn = (x: number, y: number, z: number, size: number, seed: number, light = true) => {
-        const far = Math.max(1, (eye.distanceTo(tmp.set(x, y, z)) * FIRE_MIN) / (size * 0.5));
+        // stretched so a far wreck is still a spark, but smaller the farther it is
+        const far = Math.max(1, farLeast(eye.distanceTo(tmp.set(x, y, z)), FIRE_MIN) / (size * 0.5));
         for (let k = 0; k < 3; k++) {
           const a = seed * 2.39 + k * 2.1, off = k === 0 ? 0 : size * 0.3;
           const fx = x + Math.cos(a) * off, fz = z + Math.sin(a) * off;
@@ -1161,7 +1162,7 @@ export class CombatView {
       const dur = b.big ? 0.7 : 0.3;
       if (age < dur) {
         const f = age / dur;
-        const size = Math.max((b.big ? COOK_BIG : COOK_SMALL) * (0.5 + 0.7 * Math.sqrt(f)), d * (b.big ? 0.006 : 0.004)) * (1 - f * f * 0.6);
+        const size = Math.max((b.big ? COOK_BIG : COOK_SMALL) * (0.5 + 0.7 * Math.sqrt(f)), farLeast(d, b.big ? 0.006 : 0.004)) * (1 - f * f * 0.6);
         const outer = this.cookFire.next();
         outer.position.set(b.x, b.y + size * 0.3, b.z);
         outer.scale.setScalar(size);
