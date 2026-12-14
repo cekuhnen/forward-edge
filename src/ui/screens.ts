@@ -27,15 +27,15 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { call: MapArty | null; missions: string } | null) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { calls: MapArty[]; missions: string; mortars: string | null } | null) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
     // enemy helicopters HQ reports (flash traffic), and our fixes on posts that transmitted (19.1)
-    overlay: route || search || air.length || fixes.length || arty?.call ? (gg, v, labels) => {
+    overlay: route || search || air.length || fixes.length || arty?.calls.length ? (gg, v, labels) => {
       if (route) drawRoute(gg, v, route);
       for (const f of fixes) drawFix(gg, v, f, labels);
-      if (arty?.call) drawArty(gg, v, arty.call, labels);
+      for (const a of arty?.calls ?? []) drawArty(gg, v, a, labels);
       if (search) drawSearch(gg, v, search, labels);
       drawEnemyAir(gg, v, air, clock, labels);
     } : undefined,
@@ -51,7 +51,9 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       // the newest fix only: the panel is short
       ...(fixes.length ? [{ label: 'OP?', value: gridRef(fixes[0].x, fixes[0].z), color: TROOP_GOLD }] : []),
       // our battery: missions left, or what it is doing (redleg.ts)
-      ...(arty ? [{ label: 'ARTY', value: arty.missions, color: '#70b0ff' }] : []),
+      ...(arty?.missions ? [{ label: 'ARTY', value: arty.missions, color: '#70b0ff' }] : []),
+      // and the mortars with our positions (mortars.ts)
+      ...(arty?.mortars ? [{ label: 'MORT', value: arty.mortars, color: '#70b0ff' }] : []),
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ...(arty ? [['K', 'FIRE ON INS'] as [string, string]] : []), ['=', 'FAST TIME'], ['M', 'BACK']],
   });
@@ -107,7 +109,8 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
     ['G', 'SPOTTER: LASE / LASER OFF', ['KeyG']],
     ['J', 'SCOUT: GO FORWARD / MOVE', ['KeyJ']],
-    ['K', 'GUNS: FIRE, SHIFT+K BARRAGE', ['KeyK']],
+    ['K', 'FIRE: MORTARS, ELSE GUNS', ['KeyK']],
+    ['SHIFT', 'WITH K: GUNS. TWICE: BARRAGE'],
     ['PERIOD', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
@@ -120,7 +123,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['X', 'HOVER HOLD'],
     ['Y', 'HEIGHT HOLD (GROUND: START-UP)'],
     ['L3   R3', 'SPOTTER LASER   SCOUT'],
-    ['HOLD LB R3', 'GUNS: FIRE   BARRAGE'],
+    ['HOLD LB R3', 'MORTARS/GUNS   BARRAGE'],
     ['D-PAD', 'LOOK, DOWN: PAGE, HOLD: NVG'],
     ['BACK', 'MAP. HOLD: WINGMAN (D-PAD, Y)'],
     ['START', 'PAUSE (RB PAGE). HOLD: TIME X2'],

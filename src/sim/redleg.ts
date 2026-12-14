@@ -15,6 +15,9 @@
 // Kills are 'arty': half points, like the wingman's. Each call is help and costs points
 // (scoring.ts), except a fire mission on a standoff strike. Not on a co-op guest: the lead calls.
 //
+// K goes to the mortars first when the target is in their reach and they can fire (mortars.ts);
+// Shift+K always to the guns, and Shift+K again within a second makes that a heavy barrage.
+//
 // Pure simulation: no three.js, no DOM.
 
 import { shellBurst } from './artillery';
@@ -22,12 +25,15 @@ import type { Combat } from './combat';
 import { killUnit } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
 import { gauss } from './math';
+import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
 import { liveFixes } from './postfix';
 import { gridRef, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Armor, type Unit } from './units';
 import type { Vec3 } from './vec';
 
 export type FireKind = 'fire' | 'barrage';
+/** What the player asked for: K (the mortars if they can, else the guns), Shift+K (the guns), a barrage. */
+export type FireCall = 'fire' | 'guns' | 'barrage';
 /** Where the call came from: how well the battery knows the target. */
 export type FireSource = 'lock' | 'stored' | 'map' | 'fix';
 
@@ -38,7 +44,7 @@ export interface OurMission {
   target: number | null;
   /** Where the battery aims now. */
   aim: Vec3;
-  phase: 'flight' | 'ranging' | 'effect';
+  phase: 'flight' | 'effect';
   /** SHOT said yet. */
   shot: boolean;
   /** Combat time of the next event: SHOT, the ranging shell, or the next shell of the effect. */
@@ -52,6 +58,8 @@ export interface OurMission {
   sheaf: number;
   whistled: boolean;
   p: Vec3;
+  /** When it was called: Shift+K again soon after makes it a barrage. */
+  calledAt: number;
 }
 
 export interface Redleg {
@@ -64,10 +72,12 @@ export interface Redleg {
   free: boolean;
   /** Units thrown off by the shells: their eyes and tracking are halved until this time, by unit id. */
   suppressed: Map<number, number>;
+  /** The mortars with our positions (mortars.ts). */
+  mortars: Mortars;
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map() };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars() };
 }
 
 /** The battery reaches this far from its guns, metres. */
@@ -85,14 +95,16 @@ export const REST = 60;
 /** How far off the battery's aim is, by where the call came from (1 sigma), metres. */
 export const AIM_ERROR: Record<FireSource, number> = { lock: 30, stored: 50, map: 80, fix: 80 };
 /** Adjusted onto a lock: this far off (1 sigma), metres; a target this near the aim is the one called. */
-const ADJUST_ERROR = 15;
-const ADJUST_NEAR = 300;
+export const ADJUST_ERROR = 15;
+export const ADJUST_NEAR = 300;
 /** Shells per gun, volleys, sheaf (1 sigma, metres), seconds between shells, and missions used. */
 export const FIRE = { perGun: 2, volleys: 1, sheaf: 30, gap: [0.5, 1.2], cost: 1 };
 export const BARRAGE = { perGun: 6, volleys: 3, sheaf: 70, gap: [0.9, 1.9], cost: 2 };
 /** A unit within this of a burst may be destroyed, by armour, metres; the chance falls from KILL_CHANCE at the burst to none. */
 export const KILL_REACH: Record<Armor, number> = { soft: 30, light: 20, bunker: 10, heavy: 6 };
 const KILL_CHANCE = 0.9;
+/** Shift+K again within this many seconds of a call makes it a barrage. */
+export const BARRAGE_DOUBLE = 1.5;
 /** Crews within this of a burst see and track at half for this long. */
 export const SUPPRESS_RANGE = 150;
 export const SUPPRESS_TIME = 15;
@@ -131,16 +143,26 @@ export function fireTarget(c: Combat, mapIns: [number, number] | null, world: Wo
 }
 
 /**
- * K (or Shift+K for a barrage): call our battery. `mapIns`: the INS cross, when the sector map is
- * up. Says on the radio what happens; true if a mission is on its way.
+ * K ('fire'): the mortars if they can take it, else the battery. Shift+K ('guns'): the battery.
+ * A barrage: the battery's heavy one, or the fire mission just called made one. `mapIns`: the INS
+ * cross, when the sector map is up. Says on the radio what happens; true if a mission is on its way.
  */
-export function callForFire(c: Combat, h: Body, world: World, kind: FireKind, mapIns: [number, number] | null, realistic: boolean): boolean {
+export function callForFire(c: Combat, h: Body, world: World, call: FireCall, mapIns: [number, number] | null, realistic: boolean): boolean {
   const r = c.redleg;
   if (c.coop?.role === 'guest') {
     c.note = 'THE LEAD CALLS THE GUNS';
     c.noteAt = c.time;
     return false;
   }
+  if (call === 'fire') {
+    const t = fireTarget(c, mapIns, world);
+    const why = t ? mortarsUnable(c, t.aim) : hasMortars(c) ? 'NO TARGET. LOCK, STORE OR MARK ONE' : 'NO MORTARS';
+    if (t && !why) return callMortars(c, h, world, t, realistic, r.free);
+    // the guns step in; with none, the mortars say why they cannot
+    if (why && why !== 'NO MORTARS' && !guns(c).length) return mortarsRefuse(c, why);
+  }
+  if (call === 'barrage' && r.mission?.kind === 'fire' && !r.mission.shot && c.time - r.mission.calledAt < BARRAGE_DOUBLE) return makeBarrage(c);
+  const kind: FireKind = call === 'barrage' ? 'barrage' : 'fire';
   const g = guns(c);
   const left = missionsLeft(c);
   const spec = kind === 'barrage' ? BARRAGE : FIRE;
@@ -161,7 +183,7 @@ export function callForFire(c: Combat, h: Body, world: World, kind: FireKind, ma
   r.mission = {
     kind, source: t.source, target: t.source === 'fix' ? null : t.target, aim, phase: 'flight', shot: false,
     next: c.time + SHOT_AFTER, rangingAt: aim, rangingDue: c.time + (realistic ? RANGING_AFTER.realistic : RANGING_AFTER.easy), left: spec.perGun * g.length, volleyEvery: spec.perGun * g.length / spec.volleys,
-    sheaf: spec.sheaf, whistled: false, p: aim,
+    sheaf: spec.sheaf, whistled: false, p: aim, calledAt: c.time,
   };
   r.mission.rangingAt = r.mission.p = ground(world, aim[0] + gauss(c.rand) * spec.sheaf * 0.5, aim[2] + gauss(c.rand) * spec.sheaf * 0.5);
   const what = kind === 'barrage' ? 'BARRAGE' : 'FIRE MISSION';
@@ -171,8 +193,26 @@ export function callForFire(c: Combat, h: Body, world: World, kind: FireKind, ma
   return true;
 }
 
-/** Our battery's shells: SHOT, the ranging shell and the adjustment, the fire for effect. */
+/** The fire mission just called becomes a heavy barrage: one more mission, and help as a barrage. */
+function makeBarrage(c: Combat): boolean {
+  const r = c.redleg, m = r.mission!;
+  const left = missionsLeft(c);
+  if (left < BARRAGE.cost - FIRE.cost) return unable(c, 'ONE MISSION LEFT, NO BARRAGE');
+  r.missions = left - (BARRAGE.cost - FIRE.cost);
+  if (!r.free) c.help.fire--;
+  c.help.barrage++;
+  const n = guns(c).length;
+  m.kind = 'barrage';
+  m.left = BARRAGE.perGun * n;
+  m.volleyEvery = (BARRAGE.perGun * n) / BARRAGE.volleys;
+  m.sheaf = BARRAGE.sheaf;
+  say(c, 'MAKE IT A BARRAGE, OUT');
+  return true;
+}
+
+/** Our battery's shells, and the mortars' bombs: SHOT, the ranging round and the adjustment, the fire for effect. */
 export function stepRedleg(c: Combat, h: Body, world: World) {
+  stepMortars(c, h, world);
   const r = c.redleg;
   const m = r.mission;
   if (!m) return;
@@ -270,14 +310,15 @@ function unable(c: Combat, why: string): false {
   return false;
 }
 
-function nearOurs(c: Combat, p: Vec3): boolean {
-  return c.units.some((u) => u.alive && !u.enemy && u.troop && Math.hypot(u.x - p[0], u.z - p[2]) < DANGER_CLOSE_OURS);
+/** Any of our troops within `d` of a point (the battery's danger close by default)? */
+export function nearOurs(c: Combat, p: Vec3, d = DANGER_CLOSE_OURS): boolean {
+  return c.units.some((u) => u.alive && !u.enemy && u.troop && Math.hypot(u.x - p[0], u.z - p[2]) < d);
 }
 
-function ground(world: World, x: number, z: number): Vec3 {
+export function ground(world: World, x: number, z: number): Vec3 {
   return [x, terrainHeight(world, x, z), z];
 }
 
-function scatterAt(c: Combat, world: World, at: Vec3, sigma: number): Vec3 {
+export function scatterAt(c: Combat, world: World, at: Vec3, sigma: number): Vec3 {
   return ground(world, at[0] + gauss(c.rand) * sigma, at[2] + gauss(c.rand) * sigma);
 }

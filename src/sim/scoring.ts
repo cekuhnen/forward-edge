@@ -30,7 +30,7 @@ export const TARGET_VALUE: Record<UnitKind, number> = {
 export const FRIENDLY_PENALTY = 300;
 
 /** Points off for each kind of help asked for. */
-export const HELP_COST = { lase: 50, scoutLaunch: 100, scoutMove: 50, wingman: 200, fire: 75, barrage: 200 };
+export const HELP_COST = { lase: 50, scoutLaunch: 100, scoutMove: 50, wingman: 200, fire: 75, barrage: 200, mortar: 40 };
 /** A standoff strike's primary achieved without the umbrella ever seeing you. */
 export const UNSEEN_BONUS = 400;
 /** A Hind raid on one of our bases beaten before the base fell (raid.ts, PLAN.md 18.1). */
@@ -46,12 +46,14 @@ export interface HelpUsed {
   /** Fire missions and heavy barrages from our battery (redleg.ts). */
   fire?: number;
   barrage?: number;
+  /** Calls on the mortars (mortars.ts). */
+  mortar?: number;
 }
 
 /** What the help asked for costs, in points. */
 export function helpCost(h: HelpUsed): number {
   return h.lase * HELP_COST.lase + h.scoutLaunch * HELP_COST.scoutLaunch + h.scoutMove * HELP_COST.scoutMove + (h.wingman ? HELP_COST.wingman : 0)
-    + (h.fire ?? 0) * HELP_COST.fire + (h.barrage ?? 0) * HELP_COST.barrage;
+    + (h.fire ?? 0) * HELP_COST.fire + (h.barrage ?? 0) * HELP_COST.barrage + (h.mortar ?? 0) * HELP_COST.mortar;
 }
 
 export interface RiskInput {

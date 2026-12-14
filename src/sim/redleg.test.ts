@@ -121,7 +121,7 @@ describe('calling our battery', () => {
     expect(radio(far.c)).toEqual(['REDLEG: OUT OF RANGE']);
     const close = setup([['m1', 0, -3000 + DANGER_CLOSE_OURS - 100, { hold: true }]]);
     close.c.lock = 0;
-    expect(callForFire(close.c, close.h, close.world, 'fire', null, false)).toBe(false);
+    expect(callForFire(close.c, close.h, close.world, 'guns', null, false)).toBe(false);
     expect(radio(close.c)).toEqual(['REDLEG: DANGER CLOSE, UNABLE']);
     const none = setup();
     expect(callForFire(none.c, none.h, none.world, 'fire', null, false)).toBe(false);

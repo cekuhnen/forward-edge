@@ -52,6 +52,7 @@ import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, gauss, KT } from './math';
+import { mortarBurst } from './mortars';
 import { gridRef, inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
@@ -344,6 +345,9 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
     case 'arty':
       shellBurst(c, h, e.p, false, undefined, !!e.air);
       if (e.call) callShell(c, h, e.p);
+      break;
+    case 'mortar':
+      mortarBurst(c, h, e.p);
       break;
   }
 }

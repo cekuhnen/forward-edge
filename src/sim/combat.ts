@@ -176,8 +176,8 @@ export interface CombatInput {
   clearStored?: boolean;
   /** G: call the ground team to lase, or stand them down. */
   callTeam?: boolean;
-  /** K: a fire mission from our battery; Shift+K: a heavy barrage (redleg.ts). */
-  callFire?: 'fire' | 'barrage';
+  /** K: the mortars or our battery; Shift+K: our battery; Shift+K twice: a heavy barrage (redleg.ts, mortars.ts). */
+  callFire?: 'fire' | 'guns' | 'barrage';
   /** The INS cross, while the sector map is up: a point to call fire on. */
   mapIns?: [number, number] | null;
   /** J: send the scout helicopter forward, or to a new station facing you. */
@@ -305,6 +305,8 @@ export interface Help {
   /** Fire missions and heavy barrages called from our battery (redleg.ts). */
   fire: number;
   barrage: number;
+  /** Calls on the mortars (mortars.ts). */
+  mortar: number;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -581,7 +583,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     arty: createArtillery(),
     redleg: createRedleg(),
     wing: null,
-    help: { lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0 },
+    help: { lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0, mortar: 0 },
     coop: null,
     convoy: null,
     unitsVersion: 0,

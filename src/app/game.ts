@@ -56,7 +56,8 @@ import { flightStyle, type FlightStyle } from '../sim/learn';
 import { createSearch, searchCircle, searchPass, stepSearch, type Search } from '../sim/search';
 import { liveFixes } from '../sim/postfix';
 import type { MapArty } from '../ui/mapdraw';
-import { hasBattery, missionsLeft } from '../sim/redleg';
+import { hasMortars, SHEAF as MORTAR_SHEAF } from '../sim/mortars';
+import { BARRAGE_DOUBLE, hasBattery, missionsLeft } from '../sim/redleg';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -374,13 +375,20 @@ export class Game {
     };
   }
 
-  /** Our battery on the sector map: the call on its way and missions left; null with no battery. */
-  private mapArty(): { call: MapArty | null; missions: string } | null {
+  /** Our battery and mortars on the sector map: the calls on their way and missions left; null with neither. */
+  private mapArty(): { calls: MapArty[]; missions: string; mortars: string | null } | null {
     const c = this.combat;
-    if (this.training || !hasBattery(c)) return null;
-    const m = c.redleg.mission;
-    const call = m ? { x: m.aim[0], z: m.aim[2], r: m.sheaf * 2, label: m.phase === 'effect' ? 'SPLASH' : 'REDLEG' } : null;
-    return { call, missions: m ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT` };
+    const guns = hasBattery(c), tubes = hasMortars(c);
+    if (this.training || (!guns && !tubes)) return null;
+    const m = c.redleg.mission, mo = c.redleg.mortars;
+    const calls: MapArty[] = [];
+    if (m) calls.push({ x: m.aim[0], z: m.aim[2], r: m.sheaf * 2, label: m.phase === 'effect' ? 'SPLASH' : 'REDLEG' });
+    if (mo.mission) calls.push({ x: mo.mission.aim[0], z: mo.mission.aim[2], r: MORTAR_SHEAF * 2, label: mo.mission.phase === 'effect' ? 'SPLASH' : 'MORTARS' });
+    return {
+      calls,
+      missions: !guns ? '' : m ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT`,
+      mortars: !tubes ? null : mo.mission ? 'FIRING' : c.time < mo.readyAt ? 'RELAYING' : `${mo.missions} LEFT`,
+    };
   }
 
   private report(): FlightReport {
@@ -1096,6 +1104,19 @@ export class Game {
   private coopFlight: CoopFlight | null = null;
 
   private pendingEdges: string[] = [];
+  /** When Shift+K last called the guns (combat time): again within BARRAGE_DOUBLE makes it a barrage. */
+  private gunsCalledAt = -99;
+
+  /** What K, Shift+K and the pad's barrage ask of our fire this step. */
+  private fireCall(edges: string[]): 'fire' | 'guns' | 'barrage' | undefined {
+    if (edges.includes('PadBarrage')) return 'barrage';
+    if (edges.includes('Shift+KeyK')) {
+      const again = this.combat.time - this.gunsCalledAt < BARRAGE_DOUBLE;
+      this.gunsCalledAt = again ? -99 : this.combat.time;
+      return again ? 'barrage' : 'guns';
+    }
+    return edges.includes('KeyK') ? 'fire' : undefined;
+  }
   /** Hover hold autopilot, while engaged (Z). */
   private hover: HoverHold | null = null;
 
@@ -1292,8 +1313,8 @@ export class Game {
       // the team and the scout answer the radio while the map is up too
       callTeam: (flying || this.mode === 'map') && edges.includes('KeyG'),
       // K: our battery on the lock, a stored target or a post's fix; on the map, on the INS cross. Shift+K: a barrage
-      callFire: !(flying || this.mode === 'map') ? undefined
-        : edges.includes('Shift+KeyK') || edges.includes('PadBarrage') ? 'barrage' : edges.includes('KeyK') ? 'fire' : undefined,
+      // K: the mortars if they can, else the guns; Shift+K: the guns, and again at once a barrage (pad: hold R3)
+      callFire: !(flying || this.mode === 'map') ? undefined : this.fireCall(edges),
       mapIns: this.mode === 'map' ? [this.insX, this.insZ] : null,
       sendScout: (flying || this.mode === 'map') && edges.includes('KeyJ'),
       select: null,

@@ -149,7 +149,7 @@ describe('help costs points', () => {
     c.team = createTeam(world, { kind: 'scout', callsign: 'KIOWA 1', x: 0, z: 500, grid: '', over: [0, -1000], assigned: true });
     sendScout(c, world);
     expect(c.team.scout!.mode).toBe('transit');
-    expect(c.help).toEqual({ lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0 });
+    expect(c.help).toEqual({ lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0, mortar: 0 });
   });
 
   it('a standoff strike flown unseen earns the bonus, only with the primary', () => {
