@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
 import { applyDamage, createDamage, DAMAGED_ENGINE_POWER, engineWorks, hitHeli, SYS } from './damage';
-import { createThreatStates, decoyMissiles, FLAK_PUFF_LIFE, SKILL, heliCentre, stepEnemies, visualRange, type EnemyMissile } from './enemy';
+import { createThreatStates, decoyMissiles, FLAK_PUFF_LIFE, SKILL, heliCentre, stepEnemies, visualRange, WING_MISSILE, type EnemyMissile } from './enemy';
+import { createWingman } from './wingman';
 import { createFlyingHeli, type Heli } from './flight';
 import { rng } from './math';
 import { generateWorld, type World } from './terrain';
@@ -329,6 +330,30 @@ describe('Hinds', () => {
     expect(first).toBeLessThan(8);
     expect(launches).toBe(2);
     expect(hind.air!.aam).toBe(0);
+  });
+
+  it('sends its missiles at our wingman too; your flares do not draw them off', () => {
+    const { c, h, world } = setup([['hind', 0, -4000]], 60);
+    c.los = [false]; // it can't see you, only WOLF 2
+    const w = createWingman(world, h);
+    Object.assign(w, { mode: 'fly', x: 0, y: 40, z: -1500 });
+    c.wing = w;
+    c.units[0].heading = Math.PI;
+    c.rand = () => 0.99; // the wingman's flares fail, the gun misses
+    let launches = 0;
+    for (let t = 0; t < 30; t += DT) {
+      c.time += DT;
+      c.events = [];
+      stepEnemies(c, h, world, DT);
+      launches += c.events.filter((e) => e.sound === 'launch').length;
+      if (c.enemyMissiles.length) {
+        expect(c.enemyMissiles.every((m) => m.wing)).toBe(true);
+        decoyMissiles(c);
+        expect(c.enemyMissiles.some((m) => m.decoyed)).toBe(false);
+      }
+    }
+    expect(launches).toBe(2);
+    expect(w.hp).toBe(100 - 2 * WING_MISSILE);
   });
 
   it('cannot see you parked on the ground from far off', () => {

@@ -25,7 +25,8 @@
 // a few seconds later: change speed, height or heading and they burst where you were.
 // Most burst a little short, so you see them ahead of you, and their splinters carry onward.
 // Hinds wait until they see you, charge, fire forward, overshoot and come round again. On the
-// way in they loose their two IR air-to-air missiles from stand-off range, then close with the gun.
+// way in they loose their two IR air-to-air missiles from stand-off range (at you, the other
+// player or our wingman, who flares some of them), then close with the gun.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
@@ -49,7 +50,7 @@ import { frameOf } from './airframe';
 import { lineOfSight } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
 import { raidHeading } from './raid';
-import { HIND_SEES_WING, wingBurst, wingFlying, wingPos } from './wingman';
+import { HIND_SEES_WING, hurtWing, WING_CALLSIGN, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, gauss, KT } from './math';
@@ -188,6 +189,9 @@ const HIND_AAM_FIRST = 2.5;
 const HIND_AAM_CONE = 0.5;
 const HIND_AAM_MIN = 500;
 const HIND_AAM_MAX = 3200;
+/** Our wingman sees a missile coming and flares it this often; one that finds it takes this much of its health. */
+export const WING_FLARES = 0.45;
+export const WING_MISSILE = 45;
 
 /** Chance a seeker takes the flare / is fooled by the IR jammer at launch. */
 export const FLARE_DECOY: Record<Seeker, number> = { poor: 0.85, fair: 0.65, good: 0.45 };
@@ -223,6 +227,8 @@ export interface EnemyMissile {
   life: number;
   closest: number;
   trail: number;
+  /** Fired at our wingman, not you: it homes on WOLF 2, your flares don't fool it and it gives you no warning tone. */
+  wing?: boolean;
 }
 
 export function createThreatStates(units: Unit[]): ThreatState[] {
@@ -649,6 +655,16 @@ function launchMissile(c: Combat, h: Body, from: Vec3, hc: Vec3, seeker: Seeker)
   c.alertAt = c.time;
 }
 
+/** A Hind's missile at our wingman: it calls it, and its flares may draw it off. */
+function launchAtWing(c: Combat, from: Vec3, at: Vec3) {
+  const dir = norm(add(norm(sub(at, from)), [0, 0.1, 0]));
+  const decoyed = c.rand() < WING_FLARES;
+  c.enemyMissiles.push({ p: [...from] as Vec3, v: [dir[0] * 60, dir[1] * 60, dir[2] * 60], seeker: 'fair', decoyed, life: MISSILE_LIFE, closest: Infinity, trail: 0, wing: true });
+  c.events.push({ sound: 'launch', p: from });
+  c.alert = `${WING_CALLSIGN}: MISSILE LAUNCH, ${decoyed ? 'FLARES' : 'BREAKING'}`;
+  c.alertAt = c.time;
+}
+
 export function hurt(c: Combat, kind: 'gun' | 'mg' | 'missile') {
   c.hitAt = c.time;
   c.events.push({ sound: 'hit', p: [0, 0, 0] });
@@ -702,13 +718,19 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
   const hc = heliCentre(h);
   const hv: Vec3 = [h.vx, h.vy, h.vz];
   const keep: EnemyMissile[] = [];
+  const w = c.wing;
   for (const m of c.enemyMissiles) {
+    // the one at our wingman homes on it, and flies on straight once it has gone down or landed
+    if (m.wing && !wingFlying(w)) m.decoyed = true;
+    const tc = m.wing && wingFlying(w) ? wingPos(w) : hc;
+    const tv: Vec3 = m.wing && wingFlying(w) ? [Math.sin(w.heading) * w.speed, 0, -Math.cos(w.heading) * w.speed] : hv;
+    const gone = m.wing ? !wingFlying(w) : h.crashed;
     const speed = Math.min(MISSILE_SPEED, len(m.v) + MISSILE_ACCEL * dt);
     let dir = norm(m.v);
-    const d = len(sub(hc, m.p));
-    if (!m.decoyed && !h.crashed) {
+    const d = len(sub(tc, m.p));
+    if (!m.decoyed && !gone) {
       const tgo = d / speed;
-      dir = turnToward(dir, norm(sub(add(hc, hv, tgo), m.p)), MISSILE_TURN * c.skill.turn * dt);
+      dir = turnToward(dir, norm(sub(add(tc, tv, tgo), m.p)), MISSILE_TURN * c.skill.turn * dt);
     }
     m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
     m.p = add(m.p, m.v, dt);
@@ -718,10 +740,11 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
       c.blasts.push({ kind: 'trail', p: [...m.p] as Vec3, age: 0, life: 3.5 });
       m.trail = 0.025;
     }
-    const nd = len(sub(hc, m.p));
-    if (!h.crashed && !m.decoyed && nd < MISSILE_FUSE) {
+    const nd = len(sub(tc, m.p));
+    if (!gone && !m.decoyed && nd < MISSILE_FUSE) {
       c.blasts.push({ kind: 'rocket', p: [...m.p] as Vec3, age: 0, life: 0.8 });
-      hurt(c, 'missile');
+      if (m.wing && w) hurtWing(c, w, WING_MISSILE);
+      else hurt(c, 'missile');
       continue;
     }
     m.closest = Math.min(m.closest, nd);
@@ -737,7 +760,7 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
 
 /** Drop flares: every IR missile in flight may take the bait. */
 export function decoyMissiles(c: Combat) {
-  for (const m of c.enemyMissiles) if (!m.decoyed && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
+  for (const m of c.enemyMissiles) if (!m.decoyed && !m.wing && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
 }
 
 /**
@@ -953,12 +976,13 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const fwd: Vec3 = [Math.sin(u.heading), 0, -Math.cos(u.heading)];
   const toPrey = other ? sub(prey, pos) : to;
   const off = Math.acos(clamp(dot(fwd, norm([toPrey[0], 0, toPrey[2]])), -1, 1));
-  // an air-to-air missile at a helicopter (you or the other player) out of gun range
+  // an air-to-air missile out of gun range: at you, the other player or our wingman (not the scout)
   const aamMark = onMate ?? (onScout || onWing ? null : marks.find((m) => !m.out) ?? null);
-  if (a.mode === 'attack' && seen && aamMark && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
+  if (a.mode === 'attack' && seen && (aamMark || onWing) && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
     a.aam = (a.aam ?? HIND_AAM) - 1;
     a.aamCool = HIND_AAM_GAP * c.skill.reload;
-    shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
+    if (aamMark) shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
+    else launchAtWing(c, add(pos, fwd, 6), prey);
   }
   if (a.mode === 'attack' && seen && preyDist < HIND_GUN_RANGE && off < HIND_GUN_CONE && a.gunCool <= 0) {
     a.gunCool = HIND_GUN_GAP * c.skill.reload;

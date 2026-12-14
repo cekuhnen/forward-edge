@@ -11,7 +11,7 @@
 // It flies a simple path (no flight model): toward a point at up to 70 m/s, turning at a set rate,
 // over hills and trees like the scout. Hellfires (fire and forget) for armour and air defence,
 // the gun for soft targets close in and for Hinds. Air defence that sees it while it flies or
-// hovers high wears it down; Hinds go for it as they go for the scout (enemy.ts). Lost, it counts
+// hovers high wears it down; Hinds go for it as they go for the scout, missiles and all (enemy.ts). Lost, it counts
 // as one of our own units destroyed. Its kills count for the objectives but give half points.
 //
 // Pure simulation: no three.js, no DOM.
