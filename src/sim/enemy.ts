@@ -150,6 +150,8 @@ const SPLINTER_THROW = 3;
 /** A burst this close hurts like a missile warhead; out to FLAK_REACH, splinters. */
 export const FLAK_LETHAL = 7;
 export const FLAK_REACH = 18;
+/** Seconds the black puff of an S-60 shell hangs in the air, as long as an artillery air burst's. */
+export const FLAK_PUFF_LIFE = 10;
 const SPLINTER_HARM = 0.6;
 /** One ZSU-23-4 round in this many is a tracer you can see; the rest hit just the same. */
 const TRACER_EVERY = 4;
@@ -581,7 +583,7 @@ function stepShells(c: Combat, h: Heli, dt: number) {
     s.fuse -= dt;
     if (s.fuse > 0) return true;
     // the burst: a flash, then a black puff that hangs in the air
-    c.blasts.push({ kind: 'flak', p: [...s.p] as Vec3, age: 0, life: 4 });
+    c.blasts.push({ kind: 'flak', p: [...s.p] as Vec3, age: 0, life: FLAK_PUFF_LIFE });
     c.blasts.push({ kind: 'flash', p: [...s.p] as Vec3, age: 0, life: 0.2 });
     c.events.push({ sound: 'explosion', p: [...s.p] as Vec3 });
     const d = splinterDistance(hc, s.p, norm(s.v));

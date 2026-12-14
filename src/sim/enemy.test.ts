@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
 import { applyDamage, createDamage, DAMAGED_ENGINE_POWER, engineWorks, hitHeli, SYS } from './damage';
-import { createThreatStates, decoyMissiles, SKILL, heliCentre, stepEnemies, visualRange, type EnemyMissile } from './enemy';
+import { createThreatStates, decoyMissiles, FLAK_PUFF_LIFE, SKILL, heliCentre, stepEnemies, visualRange, type EnemyMissile } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { rng } from './math';
 import { generateWorld, type World } from './terrain';
@@ -217,6 +217,8 @@ describe('enemy fire', () => {
     expect(c.shells.length).toBe(0);
     expect(c.damage.hits).toBe(0);
     expect(c.blasts.some((b) => b.kind === 'flak')).toBe(true);
+    // its black puff hangs in the air a good while
+    expect(c.blasts.find((b) => b.kind === 'flak')?.life).toBe(FLAK_PUFF_LIFE);
   });
 
   it('chaff breaks radar tracking', () => {
