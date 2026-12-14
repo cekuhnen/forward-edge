@@ -403,6 +403,8 @@ const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
  */
 const GUN_SPLASH = 4;
 const GUN_SPLASH_HARM = 0.4;
+/** Seconds the dust a 30 mm round throws up hangs over where it burst: a walked burst leaves a haze. */
+export const GUN_DUST_LIFE = 4;
 
 const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.8, rocket: 1.1, hellfire: 1.5, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 8, hedp: 0.12 };
 
@@ -1217,7 +1219,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     const ground = solidHeight(world, p1[0], p1[2]);
     if (p1[1] <= ground) {
       const at: Vec3 = [p1[0], ground, p1[2]];
-      blast(c, 'dust', at);
+      c.blasts.push({ kind: 'dust', p: at, age: 0, life: GUN_DUST_LIFE });
       blast(c, 'hedp', at);
       gunSplash(c, world, at);
       continue;

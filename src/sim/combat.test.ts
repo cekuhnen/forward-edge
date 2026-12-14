@@ -674,6 +674,16 @@ describe('chain gun high explosive', () => {
     expect(c.blasts.filter((b) => b.kind === 'dust').length).toBe(5);
   });
 
+  it('leaves its dust hanging for a few seconds', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -600]]);
+    dropRound(c, world, 40);
+    run(c, h, world, 3);
+    expect(c.blasts.filter((b) => b.kind === 'dust').length).toBe(1);
+    run(c, h, world, 1.5);
+    expect(c.blasts.filter((b) => b.kind === 'dust').length).toBe(0);
+  });
+
   it('harms troops close to the burst, less the farther off, and none past its reach', () => {
     const world = flatWorld();
     const r = UNIT_TYPES.infantry.radius;

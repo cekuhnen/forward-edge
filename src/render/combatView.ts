@@ -132,6 +132,9 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
  */
 const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
+/** Seconds a dust cloud takes to puff up to full size, and how much it spreads each second after. */
+const DUST_PUFF = 0.6;
+const DUST_SPREAD = 0.15;
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -855,6 +858,8 @@ export class CombatView {
       const t = b.age / b.life;
       const m = this.blasts.next();
       let size = s.from + (s.to - s.from) * Math.sqrt(t);
+      // dust puffs up in the first moments however long it hangs, then spreads slowly as it drifts
+      if (b.kind === 'dust') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / DUST_PUFF))) * (1 + DUST_SPREAD * b.age);
       const least = BLAST_MIN[b.kind];
       if (least) size = Math.max(size, eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2])) * least * (1 - t * 0.5));
       m.scale.setScalar(size);
@@ -894,7 +899,7 @@ export class CombatView {
       mat.color.copy(col.set(s.color).lerp(end.set(s.end), Math.min(1, t * 1.6)));
       // by night only fire shows; smoke and dust are faint shapes in the moonlight
       if (this.look === 'night' && DARK_BY_NIGHT.has(b.kind)) mat.color.multiplyScalar(0.05);
-      mat.opacity = s.opacity * (1 - t * t);
+      mat.opacity = s.opacity * (b.kind === 'dust' ? (1 - t) ** 1.2 : 1 - t * t);
       // motor smoke by night, ours and the enemy's: a faint moonlit line, lit warm just behind the motor
       if (night && (b.kind === 'smoke' || b.kind === 'trail')) {
         mat.color.copy(SMOKE_MOONLIT).lerp(SMOKE_MOTORLIT, Math.max(0, 1 - b.age / SMOKE_MOTORLIT_FOR));

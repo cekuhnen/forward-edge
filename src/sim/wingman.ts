@@ -17,7 +17,7 @@
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
-import { clearHeight, damage, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
+import { clearHeight, damage, GUN_DUST_LIFE, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import type { Heli } from './flight';
 import { HALF, solidHeight, terrainHeight, type World } from './terrain';
 import { threatOf, unitName, type Unit } from './units';
@@ -292,7 +292,7 @@ function engage(c: Combat, w: Wingman, u: Unit, world: World, dt: number): boole
     for (let i = 0; i < ROUNDS; i++) if (c.rand() < p0) hits++;
     for (let i = 0; i < hits && u.alive; i++) damage(c, u, 'round', 1, 'wing');
     c.events.push({ sound: 'cannon', p });
-    c.blasts.push({ kind: hits ? 'spark' : 'dust', p: tc, age: 0, life: 0.4 });
+    c.blasts.push({ kind: hits ? 'spark' : 'dust', p: tc, age: 0, life: hits ? 0.4 : GUN_DUST_LIFE });
     return true;
   }
   return false;
