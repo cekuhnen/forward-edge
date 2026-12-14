@@ -135,6 +135,9 @@ export interface AirState {
   homeZ?: number;
   modeTime: number;
   gunCool: number;
+  /** IR air-to-air missiles left (left out: a full load, HIND_AAM), and seconds to the next launch. */
+  aam?: number;
+  aamCool?: number;
   /** Shot down and falling. */
   falling: boolean;
   /** The last burst was at our scout helicopter, not you. */

@@ -311,6 +311,26 @@ describe('Hinds', () => {
     expect(Math.hypot(hind.x - h.x, hind.z - h.z)).toBeLessThan(start - 1000);
   });
 
+  it('looses its two air-to-air missiles from stand-off range, a moment after it sees you', () => {
+    const { c, h, world } = setup([['hind', 0, -3000]], 60);
+    const hind = c.units[0];
+    hind.heading = Math.PI; // nose on you
+    let launches = 0;
+    let first = -1;
+    for (let t = 0; t < 30; t += DT) {
+      c.time += DT;
+      c.events = [];
+      stepEnemies(c, h, world, DT);
+      const n = c.events.filter((e) => e.sound === 'launch').length;
+      if (n && first < 0) first = t;
+      launches += n;
+    }
+    expect(first).toBeGreaterThan(1);
+    expect(first).toBeLessThan(8);
+    expect(launches).toBe(2);
+    expect(hind.air!.aam).toBe(0);
+  });
+
   it('cannot see you parked on the ground from far off', () => {
     const { c, h, world } = setup([['hind', 0, -3000]], 0);
     h.onGround = true;

@@ -24,7 +24,8 @@
 // The S-60 57mm throws clips of four shells fuzed to burst where you will be when they arrive,
 // a few seconds later: change speed, height or heading and they burst where you were.
 // Most burst a little short, so you see them ahead of you, and their splinters carry onward.
-// Hinds wait until they see you, charge, fire forward, overshoot and come round again.
+// Hinds wait until they see you, charge, fire forward, overshoot and come round again. On the
+// way in they loose their two IR air-to-air missiles from stand-off range, then close with the gun.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
@@ -173,6 +174,20 @@ const HIND_SIGHT = 5000;
 const HIND_EYES = 1.8;
 /** Our bases' air defence: Hinds won't come within this distance of a friendly base. */
 export const BASE_COVER = 2500;
+/** The Hind's nose gun: a burst every so often while the nose is this close on you, within this range. */
+const HIND_GUN_GAP = 2;
+const HIND_GUN_CONE = 0.22;
+const HIND_GUN_RANGE = 2000;
+/**
+ * Its IR air-to-air missiles: two on the wingtips, a fair seeker, fired off the nose from
+ * stand-off range a few seconds after it first sees you, and again while it has any left.
+ */
+export const HIND_AAM = 2;
+const HIND_AAM_GAP = 9;
+const HIND_AAM_FIRST = 2.5;
+const HIND_AAM_CONE = 0.5;
+const HIND_AAM_MIN = 500;
+const HIND_AAM_MAX = 3200;
 
 /** Chance a seeker takes the flare / is fooled by the IR jammer at launch. */
 export const FLARE_DECOY: Record<Seeker, number> = { poor: 0.85, fair: 0.65, good: 0.45 };
@@ -871,6 +886,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const covered = a.raidX === undefined && world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(prey[0] - b.x, prey[2] - b.z) < BASE_COVER);
   a.modeTime += dt;
   a.gunCool -= dt;
+  a.aamCool = (a.aamCool ?? 0) - dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
@@ -880,6 +896,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
     } else if (a.mode === 'wait' && onMate) onMate.out!.push({ k: 'alert', text: 'HIND IS AIRBORNE' });
+    // it needs a moment to get a seeker tone on you
+    a.aamCool = Math.max(a.aamCool ?? 0, HIND_AAM_FIRST * c.skill.reload);
     a.mode = 'attack';
     a.modeTime = 0;
   } else if (a.mode === 'return' && homeDist < 120) {
@@ -935,8 +953,15 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const fwd: Vec3 = [Math.sin(u.heading), 0, -Math.cos(u.heading)];
   const toPrey = other ? sub(prey, pos) : to;
   const off = Math.acos(clamp(dot(fwd, norm([toPrey[0], 0, toPrey[2]])), -1, 1));
-  if (a.mode === 'attack' && seen && preyDist < 1600 && off < 0.17 && a.gunCool <= 0) {
-    a.gunCool = 3 * c.skill.reload;
+  // an air-to-air missile at a helicopter (you or the other player) out of gun range
+  const aamMark = onMate ?? (onScout || onWing ? null : marks.find((m) => !m.out) ?? null);
+  if (a.mode === 'attack' && seen && aamMark && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
+    a.aam = (a.aam ?? HIND_AAM) - 1;
+    a.aamCool = HIND_AAM_GAP * c.skill.reload;
+    shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
+  }
+  if (a.mode === 'attack' && seen && preyDist < HIND_GUN_RANGE && off < HIND_GUN_CONE && a.gunCool <= 0) {
+    a.gunCool = HIND_GUN_GAP * c.skill.reload;
     st.burst = 12;
     a.onScout = other;
     a.onMate = onMate?.id;
