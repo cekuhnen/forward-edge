@@ -6,6 +6,7 @@ import type { Mission } from '../sim/mission';
 import { gridRef, type World } from '../sim/terrain';
 import { Gfx, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS } from '../ui/theme';
+import { textWidth } from '../ui/font';
 import { num } from './menu';
 
 /** "DESTROY ENEMY ARMOR" -> "Destroy enemy armor". */
@@ -14,6 +15,8 @@ export const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 export interface OrdersInfo {
   /** The front or the zones held, top right of the AREA line, and red when worse than at the start. */
   tag?: { text: string; red: boolean };
+  /** Which of the region's maps the war is on (0 the first), in the heading; left out in training. */
+  sector?: number;
   /** In flight: which objectives are done, marked after each. */
   done?: { primary: boolean; secondary: boolean };
 }
@@ -25,6 +28,11 @@ export function drawOrders(g: Gfx, m: Mission, world: World, o: OrdersInfo = {})
   g.text('OPS ORDER', x, 22, P.ink, 'bold');
   g.text(m.orderNo, x + 72, 22, P.blue, 'bold');
   g.text(`H-HOUR ${m.hHour}`, W - x, 22, P.blue, 'bold', 'right');
+  // the map sheet, in the heading: the AREA line has no room beside the front's tag
+  if (o.sector !== undefined) {
+    g.text('SECTOR', W / 2 - 8, 22, P.ink, 'bold');
+    g.text(String(o.sector + 1), W / 2 - 8 + textWidth('SECTOR ', 'bold'), 22, P.blue, 'bold');
+  }
   g.text('ATK HEL BN,', x, 31, P.ink, 'bold');
   g.text(m.unit, x + 84, 31, P.blue, 'bold');
   g.text('AREA:', x, 40, P.ink, 'bold');

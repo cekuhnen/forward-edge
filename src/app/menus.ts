@@ -249,7 +249,8 @@ export class BriefingScreen extends Menu {
     // the zones we hold, red when fewer than at the start of the offensive; the straight line without zones
     const tag = war ? { text: warTag(war), red: warCount(war).ours < warCount(newWar(this.app.ctx.world, 0)).ours }
       : f ? { text: frontTag(f), red: f.km < 0 } : undefined;
-    drawOrders(g, this.app.mission!, this.app.ctx.world, { tag });
+    // the sector with the front (none in training): the map the war is on, as on the war map
+    drawOrders(g, this.app.mission!, this.app.ctx.world, { tag, sector: f ? this.app.ctx.world.sector ?? 0 : undefined });
   }
 
   private drawIntel(g: Gfx) {
