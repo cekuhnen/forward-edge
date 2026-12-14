@@ -245,6 +245,16 @@ describe('air bursts (19.3)', () => {
     expect(hovering(20, 300)).toBe(0);
   });
 
+  it('leave their smoke hanging: the pall of a ground burst 20 s, the puff of an air burst 10 s', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world);
+    h.y = 400;
+    shellBurst(c, h, [0, 0, 0], true);
+    shellBurst(c, h, [300, 30, 0], true, 0);
+    expect(c.blasts.find((b) => b.kind === 'pall')?.life).toBe(20);
+    expect(c.blasts.find((b) => b.kind === 'flak')?.life).toBe(10);
+  });
+
   it('look like a black puff with dust below, not a fountain of earth', () => {
     const world = flatWorld();
     const { c, h } = setup(world);

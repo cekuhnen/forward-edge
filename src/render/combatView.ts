@@ -144,6 +144,13 @@ const HIT_SMOKE_SPREAD = 0.12;
 /** Motor smoke: seconds a puff takes to spread to full width however long it hangs, then its spread a second. */
 const SMOKE_GROW = 4;
 const SMOKE_SPREAD = 0.08;
+/**
+ * Shell smoke that hangs: seconds it takes to billow up to full size however long it lasts, how
+ * much it spreads each second after, and how fast it drifts up then, metres a second.
+ */
+const HANG: Partial<Record<BlastKind, [number, number, number]>> = { pall: [8, 0.04, 1.5], flak: [4, 0.06, 0.3] };
+/** Warm dust and smoke on the infrared camera has cooled to nothing by this many seconds. */
+const IR_COOL = 8;
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -867,8 +874,13 @@ export class CombatView {
       const t = b.age / b.life;
       const m = this.blasts.next();
       let size = s.from + (s.to - s.from) * Math.sqrt(t);
-      // dust puffs up in the first moments however long it hangs, then spreads slowly as it drifts
+      // motor smoke spreads to full width in a few seconds however long it hangs, then slowly on
       if (b.kind === 'smoke') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / SMOKE_GROW))) * (1 + SMOKE_SPREAD * Math.max(0, b.age - SMOKE_GROW));
+      // a shell's smoke billows up as it always did, then hangs, spreading and drifting up
+      const hang = HANG[b.kind];
+      const grown = hang ? Math.min(1, b.age / hang[0]) : t;
+      if (hang) size = (s.from + (s.to - s.from) * Math.sqrt(grown)) * (1 + hang[1] * Math.max(0, b.age - hang[0]));
+      // dust puffs up in the first moments however long it hangs, then spreads slowly as it drifts
       if (b.kind === 'dust') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / DUST_PUFF))) * (1 + DUST_SPREAD * b.age);
       // a rocket's or Hellfire's burst: the fireball swells as it burns, then its smoke hangs and spreads
       const fireFor = FIRE_FOR[b.kind];
@@ -902,7 +914,7 @@ export class CombatView {
         if (this.craters.length >= MAX_CRATERS) this.craters.shift();
         this.craters.push({ x: b.p[0], y: b.p[1] - 2, z: b.p[2], at: c.time - b.age, seed: Math.abs(b.p[0] * 0.13 + b.p[2] * 0.07) % 1 });
       }
-      m.position.set(b.p[0], b.p[1] + s.rise * t + size * 0.4, b.p[2]);
+      m.position.set(b.p[0], b.p[1] + s.rise * grown + (hang ? hang[2] * Math.max(0, b.age - hang[0]) : 0) + size * 0.4, b.p[2]);
       // a flare lights the ground under it all the while it burns, flickering, dying as it burns out
       if (b.kind === 'flare' && night) {
         const flick = 0.8 + 0.2 * Math.sin(c.time * 31 + b.p[0]) * Math.sin(c.time * 17 + b.p[2]);
@@ -939,7 +951,7 @@ export class CombatView {
           hmat.opacity = s.opacity * (1 - t * t);
         } else {
           hmat.color.copy(IR_WARM);
-          hmat.opacity = 0.55 * (1 - t) ** 1.5;
+          hmat.opacity = 0.55 * (1 - Math.max(t, Math.min(1, b.age / IR_COOL))) ** 1.5;
         }
       }
     }

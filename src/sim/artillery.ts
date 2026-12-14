@@ -85,6 +85,9 @@ const EARTH_STEP = 4;
 const EARTH_JITTER = 2.5;
 /** Puffs of dust kicked up under an air burst. */
 const AIR_DUST = 5;
+/** Seconds the smoke of a shell hangs: the pall over a ground burst, the black puff of an air burst. */
+const PALL_LIFE = 20;
+const PUFF_LIFE = 10;
 /** The fuzes: burst height without a post watching, the lowest and highest it can be set, and its error (1 sigma), metres. */
 export const HOB_BLIND = 15;
 export const HOB_MIN = 8;
@@ -162,7 +165,7 @@ export function stepArtillery(c: Combat, h: Body, world: World) {
 export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean, ground?: number, airBurst = ground !== undefined) {
   if (local && ground !== undefined) {
     // a black puff, its flash, and the splinters kicking up dust below
-    c.blasts.push({ kind: 'flak', p: [...p] as Vec3, age: 0, life: 4 });
+    c.blasts.push({ kind: 'flak', p: [...p] as Vec3, age: 0, life: PUFF_LIFE });
     c.blasts.push({ kind: 'flash', p: [...p] as Vec3, age: 0, life: 0.2 });
     for (let k = 0; k < AIR_DUST; k++) {
       const a = (k / AIR_DUST) * Math.PI * 2 + c.rand(), r = (p[1] - ground) * 0.6 + 4;
@@ -177,7 +180,7 @@ export function shellBurst(c: Combat, h: Body, p: Vec3, local: boolean, ground?:
     }
     // the fireball, and the dust and smoke left hanging over the spot
     c.blasts.push({ kind: 'shell', p: [p[0], p[1] + 2, p[2]], age: 0, life: 0.7 });
-    c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: 8 });
+    c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: PALL_LIFE });
     c.events.push({ sound: 'explosion', p });
   }
   if (h.crashed) return;
