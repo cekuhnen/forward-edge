@@ -587,6 +587,41 @@ describe('Hellfire targets', () => {
     });
   }
 
+  for (const realistic of [false, true]) {
+    it(`${realistic ? 'realistic' : 'easy'}: three stored, three quick presses, each Hellfire kills its own`, () => {
+      const world = flatWorld();
+      const { c, h } = setup(world, [['tank', -40, -2000], ['tank', 0, -2020], ['tank', 40, -2000]], 40);
+      aimAt(h, c.units[1]);
+      c.selected = 'hellfire';
+      for (const id of [0, 1, 2]) {
+        c.lock = id;
+        stepCombat(c, h, world, { ...idle(), storeTarget: true, realistic }, DT);
+      }
+      // the third press comes after the lock's tank is dead: it still fires, at the last one waiting
+      for (const gap of [0.3, 6, 0]) {
+        press(c, h, world, { realistic });
+        run(c, h, world, gap, { realistic });
+      }
+      run(c, h, world, 20, { realistic });
+      expect(c.stores.hellfire).toBe(5);
+      expect(c.units.map((u) => u.alive)).toEqual([false, false, false]);
+    });
+  }
+
+  it('realistic: a press too soon for the laser is queued, and goes 3 s after the last', () => {
+    const world = flatWorld();
+    const { c, h } = pair(world);
+    c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
+    c.lock = 0;
+    press(c, h, world, { realistic: true });
+    press(c, h, world, { realistic: true });
+    expect(c.note).toBe('HELLFIRE QUEUED (1)');
+    expect(c.stores.hellfire).toBe(7);
+    run(c, h, world, 3, { realistic: true });
+    expect(c.stores.hellfire).toBe(6);
+    expect(c.hellfireQueue).toBe(0);
+  });
+
   it('realistic: the laser moves on to the next missile\'s target after the first hits', () => {
     const world = flatWorld();
     const { c, h } = pair(world);

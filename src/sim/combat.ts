@@ -21,6 +21,10 @@
 //   Hellfire    each missile goes for its own target: the lock if no Hellfire is on its way
 //               to it yet, else the next stored target that has none. Held Space ripples them
 //               off, one every 1.5 s (Easy) or 3 s (Realistic), until every target has one.
+//               With no lock and a stored target still waiting, Space fires at it rather than
+//               locking what is under the cross. Realistic: presses faster than 3 s apart for
+//               targets the laser is not on are queued and go at that interval, as the laser
+//               can only serve one missile at a time.
 //               Arms after 250 m. Kills armour and bunkers, not soft targets.
 //               Easy: fire and forget, the missile keeps its target to impact.
 //               Realistic: semi-active laser. Our laser is on the lock. A missile flies its
@@ -220,6 +224,8 @@ export interface Combat {
   stored: StoredTarget[];
   /** Last Hellfire launch (for the ripple held Space fires). */
   hellfireAt: number;
+  /** Realistic: presses that came too soon for the laser to serve them, fired one per ripple interval. */
+  hellfireQueue: number;
   /** Realistic: a Hellfire on the lock is done, so the laser moves to the next one's target. */
   handoff: boolean;
   /** The ground team with a laser designator, in missions that have one. */
@@ -536,6 +542,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     candidate: null,
     stored: [],
     hellfireAt: -99,
+    hellfireQueue: 0,
     handoff: false,
     team: null,
     los: units.map(() => false),
@@ -859,7 +866,9 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     // with the ground team on a target and no lock of our own, Space fires on their laser
     // and the same on the other player's laser in co-op
     const onTeam = c.selected === 'hellfire' && ((c.team !== null && c.team.target !== null && teamOn(c, c.team.target)) || mateSpot(c) !== null);
-    if (c.lock === null && c.candidate !== null && !onTeam) {
+    // and with a stored target still waiting for its Hellfire: Space fires at it, not locks whatever is under the cross
+    const storedWaiting = c.selected === 'hellfire' && freeStored(c, h) !== undefined;
+    if (c.lock === null && c.candidate !== null && !onTeam && !storedWaiting) {
       c.lock = c.candidate;
       c.candidate = null;
       c.fireBlocked = true;
@@ -871,6 +880,12 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     if (!fireHellfire(c, h, world, input.look, !!input.realistic, true)) c.hellfireAt = c.time;
   } else if (input.autoFire && input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
     fire(c, h, world, input.look, input.realistic);
+  }
+  // realistic: presses that came too soon go one per ripple interval, so the laser can serve each in turn
+  if (c.hellfireQueue > 0 && (!input.realistic || c.selected !== 'hellfire')) c.hellfireQueue = 0;
+  else if (c.hellfireQueue > 0 && c.time - c.hellfireAt >= RIPPLE_REALISTIC) {
+    c.hellfireQueue--;
+    if (!fireHellfire(c, h, world, input.look, true, true)) c.hellfireQueue = 0;
   }
 
   // gun: the rounds go out at the chain gun's rate
@@ -997,10 +1012,8 @@ function knownPos(c: Combat, id: number): Vec3 {
  * the ripple of held Space does not. Returns null, with a note, when there is none.
  */
 function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
-  const nose = viewAxes(h, 0);
-  const eye = eyePos(h);
-  const engaged = new Set(c.missiles.filter((m) => m.kind === 'hellfire').map((m) => m.target));
-  const inArc = (id: number) => Math.abs(viewAngles(nose, sub(knownPos(c, id), eye)).h) <= HELLFIRE_ARC;
+  const engaged = hellfireEngaged(c);
+  const inArc = hellfireInArc(c, h);
   const team = c.team && (c.team.state === 'acquiring' || c.team.state === 'lasing') ? c.team.target : null;
   const mate = mateSpot(c)?.id ?? null;
   const ids = [...new Set([...(c.lock !== null ? [c.lock] : []), ...(team !== null ? [team] : []), ...(mate !== null ? [mate] : []), ...c.stored.map((e) => e.id)])].filter((id) => c.units[id].alive);
@@ -1009,6 +1022,25 @@ function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
   if (!ripple && c.lock !== null && inArc(c.lock)) return c.lock;
   if (!ripple) note(c, ids.length === 0 ? 'HELLFIRE NEEDS A LOCK' : 'TARGET OUT OF ARC');
   return null;
+}
+
+/** Units a Hellfire is on its way to. */
+function hellfireEngaged(c: Combat): Set<number | undefined> {
+  return new Set(c.missiles.filter((m) => m.kind === 'hellfire').map((m) => m.target));
+}
+
+/** Whether a target, where it is known to be, is within the Hellfire's launch arc off the nose. */
+function hellfireInArc(c: Combat, h: Heli): (id: number) => boolean {
+  const nose = viewAxes(h, 0);
+  const eye = eyePos(h);
+  return (id) => Math.abs(viewAngles(nose, sub(knownPos(c, id), eye)).h) <= HELLFIRE_ARC;
+}
+
+/** The first stored target in the arc with no Hellfire on its way, or undefined. */
+function freeStored(c: Combat, h: Heli): number | undefined {
+  const engaged = hellfireEngaged(c);
+  const inArc = hellfireInArc(c, h);
+  return c.stored.find((e) => c.units[e.id].alive && !engaged.has(e.id) && inArc(e.id))?.id;
 }
 
 /** Launch one Hellfire. False when none went (no target, none left, looking aside). */
@@ -1023,6 +1055,13 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   }
   const target = hellfireTarget(c, h, ripple);
   if (target === null) return false;
+  // realistic: one laser serves one missile at a time. A press too soon after the last, for a target
+  // the laser is not on, waits its turn: fired straight off it would reach its target unlased and miss
+  if (realistic && !ripple && target !== c.lock && !teamOn(c, target) && mateSpot(c)?.id !== target && c.time - c.hellfireAt < RIPPLE_REALISTIC) {
+    if (c.hellfireQueue < MAX_STORED) c.hellfireQueue++;
+    note(c, `HELLFIRE QUEUED (${c.hellfireQueue})`);
+    return true;
+  }
   // a stored target that moved while you were on the ground: only where it was is known
   const blind = target !== c.lock && !teamOn(c, target) && !!c.stored.find((e) => e.id === target)?.stale;
   const eye = eyePos(h);
