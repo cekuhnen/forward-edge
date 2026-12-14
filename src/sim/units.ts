@@ -150,6 +150,10 @@ export interface AirState {
   /** IR air-to-air missiles left (left out: a full load, HIND_AAM), and seconds to the next launch. */
   aam?: number;
   aamCool?: number;
+  /** It has found our ground team and makes rocket runs on it (team.ts), seconds to the next salvo, and the salvo in flight. */
+  teamHunt?: boolean;
+  rocketCool?: number;
+  salvo?: { from: [number, number, number]; hits: [number, number, number][]; t0: number; t1: number; trail: number };
   /** Shot down and falling. */
   falling: boolean;
   /** The last burst was at our scout helicopter, not you. */

@@ -27,6 +27,7 @@
 // Hinds wait until they see you, charge, fire forward, overshoot and come round again. On the
 // way in they loose their two IR air-to-air missiles from stand-off range (at you, the other
 // player, our wingman or our scout; the last two flare some of them), then close with the gun.
+// A ground team it has found gets rocket salvos and the gun instead (team.ts).
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
@@ -49,7 +50,7 @@ import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
 import { frameOf } from './airframe';
 import { lineOfSight } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutHit, scoutPos } from './scout';
-import { say } from './team';
+import { hindFindsTeam, say, teamBurst, teamHuntable, teamRockets } from './team';
 import { raidHeading } from './raid';
 import { HIND_SEES_WING, hurtWing, WING_CALLSIGN, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
@@ -200,6 +201,16 @@ const HIND_AAM_FIRST = 2.5;
 const HIND_AAM_CONE = 0.5;
 const HIND_AAM_MIN = 500;
 const HIND_AAM_MAX = 3200;
+/** Rocket salvos at a ground team it has found: off the nose from this range, so often, this fast. */
+const HIND_ROCKET_MIN = 500;
+const HIND_ROCKET_MAX = 2500;
+const HIND_ROCKET_CONE = 0.15;
+const HIND_ROCKET_GAP = 6;
+const HIND_ROCKET_SPEED = 550;
+const SALVO = 4;
+const SALVO_SPREAD = 25;
+/** It forgets a team it found once this far from them. */
+const HIND_FORGETS_TEAM = 4000;
 /** Our wingman sees a missile coming and flares it this often; one that finds it takes this much of its health. */
 export const WING_FLARES = 0.45;
 export const WING_MISSILE = 45;
@@ -863,8 +874,26 @@ function tellScramble(c: Combat, m: Mark, ans: GridAnswer) {
   shoot(c, m, { k: 'alert', text: `HIND LAUNCHED ${clockBearing(m.h, u.x, u.z)} ${km.toFixed(1)} KM` });
 }
 
+/** A Hind's rocket salvo in flight: smoke trails on their way, then bursts round the team. */
+function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: number) {
+  const s = a.salvo!;
+  const f = clamp((c.time - s.t0) / (s.t1 - s.t0), 0, 1);
+  s.trail -= dt;
+  if (s.trail <= 0 && f < 1) {
+    s.trail = 0.03;
+    for (const p of s.hits) c.blasts.push({ kind: 'trail', p: add(s.from, sub(p, s.from), f), age: 0, life: 1.2 });
+  }
+  if (f < 1) return;
+  for (const p of s.hits) c.blasts.push({ kind: 'rocket', p: [p[0], solidHeight(world, p[0], p[2]) + 1, p[2]], age: 0, life: 0.8 });
+  c.events.push({ sound: 'explosion', p: s.hits[0] });
+  teamRockets(c);
+  a.salvo = undefined;
+}
+
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
   const a = u.air!;
+  // rockets already on their way land, whatever becomes of the Hind
+  if (a.salvo) stepSalvo(c, world, a, dt);
   if (!u.alive) {
     if (!a.falling) return;
     a.vy -= G * dt;
@@ -940,7 +969,21 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       onMate = m;
     }
   }
-  const other = onScout || onWing || onMate !== null;
+  // and our ground team, once it has found them: only when there is no helicopter to go for
+  let onTeam = false;
+  const gt = c.team;
+  if (!teamHuntable(gt)) a.teamHunt = false;
+  else {
+    if (a.teamHunt && Math.hypot(gt.p[0] - u.x, gt.p[2] - u.z) > HIND_FORGETS_TEAM) a.teamHunt = false;
+    if (!a.teamHunt && hindFindsTeam(c, gt, world, pos, dt)) a.teamHunt = true;
+    if (a.teamHunt && !(st.seen || onScout || onWing || onMate)) {
+      prey = gt.p;
+      preyV = [0, 0, 0];
+      preyDist = len(sub(gt.p, pos));
+      onTeam = true;
+    }
+  }
+  const other = onScout || onWing || onMate !== null || onTeam;
   const seen = st.seen || other;
   // near one of our bases the prey is under its air defence: the Hind turns back
   // (a raider came for the base: the cover doesn't turn it back)
@@ -948,6 +991,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   a.modeTime += dt;
   a.gunCool -= dt;
   a.aamCool = (a.aamCool ?? 0) - dt;
+  a.rocketCool = (a.rocketCool ?? 0) - dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
@@ -1015,12 +1059,20 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const toPrey = other ? sub(prey, pos) : to;
   const off = Math.acos(clamp(dot(fwd, norm([toPrey[0], 0, toPrey[2]])), -1, 1));
   // an air-to-air missile out of gun range: at you, the other player, our wingman or our scout
-  const aamMark = onMate ?? (onScout || onWing ? null : marks.find((m) => !m.out) ?? null);
-  if (a.mode === 'attack' && seen && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
+  const aamMark = onMate ?? (onScout || onWing || onTeam ? null : marks.find((m) => !m.out) ?? null);
+  if (a.mode === 'attack' && seen && !onTeam && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
     a.aam = (a.aam ?? HIND_AAM) - 1;
     a.aamCool = HIND_AAM_GAP * c.skill.reload;
     if (aamMark) shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
     else launchAtFriend(c, add(pos, fwd, 6), prey, onWing ? 'wing' : 'scout');
+  }
+  // a rocket salvo at our ground team, a few seconds' flight
+  if (onTeam && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
+    a.rocketCool = HIND_ROCKET_GAP * c.skill.reload;
+    const from = add(pos, fwd, 6);
+    const hits = Array.from({ length: SALVO }, (): [number, number, number] => [prey[0] + gauss(c.rand) * SALVO_SPREAD, prey[1], prey[2] + gauss(c.rand) * SALVO_SPREAD]);
+    a.salvo = { from: [from[0], from[1], from[2]], hits, t0: c.time, t1: c.time + preyDist / HIND_ROCKET_SPEED, trail: 0 };
+    c.events.push({ sound: 'rocket', p: from });
   }
   if (a.mode === 'attack' && seen && preyDist < HIND_GUN_RANGE && off < HIND_GUN_CONE && a.gunCool <= 0) {
     a.gunCool = HIND_GUN_GAP * c.skill.reload;
@@ -1031,6 +1083,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     if (onMate) onMate.out!.push({ k: 'sound', sound: 'enemyGun', p: pos });
     if (onScout) hindBurst(c);
     if (onWing) wingBurst(c);
+    if (onTeam) teamBurst(c);
   }
   if (st.burst > 0) {
     st.burst--;

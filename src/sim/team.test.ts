@@ -315,6 +315,39 @@ describe('ground team', () => {
     expect(c.alert).toBe('SABRE 2: HIND OVERHEAD. GOING QUIET');
   });
 
+  it('a Hind that finds them pinned makes rocket runs on them; you in its sight come first', () => {
+    for (const youSeen of [false, true]) {
+      const world = flatWorld();
+      const { c, h } = setup(world, [['tank', 0, -2500]], [700, -800], youSeen ? 200 : 8);
+      c.rand = () => 0;
+      step(c, h, world, { callTeam: true });
+      run(c, h, world, 7);
+      expect(c.team!.state).toBe('pinned');
+      // a Hind 2.2 km east of them, nose on them
+      c.units.push({ id: 1, kind: 'hind', x: 2900, y: 40, z: -800, heading: -Math.PI / 2, hp: 8, alive: true, enemy: true, group: 0, air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } });
+      c.los.push(youSeen);
+      c.threats = createThreatStates(c.units);
+      c.rand = () => 0.2;
+      // up high 1.5 km from the Hind, in plain sight
+      if (youSeen) {
+        h.x = 2900;
+        h.z = -2300;
+        h.agl = 200;
+      }
+      let rockets = 0, called = false;
+      for (let t = 0; t < 25 && c.team!.state !== 'lost'; t += DT) {
+        c.events = [];
+        step(c, h, world, {});
+        rockets += c.events.filter((e) => e.sound === 'rocket').length;
+        called ||= c.alert === 'SABRE 2: HIND ON US. WE NEED HELP';
+      }
+      if (!youSeen) expect(called).toBe(true);
+      expect(rockets > 0).toBe(!youSeen);
+      // the tank alone takes about 80 s; the Hind's rockets bring them down well before that
+      if (!youSeen) expect(c.team!.state).toBe('lost');
+    }
+  });
+
   it('G with no team says so', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [], [0, 0]);

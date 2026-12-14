@@ -16,7 +16,9 @@
 // Risk: each second of lasing, every armed enemy that can see the team may spot them. Then
 // they are pinned down by the two nearest, named on the radio, until those are destroyed;
 // left for about 40 seconds the team is lost, which counts as one of our own units destroyed. A Hind within 1.5 km
-// makes them go quiet (laser off) until it has gone.
+// makes them go quiet (laser off) until it has gone. A Hind that sees them pinned down, or catches
+// them lasing, makes rocket and gun runs on them (enemy.ts) until it is shot down or they are lost.
+// It goes for a helicopter first; once they move off, it has lost them.
 //
 // The OH-58D scout helicopter is the other kind of support (scout.ts): it lases the same way,
 // but flies where it is sent (J), finds and stores targets itself, and Hinds hunt it.
@@ -92,6 +94,14 @@ const MAX_ATTACKERS = 2;
 /** Health lost per second for each enemy firing on them: two take about 40 s. */
 const FIRE_RATE = 1.2;
 const HIND_QUIET = 1500;
+/** A Hind finds a team in a fire fight in its sight this far off, and one lasing at this chance a second. */
+export const HIND_SEES_TEAM = 2500;
+const HIND_FIND_RATE = 0.12;
+/** A rocket salvo that lands on them, and a gun burst: how much they take and how often. */
+export const TEAM_ROCKETS = 25;
+const ROCKET_HIT = 0.65;
+const TEAM_BURST = 12;
+const TEAM_BURST_HIT = 0.5;
 /** Realistic: the seeker sees their spot only within this angle of the team's line to the target. */
 export const TEAM_ANGLE = 60 * Math.PI / 180;
 const EYE = 2;
@@ -346,6 +356,40 @@ export function stepTeam(c: Combat, h: Heli, world: World, dt: number) {
       }
       break;
   }
+}
+
+/** A ground team a Hind can go after: not the scout, not lost, and not on the move (then it has lost them). */
+export function teamHuntable(t: Team | null): t is Team {
+  return !!t && !t.scout && t.state !== 'lost' && t.state !== 'moving';
+}
+
+/** Does a Hind at `from` find the team now? Pinned down they are plain to see; lasing, in a while. */
+export function hindFindsTeam(c: Combat, t: Team, world: World, from: Vec3, dt: number): boolean {
+  if (Math.hypot(t.p[0] - from[0], t.p[2] - from[2]) > HIND_SEES_TEAM || !lineOfSight(world, from, t.p)) return false;
+  const found = t.state === 'pinned' || ((t.state === 'lasing' || t.state === 'acquiring') && !t.quiet && c.rand() < HIND_FIND_RATE * dt);
+  if (found) say(c, t, 'HIND ON US. WE NEED HELP');
+  return found;
+}
+
+/** Hurt by a Hind; a call each time they drop below 75, 50 and 25 percent. */
+function hindHit(c: Combat, t: Team, dmg: number, what: string) {
+  if (t.state === 'lost') return;
+  const was = t.hp;
+  t.hp -= dmg;
+  if (t.hp <= 0) loseTeam(c, t);
+  else if (Math.ceil(was / 25) !== Math.ceil(t.hp / 25)) say(c, t, `${what}. ${Math.round(t.hp)} PERCENT`);
+}
+
+/** A Hind's rocket salvo lands round them. */
+export function teamRockets(c: Combat) {
+  const t = c.team;
+  if (t && !t.scout && c.rand() < ROCKET_HIT) hindHit(c, t, TEAM_ROCKETS, 'ROCKETS ON US');
+}
+
+/** A Hind's gun burst at them. */
+export function teamBurst(c: Combat) {
+  const t = c.team;
+  if (t && !t.scout && c.rand() < TEAM_BURST_HIT) hindHit(c, t, TEAM_BURST, 'TAKING FIRE FROM THE HIND');
 }
 
 /** Lost: counts as one of our own units destroyed. */
