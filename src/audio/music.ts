@@ -113,7 +113,7 @@ export interface Music {
 }
 
 /** Schedule a score on `ctx`, intro time 0 at audio time `t0`, through a bus into `out`. */
-export function playScore(ctx: AudioContext, out: AudioNode, events: NoteEvent[], t0: number, level = 0.2): Music {
+export function playScore(ctx: AudioContext, out: AudioNode, events: NoteEvent[], t0: number, level = 0.3): Music {
   const bus = ctx.createGain();
   bus.gain.value = level;
   bus.connect(out);
