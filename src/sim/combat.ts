@@ -415,7 +415,7 @@ const GUN_SPLASH_HARM = 0.4;
 /** Seconds the dust a 30 mm round throws up hangs over where it burst: a walked burst leaves a haze. */
 export const GUN_DUST_LIFE = 4;
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 2.5, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
+const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 

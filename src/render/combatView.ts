@@ -136,10 +136,10 @@ const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.0
 const DUST_PUFF = 0.6;
 const DUST_SPREAD = 0.15;
 /**
- * A rocket or Hellfire bursting: seconds its fireball burns before it is all smoke, and how much
- * that smoke spreads each second as it hangs and drifts over the spot.
+ * A rocket or Hellfire bursting, or a vehicle blowing up: seconds its fireball burns before it is
+ * all smoke, and how much that smoke spreads each second as it hangs and drifts over the spot.
  */
-const FIRE_FOR: Partial<Record<BlastKind, number>> = { rocket: 0.7, hellfire: 0.95 };
+const FIRE_FOR: Partial<Record<BlastKind, number>> = { rocket: 0.7, hellfire: 0.95, kill: 1.3 };
 const HIT_SMOKE_SPREAD = 0.12;
 /** Motor smoke: seconds a puff takes to spread to full width however long it hangs, then its spread a second. */
 const SMOKE_GROW = 4;
@@ -179,7 +179,7 @@ const SMOKE_FIRELIT = new THREE.Color('#4a2410');
  * A wreck's column of smoke: puffs in it, seconds each takes to climb, how high it climbs and how
  * wide it spreads up there (metres), and how far the wind carries it per metre a second of wind.
  */
-const PLUME_PUFFS = 18;
+const PLUME_PUFFS = 26;
 /**
  * A fuel tanker's wreck burns as an oil fire: a roaring blaze on the tank, the spilled fuel burning
  * in a ring round it, black smoke climbing higher and spreading wider. Its fire's size, the spill's
@@ -200,10 +200,10 @@ const COOK_SMALL = 2.6;
 const COOK_BIG = 7;
 const COOK_SPARKS = 0.0045;
 const carriesAmmo = (u: Unit) => u.kind === 'truck' && u.enemy && u.id % 3 === 2;
-const PLUME_RISE = 60;
-const PLUME_HEIGHT = 220;
-const PLUME_WIDTH = 45;
-const PLUME_DRIFT = 18;
+const PLUME_RISE = 100;
+const PLUME_HEIGHT = 320;
+const PLUME_WIDTH = 55;
+const PLUME_DRIFT = 28;
 /** Shell holes smoulder: puffs each, seconds a puff climbs, how high, and how long the hole smokes. */
 const SMOULDER_PUFFS = 4;
 const SMOULDER_RISE = 14;
