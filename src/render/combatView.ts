@@ -60,7 +60,10 @@ const GLOW_FROM = 700;
 
 // ---------------------------------------------------------------- effects
 
-/** Motor glow radius per metre of distance (about a pixel and a half across), and its least. */
+/**
+ * Motor glow radius per metre of distance (about a pixel and a half across at 200 m, smaller
+ * farther off: see farLeast), and its least.
+ */
 const GLOW_SIZE = 0.0035;
 const GLOW_MIN = 0.3;
 /**
@@ -648,7 +651,7 @@ export class CombatView {
     const streaming = (i: number) => (c.threats[i]?.stream ?? 0) > 0 || ((remote?.guns.get(i) ?? 0) & 1) !== 0;
     const bursting = (i: number) => (c.threats[i]?.burst ?? 0) > 0 || ((remote?.guns.get(i) ?? 0) & 2) !== 0;
     const shotAt = (i: number) => Math.max(c.threats[i]?.shotAt ?? -99, remote?.gunShotAt.get(i) ?? -99);
-    const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
+    const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, farLeast(eye.distanceTo(tmp.set(x, y, z)), GLOW_SIZE));
     const dt = clamp(c.time - this.syncedAt, 0, 0.1);
     this.syncedAt = c.time;
     if (c.wrecks !== this.oldWrecksOf) this.setOldWrecks(c.wrecks);
@@ -843,7 +846,7 @@ export class CombatView {
       if (ms.kind === 'rocket') {
         // its smoke tail, short off the rail and growing to full length (the other pilot's: full)
         const t = this.rocketTails.next();
-        const w = Math.max(ROCKET_TAIL_WIDTH, eye.distanceTo(tmp.set(ms.p[0], ms.p[1], ms.p[2])) * ROCKET_TAIL_MIN);
+        const w = Math.max(ROCKET_TAIL_WIDTH, farLeast(eye.distanceTo(tmp.set(ms.p[0], ms.p[1], ms.p[2])), ROCKET_TAIL_MIN));
         t.position.copy(m.position);
         t.quaternion.copy(m.quaternion);
         t.scale.set(w, w, Math.min(ROCKET_TAIL, ms.travelled || ROCKET_TAIL));
