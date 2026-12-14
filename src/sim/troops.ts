@@ -12,7 +12,8 @@
 //   fires is seen as far as there is a line of sight. A hit destroys. Shots fly as tracers; a
 //   miss throws up dust by the target.
 // - Hinds: one that sees our troops give themselves away (moving, firing, or close) makes rocket
-//   and gun runs on them when it has no helicopter to go for (enemy.ts). Ours fight back: the
+//   and gun runs on them when it has no helicopter to go for (enemy.ts), with its anti-tank
+//   missiles for our armour while it has them, which it then goes for first. Ours fight back: the
 //   infantry's Stingers (none in 1966) and the vehicles' 25 mm and .50 cal wear a Hind down.
 // - The battery fires a barrage now and then on the enemy nearest our positions, clear of our
 //   own troops and of you: earth thrown up, and a little damage.
@@ -580,21 +581,40 @@ const BURST_KILLS: Record<string, number> = { soft: 0.3, light: 0.08, heavy: 0, 
  * The unit of ours a Hind makes runs on: the one it had, while that lives and is near; else the
  * nearest it can see that gives itself away (moved or fired lately, or close). Null: none.
  */
-export function hindTroopTarget(c: Combat, world: World, hind: Unit, had: number | undefined): number | null {
+export function hindTroopTarget(c: Combat, world: World, hind: Unit, had: number | undefined, armourFirst = false): number | null {
   if (had !== undefined) {
     const u = c.units[had];
     if (u?.alive && Math.hypot(u.x - hind.x, u.z - hind.z) < HIND_FORGETS_TROOPS) return had;
   }
-  let best: Unit | null = null, bestD = HIND_SEES_TROOPS;
+  // with anti-tank missiles left, armour counts as half as far
+  let best: Unit | null = null, bestScore = Infinity;
   for (const u of c.units) {
     if (!u.alive || !u.troop || u.air) continue;
     const d = Math.hypot(u.x - hind.x, u.z - hind.z);
-    if (d >= bestD || !spotted(c, u, d) || !sees(c, world, hind, u)) continue;
+    const score = d * (armourFirst && armoured(u) ? 0.5 : 1);
+    if (d >= HIND_SEES_TROOPS || score >= bestScore || !spotted(c, u, d) || !sees(c, world, hind, u)) continue;
     best = u;
-    bestD = d;
+    bestScore = score;
   }
   if (best && had === undefined) say(c, `GROUND: HIND MAKING RUNS ON US AT ${gridRef(best.x, best.z)}`);
   return best ? best.id : null;
+}
+
+/** Armour worth one of a Hind's anti-tank missiles: tanks and the tracked and wheeled carriers. */
+export function armoured(u: Unit): boolean {
+  const a = armorOf(u.kind);
+  return a === 'heavy' || a === 'light';
+}
+
+/** A Hind's anti-tank missile that finds one of ours destroys it at this chance, by armour; dug in, less. */
+const ATGM_KILLS: Record<string, number> = { heavy: 0.55, light: 0.85, soft: 0.9, field: 0.4, bunker: 0.2 };
+
+/** A Hind's anti-tank missile reaches one of ours. */
+export function troopMissile(c: Combat, id: number) {
+  const u = c.units[id];
+  if (!u?.alive || !u.troop) return;
+  const k = (ATGM_KILLS[armorOf(u.kind)] ?? 0.5) * (u.troop.role === 'hold' ? HULL_DOWN : 1);
+  if (c.rand() < k) killUnit(c, u, 'troops');
 }
 
 /** A Hind's rocket salvo lands among our troops. */

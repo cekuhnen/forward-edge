@@ -185,6 +185,31 @@ describe('the ground fight', () => {
     expect(c.friendlyKills).toBe(0);
   });
 
+  it('a Hind goes for our armour first with its anti-tank missiles, one at a time', () => {
+    const [a, b] = arena(1900);
+    // an M1 that gave itself away 1.9 km off, and a truck nearer the Hind
+    const c = battle([{ kind: 'm1', at: a, role: 'column' }, { kind: 'm35', at: [b[0] - 1100, b[1]] }], []);
+    const hind: Unit = { id: 2, kind: 'hind', x: b[0], y: terrainHeight(world, ...b) + 40, z: b[1], heading: -Math.PI / 2, hp: 99, alive: true, enemy: true, group: 0,
+      air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } };
+    c.units.push(hind);
+    c.los.push(false);
+    c.threats = createThreatStates(c.units);
+    c.troops.seen.set(0, 1e9);
+    const h = far();
+    const idle: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
+    let inFlight = 0;
+    for (let t = 0; t < 90 && c.units[0].alive; t += 1 / 30) {
+      stepCombat(c, h, world, idle, 1 / 30);
+      if (t < 1) expect(hind.air!.troopHunt).toBe(0);
+      inFlight = Math.max(inFlight, hind.air!.guided ? 1 : 0);
+    }
+    expect(c.troops.radio).toContain('GROUND: MISSILE FROM THE HIND, INCOMING');
+    expect(hind.air!.atgm).toBeLessThan(4);
+    expect(inFlight).toBe(1);
+    expect(c.units[0].alive).toBe(false);
+    expect(c.units[0].killer).toBe('troops');
+  });
+
   it('ours fight a Hind: Stingers and guns bring it down, nobody\'s score', () => {
     const [a, b] = arena(1500);
     const c = battle([{ kind: 'gi', at: a }, { kind: 'gi', at: [a[0], a[1] + 60] }, { kind: 'm2', at: [a[0], a[1] - 60] }], []);

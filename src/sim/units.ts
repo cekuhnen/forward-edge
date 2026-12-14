@@ -154,6 +154,10 @@ export interface AirState {
   teamHunt?: boolean;
   /** The unit of our troops it makes runs on (troops.ts). */
   troopHunt?: number;
+  /** Anti-tank missiles left (left out: a full load, HIND_ATGM), seconds to the next, and the one in flight. */
+  atgm?: number;
+  atgmCool?: number;
+  guided?: { p: [number, number, number]; v: [number, number, number]; target: number; hit: boolean; lost: boolean; life: number; trail: number };
   rocketCool?: number;
   salvo?: { from: [number, number, number]; hits: [number, number, number][]; t0: number; t1: number; trail: number; on: 'team' | 'troops' };
   /** Shot down and falling. */

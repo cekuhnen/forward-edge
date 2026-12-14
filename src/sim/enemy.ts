@@ -28,7 +28,8 @@
 // way in they loose their two IR air-to-air missiles from stand-off range (at you, the other
 // player, our wingman or our scout; the last two flare some of them), then close with the gun.
 // A ground team it has found gets rocket salvos and the gun instead (team.ts), and so do our
-// troops when it has nothing better (troops.ts); they shoot back.
+// troops when it has nothing better (troops.ts); they shoot back. At our armour it hovers 2.5 km
+// off and fires its four radio-guided anti-tank missiles instead, guided only while it lives.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
@@ -52,7 +53,7 @@ import { frameOf } from './airframe';
 import { lineOfSight, unitCentre } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutHit, scoutPos } from './scout';
 import { hindFindsTeam, say, teamBurst, teamHuntable, teamRockets } from './team';
-import { hindTroopTarget, troopBurst, troopRockets } from './troops';
+import { armoured, hindTroopTarget, troopBurst, troopMissile, troopRockets } from './troops';
 import { raidHeading } from './raid';
 import { HIND_SEES_WING, hurtWing, WING_CALLSIGN, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
@@ -211,6 +212,20 @@ const HIND_ROCKET_GAP = 6;
 const HIND_ROCKET_SPEED = 550;
 const SALVO = 4;
 const SALVO_SPREAD = 25;
+/**
+ * Anti-tank missiles (AT-6 Spiral) for our armour: four, from this range, radio guided from the
+ * Hind, so one at a time and astray if it goes down. This share find their target (troops.ts
+ * says what a hit does).
+ */
+export const HIND_ATGM = 4;
+const HIND_ATGM_MIN = 800;
+const HIND_ATGM_MAX = 4000;
+const HIND_ATGM_CONE = 0.2;
+const HIND_ATGM_GAP = 8;
+const HIND_ATGM_SPEED = 400;
+const HIND_ATGM_HIT = 0.8;
+/** It hovers this far off to fire them: beyond our vehicles' guns, not beyond a Stinger. */
+const HIND_ATGM_STANDOFF = 2500;
 /** It forgets a team it found once this far from them. */
 const HIND_FORGETS_TEAM = 4000;
 /** Our wingman sees a missile coming and flares it this often; one that finds it takes this much of its health. */
@@ -893,10 +908,45 @@ function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: num
   a.salvo = undefined;
 }
 
+/** A Hind's anti-tank missile in flight: steered onto its target while the Hind lives, on straight once it doesn't. */
+function stepGuided(c: Combat, world: World, u: Unit, a: NonNullable<Unit['air']>, dt: number) {
+  const g = a.guided!;
+  const t = c.units[g.target];
+  if (!u.alive || !t?.alive) g.lost = true;
+  const aim = g.lost ? null : unitCentre(t);
+  if (aim) {
+    const d = len(sub(aim, g.p));
+    if (d < HIND_ATGM_SPEED * dt * 1.5) {
+      // there: a hit, or a miss that throws up earth beside it
+      const p: Vec3 = g.hit ? aim : [aim[0] + gauss(c.rand) * 10, 0, aim[2] + gauss(c.rand) * 10];
+      if (!g.hit) p[1] = solidHeight(world, p[0], p[2]) + 1;
+      c.blasts.push({ kind: 'rocket', p, age: 0, life: 0.8 });
+      c.events.push({ sound: 'explosion', p });
+      if (g.hit) troopMissile(c, g.target);
+      a.guided = undefined;
+      return;
+    }
+    const dir = norm(sub(aim, g.p));
+    g.v = [dir[0] * HIND_ATGM_SPEED, dir[1] * HIND_ATGM_SPEED, dir[2] * HIND_ATGM_SPEED];
+  }
+  g.p = add(g.p, g.v, dt);
+  g.life -= dt;
+  g.trail -= dt;
+  if (g.trail <= 0) {
+    g.trail = 0.03;
+    c.blasts.push({ kind: 'trail', p: [...g.p] as Vec3, age: 0, life: 1.5 });
+  }
+  if (g.life <= 0 || g.p[1] <= solidHeight(world, g.p[0], g.p[2])) {
+    c.blasts.push({ kind: 'dud', p: [...g.p] as Vec3, age: 0, life: 0.4 });
+    a.guided = undefined;
+  }
+}
+
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
   const a = u.air!;
-  // rockets already on their way land, whatever becomes of the Hind
+  // rockets already on their way land, whatever becomes of the Hind; its guided missile needs it
   if (a.salvo) stepSalvo(c, world, a, dt);
+  if (a.guided) stepGuided(c, world, u, a, dt);
   if (!u.alive) {
     if (!a.falling) return;
     a.vy -= G * dt;
@@ -989,7 +1039,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   // and our troops, the last choice: one that gave itself away
   let onTroop = false;
   const free = !(st.seen || onScout || onWing || onMate || onTeam);
-  const troop = free ? hindTroopTarget(c, world, u, a.troopHunt) : null;
+  const troop = free ? hindTroopTarget(c, world, u, a.troopHunt, (a.atgm ?? HIND_ATGM) > 0) : null;
   a.troopHunt = troop ?? undefined;
   if (troop !== null) {
     prey = unitCentre(c.units[troop]);
@@ -998,6 +1048,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     onTroop = true;
   }
   const other = onScout || onWing || onMate !== null || onTeam || onTroop;
+  // at our armour with anti-tank missiles left, it stands off and fires from a hover
+  const tank = onTroop && troop !== null && armoured(c.units[troop]) && (a.atgm ?? HIND_ATGM) > 0;
   const seen = st.seen || other;
   // near one of our bases the prey is under its air defence: the Hind turns back
   // (a raider came for the base: the cover doesn't turn it back)
@@ -1006,6 +1058,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   a.gunCool -= dt;
   a.aamCool = (a.aamCool ?? 0) - dt;
   a.rocketCool = (a.rocketCool ?? 0) - dt;
+  a.atgmCool = (a.atgmCool ?? 0) - dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
@@ -1049,7 +1102,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
     }
   } else if (a.mode !== 'wait') {
-    speed = HIND_SPEED;
+    speed = a.mode === 'attack' && tank && preyDist < HIND_ATGM_STANDOFF ? 0 : HIND_SPEED;
     if (a.mode === 'attack' || a.mode === 'return' || a.mode === 'raid') {
       const lead = add(prey, [preyV[0], 0, preyV[2]], preyDist / 400);
       const want = a.mode === 'raid' ? raidHeading(u, dt) : a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));
@@ -1081,8 +1134,17 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     if (aamMark) shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
     else launchAtFriend(c, add(pos, fwd, 6), prey, onWing ? 'wing' : 'scout');
   }
+  // an anti-tank missile at our armour, while it has any; rockets would only scratch it
+  if (tank && a.mode === 'attack' && !a.guided && a.atgmCool <= 0 && preyDist > HIND_ATGM_MIN && preyDist < HIND_ATGM_MAX && off < HIND_ATGM_CONE) {
+    a.atgm = (a.atgm ?? HIND_ATGM) - 1;
+    a.atgmCool = HIND_ATGM_GAP * c.skill.reload;
+    const from = add(pos, fwd, 6);
+    a.guided = { p: [from[0], from[1], from[2]], v: [fwd[0] * HIND_ATGM_SPEED, 0, fwd[2] * HIND_ATGM_SPEED], target: troop, hit: c.rand() < HIND_ATGM_HIT, lost: false, life: HIND_ATGM_MAX / HIND_ATGM_SPEED + 4, trail: 0 };
+    c.events.push({ sound: 'launch', p: from });
+    c.troops.radio.push('GROUND: MISSILE FROM THE HIND, INCOMING');
+  }
   // a rocket salvo at our ground team or troops, a few seconds' flight
-  if (ground && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
+  if (ground && !tank && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
     a.rocketCool = HIND_ROCKET_GAP * c.skill.reload;
     const from = add(pos, fwd, 6);
     const hits = Array.from({ length: SALVO }, (): [number, number, number] => [prey[0] + gauss(c.rand) * SALVO_SPREAD, prey[1], prey[2] + gauss(c.rand) * SALVO_SPREAD]);
