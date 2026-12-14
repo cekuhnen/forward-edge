@@ -347,7 +347,7 @@ describe('Hinds', () => {
       stepEnemies(c, h, world, DT);
       launches += c.events.filter((e) => e.sound === 'launch').length;
       if (c.enemyMissiles.length) {
-        expect(c.enemyMissiles.every((m) => m.wing)).toBe(true);
+        expect(c.enemyMissiles.every((m) => m.at === 'wing')).toBe(true);
         decoyMissiles(c);
         expect(c.enemyMissiles.some((m) => m.decoyed)).toBe(false);
       }

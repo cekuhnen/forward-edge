@@ -1429,7 +1429,7 @@ export class Game {
   /** Lamps and the missile warning. */
   private warnings() {
     const c = this.combat;
-    const missile = c.enemyMissiles.some((m) => !m.decoyed && !m.wing);
+    const missile = c.enemyMissiles.some((m) => !m.decoyed && !m.at);
     let radar = false;
     let ir = missile;
     c.units.forEach((u, i) => {

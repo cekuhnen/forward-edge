@@ -8,7 +8,7 @@
 //
 // Risk: it shows only its mast sight while lasing, so the ground spots it half as readily as a
 // team; when spotted it takes a hit and moves. Air defence close by and in sight of it on the
-// way wears it down. A Hind that sees it hunts it: the scout drops everything and runs to you, and
+// way wears it down. A Hind that sees it hunts it, missiles first (enemy.ts): the scout drops everything and runs to you, and
 // it is yours to kill the Hind (a Sidewinder's job) before it catches it. Lost, it counts as
 // one of our own units destroyed.
 //

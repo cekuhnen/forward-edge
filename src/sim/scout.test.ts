@@ -167,6 +167,24 @@ describe('scout helicopter', () => {
     expect(c.note).toBe('KIOWA 2 IS LOST');
   });
 
+  it('the Hind sends its missiles at it too: two that find it bring it down', () => {
+    const { c, h, world } = setup();
+    toStation(c, h, world);
+    const s = c.team!.scout!;
+    h.crashed = true; // only the scout to go for
+    const hind = addHind(c, s.x + 2500, s.z);
+    hind.heading = -Math.PI / 2; // nose on it
+    let launches = 0;
+    for (let t = 0; t < 30 && c.team!.state !== 'lost'; t += DT) {
+      c.events = [];
+      step(c, h, world, {});
+      launches += c.events.filter((e) => e.sound === 'launch').length;
+      expect(c.enemyMissiles.every((m) => m.at === 'scout')).toBe(true);
+    }
+    expect(launches).toBe(2);
+    expect(c.team!.state).toBe('lost');
+  });
+
   it('spotted while lasing it takes a hit and moves, instead of being pinned', () => {
     const { c, h, world } = setup([['tank', 0, -3000], ['zsu', 120, -3050]]);
     toStation(c, h, world);
