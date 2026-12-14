@@ -119,6 +119,8 @@ export class SummaryScreen extends Menu {
 
     const duty = DUTIES.find((d) => d.id === currentDuty(app))!;
     g.text('CURRENT DUTY ASSIGNMENT', x, 51, P.ink, 'bold');
+    // the region's map the pilot's war is on (one more for each region won), as on the war map; none in training
+    if (!s.training && p) g.text(`SECTOR ${app.sector + 1}`, W - x, 51, P.blue, 'bold', 'right');
     drawDutyPatch(g, { x: x + 6, y: 58, w: 30, h: 32 }, duty.id);
     // unit and place on lines of their own, clear of the WAR button on the right
     const [unit, place] = duty.title.replace(':', '').split(' in ');
