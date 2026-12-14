@@ -31,7 +31,7 @@ import { gauss, rng } from './math';
 import type { ExtraUnit } from './mission';
 import { REGION, type RegionId } from './region';
 import { gridRef, HALF, onLowland, terrainHeight, type World, type XZ } from './terrain';
-import { UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
+import { armorOf, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
 import { zoneAt, type WarMap } from './war';
 import { add, len, scale, sub, type Vec3 } from './vec';
 
@@ -340,8 +340,8 @@ export const DUEL_PACE = 0.25;
 export function hitChance(shooter: UnitKind, target: UnitKind, d: number): number {
   const g = GROUND_GUNS[shooter];
   if (!g || d > g.range) return 0;
-  const a = UNIT_TYPES[target].armor;
-  const base = (a === 'heavy' ? g.heavy : a === 'bunker' ? g.heavy * 0.5 : a === 'light' ? g.light : g.soft) * DUEL_PACE;
+  const a = armorOf(target);
+  const base = (a === 'heavy' ? g.heavy : a === 'bunker' ? g.heavy * 0.5 : a === 'field' ? g.light * 0.5 : a === 'light' ? g.light : g.soft) * DUEL_PACE;
   return d <= g.ref ? base : (base * (g.range - d)) / (g.range - g.ref);
 }
 
@@ -533,7 +533,7 @@ export const DANGER_CLOSE = 500;
 const CLEAR_OF_YOU = 400;
 /** A shell's splinters: within this of it, a unit may be destroyed, by armour. */
 const SHELL_KILL = 30;
-const SHELL_CHANCE: Record<string, number> = { soft: 0.35, light: 0.12, heavy: 0.04, bunker: 0.02 };
+const SHELL_CHANCE: Record<string, number> = { soft: 0.35, light: 0.12, heavy: 0.04, field: 0.05, bunker: 0.02 };
 
 /** The barrage's target: the enemy unit nearest our positions, clear of our own troops and of you. */
 export function barrageTarget(c: Combat, h: { x: number; z: number }): Unit | null {
@@ -587,7 +587,7 @@ function shellLands(c: Combat, world: World, [x, z]: XZ) {
   c.events.push({ sound: 'explosion', p: [x, y, z] });
   for (const u of c.units) {
     if (!u.alive || !u.enemy || u.air || Math.hypot(u.x - x, u.z - z) > SHELL_KILL) continue;
-    if (c.rand() < SHELL_CHANCE[UNIT_TYPES[u.kind].armor]) killUnit(c, u, 'troops');
+    if (c.rand() < SHELL_CHANCE[armorOf(u.kind)]) killUnit(c, u, 'troops');
   }
 }
 

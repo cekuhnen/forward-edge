@@ -22,7 +22,7 @@ import { liveFixes } from './postfix';
 import { AIM_ERROR, ADJUST_ERROR, ADJUST_NEAR, ground, nearOurs, scatterAt, type FireSource } from './redleg';
 import { REGION, type RegionId } from './region';
 import { gridRef, type World } from './terrain';
-import { UNIT_TYPES, type Armor, type Unit } from './units';
+import { armorOf, type Armor, type Unit } from './units';
 import { len, sub, type Vec3 } from './vec';
 
 export interface MortarMission {
@@ -76,7 +76,7 @@ const PER_TUBE = 2;
 export const SHEAF = 25;
 const GAP = [0.3, 0.8];
 /** A 120 mm bomb destroys within this, by armour, metres (smaller calibres by their punch); the chance falls from KILL_CHANCE. */
-export const KILL_REACH: Record<Armor, number> = { soft: 22, light: 10, bunker: 5, heavy: 2 };
+export const KILL_REACH: Record<Armor, number> = { soft: 22, light: 10, field: 8, bunker: 5, heavy: 2 };
 const KILL_CHANCE = 0.9;
 /** Crews within this of a bomb see and track at half for this long. */
 export const SUPPRESS_RANGE = 100;
@@ -218,7 +218,7 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (!u.alive || !u.enemy || u.air) continue;
     const d = Math.hypot(u.x - p[0], u.z - p[2]);
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, Math.max(c.redleg.suppressed.get(u.id) ?? 0, c.time + SUPPRESS_TIME));
-    const reach = KILL_REACH[UNIT_TYPES[u.kind].armor] * punch;
+    const reach = KILL_REACH[armorOf(u.kind)] * punch;
     if (d < reach && c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
   }
 }

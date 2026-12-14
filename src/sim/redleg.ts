@@ -28,7 +28,7 @@ import { gauss } from './math';
 import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
 import { liveFixes } from './postfix';
 import { gridRef, terrainHeight, type World } from './terrain';
-import { UNIT_TYPES, type Armor, type Unit } from './units';
+import { armorOf, type Armor, type Unit } from './units';
 import type { Vec3 } from './vec';
 
 export type FireKind = 'fire' | 'barrage';
@@ -101,7 +101,7 @@ export const ADJUST_NEAR = 300;
 export const FIRE = { perGun: 2, volleys: 1, sheaf: 30, gap: [0.5, 1.2], cost: 1 };
 export const BARRAGE = { perGun: 6, volleys: 3, sheaf: 70, gap: [0.9, 1.9], cost: 2 };
 /** A unit within this of a burst may be destroyed, by armour, metres; the chance falls from KILL_CHANCE at the burst to none. */
-export const KILL_REACH: Record<Armor, number> = { soft: 30, light: 20, bunker: 10, heavy: 6 };
+export const KILL_REACH: Record<Armor, number> = { soft: 30, light: 20, field: 15, bunker: 10, heavy: 6 };
 const KILL_CHANCE = 0.9;
 /** Shift+K again within this many seconds of a call makes it a barrage. */
 export const BARRAGE_DOUBLE = 1.5;
@@ -275,7 +275,7 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (!u.alive || !u.enemy || u.air) continue;
     const d = Math.hypot(u.x - p[0], u.z - p[2]);
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, c.time + SUPPRESS_TIME);
-    const reach = KILL_REACH[UNIT_TYPES[u.kind].armor];
+    const reach = KILL_REACH[armorOf(u.kind)];
     if (d < reach && c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
   }
 }

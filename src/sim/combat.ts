@@ -56,7 +56,7 @@ import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemySh
 import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
-import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
+import { armorOf, placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
 import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
 import { stepConvoy, type Convoy } from './onpad';
@@ -401,12 +401,43 @@ const SIDEWINDER_BITE = 1.1;
 const GUN_AZIMUTH = 95 * DEG;
 
 export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
+// The 30 mm HEDP round (M789) gets through 25 mm of armour plate at 50 degrees: the light carriers'
+// 15-20 mm sides, a tank's roof, engine deck and rear, never its front or sides (gunAspect). It only chips
+// reinforced concrete, but bursts tear sandbags open and splinter logs, so field works wear down.
 const DAMAGE: Record<Hit, Record<Armor, number>> = {
-  sidewinder: { soft: 0, light: 12, heavy: 0, bunker: 0 },
-  round: { soft: 1, light: 0.5, heavy: 0.12, bunker: 0.05 },
-  rocket: { soft: 8, light: 5, heavy: 2.5, bunker: 1.5 },
-  hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14 },
+  sidewinder: { soft: 0, light: 12, heavy: 0, bunker: 0, field: 0 },
+  round: { soft: 1, light: 0.5, heavy: 0.5, bunker: 0, field: 0.3 },
+  rocket: { soft: 8, light: 5, heavy: 2.5, bunker: 1.5, field: 1.5 },
+  hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
 };
+/** A round coming down at least this steeply strikes a tank's roof or engine deck. */
+const TOP_ATTACK = 30 * DEG;
+/** Half the arc behind a tank from which a round strikes its rear plate. */
+const REAR_ARC = 50 * DEG;
+
+/**
+ * Share of a 30 mm hit's harm that reaches `u` for a round travelling along `v`: on a tank, all of it
+ * through the roof (fired down steeply) or from behind, none on the front or sides. Other targets: all.
+ */
+export function gunAspect(u: Unit, v: Vec3): number {
+  if (armorOf(u.kind) !== 'heavy') return 1;
+  const flat = Math.hypot(v[0], v[2]);
+  if (-v[1] >= flat * Math.tan(TOP_ATTACK)) return 1;
+  // travelling the way the tank faces: it strikes the back
+  const along = (v[0] * Math.sin(u.heading) - v[2] * Math.cos(u.heading)) / flat;
+  return along > Math.cos(REAR_ARC) ? 1 : 0;
+}
+
+/** Whether the 30 mm harms `u` from any side: not a tank, not concrete. */
+export function gunAnySide(u: Unit): boolean {
+  const a = armorOf(u.kind);
+  return a !== 'heavy' && DAMAGE.round[a] > 0;
+}
+
+/** Whether 30 mm rounds along `v` can harm `u` at all (not a tank's front, not concrete). */
+export function gunBites(u: Unit, v: Vec3): boolean {
+  return DAMAGE.round[armorOf(u.kind)] * gunAspect(u, v) > 0;
+}
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
 /**
  * The chain gun fires high explosive (HEDP): a round bursting on the ground harms what is within
@@ -1255,7 +1286,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     if (hit) {
       blast(c, 'spark', hit.p);
       blast(c, 'hedp', hit.p);
-      damage(c, hit.u, 'round', 1);
+      damage(c, hit.u, 'round', gunAspect(hit.u, r.v));
       if (hit.u.enemy) alarmGroup(c, world, hit.u.group, hit.p);
       continue;
     }
@@ -1280,7 +1311,8 @@ function gunSplash(c: Combat, world: World, at: Vec3) {
     if (!u.alive || u.air || Math.abs(u.x - at[0]) > 15 || Math.abs(u.z - at[2]) > 15) continue;
     const d = Math.max(0, len(sub(unitCentre(u), at)) - UNIT_TYPES[u.kind].radius);
     if (d > GUN_SPLASH) continue;
-    damage(c, u, 'round', GUN_SPLASH_HARM * (1 - d / GUN_SPLASH));
+    // splinters do nothing to a tank's armour
+    if (armorOf(u.kind) !== 'heavy') damage(c, u, 'round', GUN_SPLASH_HARM * (1 - d / GUN_SPLASH));
     if (u.enemy) alarmGroup(c, world, u.group, at);
   }
 }
@@ -1441,7 +1473,7 @@ export function mateSpot(c: Combat): Unit | null {
 export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | 'mate') {
   // a co-op guest's hits go to the host, which runs the battle; here they count at once
   if (c.coop?.role === 'guest' && by !== 'mate' && u.alive) c.coop.hits.push([u.id, kind, f]);
-  u.hp -= DAMAGE[kind][UNIT_TYPES[u.kind].armor] * f;
+  u.hp -= DAMAGE[kind][armorOf(u.kind)] * f;
   if (u.hp > 0 || !u.alive) return;
   // your own kills: with what, and from how far (the enemy learns from it, learn.ts)
   if (!by) {

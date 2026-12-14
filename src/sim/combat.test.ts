@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, HELLFIRE_SMOKE_LIFE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { createCombat, gunAspect, HELLFIRE_SMOKE_LIFE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } from './terrain';
-import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
+import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
+import { setRegion } from './region';
 
 const DT = 1 / 60;
 
@@ -242,18 +243,72 @@ describe('weapons', () => {
     expect(c.units[0].alive).toBe(false);
   });
 
-  it('cannon barely scratches a tank', () => {
-    const world = flatWorld();
-    const { c, h } = setup(world, [['tank', 0, -600]]);
+  /** Fire `bursts` presses at unit 0 (locking it first), letting each burst land. */
+  function hose(c: Combat, h: Heli, world: World, bursts: number) {
     aimAt(h, c.units[0]);
     stepCombat(c, h, world, idle(), DT);
-    press(c, h, world);
-    for (let i = 0; i < 3; i++) {
+    press(c, h, world); // lock
+    for (let i = 0; i < bursts && c.units[0].alive; i++) {
       press(c, h, world);
       run(c, h, world, 2.1);
     }
-    expect(c.units[0].alive).toBe(true);
-    expect(c.stores.cannon).toBe(1200 - 60);
+  }
+
+  it('cannon does nothing to a tank from the front or the side', () => {
+    const world = flatWorld();
+    for (const heading of [Math.PI, Math.PI / 2, -Math.PI / 2]) {
+      // the helicopter is south of it: facing PI points the tank's front at it, +-PI/2 its sides
+      const { c, h } = setup(world, [['tank', 0, -400]]);
+      c.units[0].heading = heading;
+      hose(c, h, world, 3);
+      expect(c.units[0].hp).toBe(UNIT_TYPES.tank.hp);
+      expect(c.stores.cannon).toBe(1200 - 60);
+    }
+  });
+
+  it('cannon kills a tank from behind', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -400]]); // facing north, away from the helicopter
+    hose(c, h, world, 5);
+    expect(c.units[0].alive).toBe(false);
+  });
+
+  it('cannon kills a tank through the roof when fired steeply down', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -250]], 350);
+    c.units[0].heading = Math.PI; // front towards the helicopter
+    hose(c, h, world, 5);
+    expect(c.units[0].alive).toBe(false);
+  });
+
+  it('gunAspect: a tank front and sides turn rounds, its roof and rear do not; other targets take it all', () => {
+    const tank = { kind: 'tank', heading: 0 } as Unit; // faces -z
+    expect(gunAspect(tank, [0, 0, 800])).toBe(0); // into its front
+    expect(gunAspect(tank, [800, 0, 0])).toBe(0); // into its side
+    expect(gunAspect(tank, [0, 0, -800])).toBe(1); // into its back
+    expect(gunAspect(tank, [0, -600, 600])).toBe(1); // down onto the roof at 45 degrees
+    expect(gunAspect(tank, [0, -200, 800])).toBe(0); // 14 degrees down is still the front
+    expect(gunAspect({ kind: 'bmp', heading: 0 } as Unit, [0, 0, 800])).toBe(1);
+  });
+
+  it('cannon only chips a concrete bunker but wears down sandbags and logs', () => {
+    const world = flatWorld();
+    try {
+      setRegion('europe');
+      expect(armorOf('bunker')).toBe('bunker');
+      const concrete = setup(world, [['bunker', 0, -400]]);
+      hose(concrete.c, concrete.h, world, 4);
+      expect(concrete.c.units[0].hp).toBe(UNIT_TYPES.bunker.hp);
+      for (const region of ['mideast', 'seasia', 'camerica'] as const) {
+        setRegion(region);
+        expect(armorOf('bunker')).toBe('field');
+        const field = setup(world, [['bunker', 0, -400]]);
+        hose(field.c, field.h, world, 6);
+        expect(field.c.units[0].alive).toBe(false);
+      }
+    } finally {
+      setRegion('europe');
+    }
   });
 
   it('burst mode gives 20 rounds a press, however long Space is held', () => {

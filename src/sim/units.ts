@@ -10,8 +10,11 @@ import { fieldValue } from './heightfield';
 import { rng } from './math';
 import type { Troop } from './troops';
 
-/** How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires. */
-export type Armor = 'soft' | 'light' | 'heavy' | 'bunker';
+/**
+ * How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires.
+ * bunker is reinforced concrete; field is a sandbag or log bunker, which the 30 mm wears down (armorOf).
+ */
+export type Armor = 'soft' | 'light' | 'heavy' | 'bunker' | 'field';
 
 export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60'
   // a transport helicopter, only in the airmobile drop (airmobile.ts)
@@ -57,6 +60,15 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   hmmwv: { name: 'HMMWV', armor: 'soft', hp: 4, radius: 2.8, height: 1 },
   m551: { name: 'M551 SHERIDAN', armor: 'light', hp: 7, radius: 3.8, height: 1.3 },
 };
+
+/** Bunker models built of sandbags or logs rather than concrete. */
+const FIELD_WORKS: ReadonlySet<string> = new Set(['sandbagBunker', 'logBunker']);
+
+/** A unit's armour as fielded in the current region: a sandbag or log bunker is field works, not concrete. */
+export function armorOf(kind: UnitKind): Armor {
+  const a = UNIT_TYPES[kind].armor;
+  return a === 'bunker' && FIELD_WORKS.has(REGION.kit[kind]?.model ?? '') ? 'field' : a;
+}
 
 /** A unit's name as fielded in the current region, e.g. "T-62 TANK" in the Middle East. */
 export function unitName(kind: UnitKind): string {

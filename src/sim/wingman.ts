@@ -17,7 +17,7 @@
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
-import { clearHeight, damage, GUN_DUST_LIFE, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
+import { clearHeight, damage, GUN_DUST_LIFE, gunAnySide, gunAspect, gunBites, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import type { Heli } from './flight';
 import { HALF, solidHeight, terrainHeight, type World } from './terrain';
 import { threatOf, unitName, type Unit } from './units';
@@ -237,7 +237,8 @@ function hindNear(c: Combat, w: Wingman, world: World): Unit | null {
 /** FREE HUNT: the most dangerous thing it can see, then the nearest. */
 function huntTarget(c: Combat, w: Wingman, world: World): Unit | null {
   const range = (u: Unit) => Math.hypot(u.x - w.x, u.z - w.z);
-  const seen = c.units.filter((u) => u.alive && u.enemy && !u.post && range(u) < SIGHT && sees(w, u, world));
+  // out of Hellfires it looks only for what the gun can hurt
+  const seen = c.units.filter((u) => u.alive && u.enemy && !u.post && range(u) < SIGHT && (w.hellfires > 0 || gunAnySide(u)) && sees(w, u, world));
   seen.sort((a, b) => TAB_PRIORITY[a.kind] - TAB_PRIORITY[b.kind] || range(a) - range(b));
   return seen[0] ?? null;
 }
@@ -283,14 +284,16 @@ function engage(c: Combat, w: Wingman, u: Unit, world: World, dt: number): boole
     c.events.push({ sound: 'hellfire', p });
     return true;
   }
-  if (d < GUN_RANGE && w.bursts > 0) {
+  // the gun is no use on concrete or a tank's front and sides
+  const line = sub(tc, p);
+  if (d < GUN_RANGE && w.bursts > 0 && gunBites(u, line)) {
     w.bursts--;
     w.cool = BURST_GAP;
     // hits out of the burst: most close in, few at the far end; Hinds are harder
     const p0 = Math.max(0.05, 0.6 * (1 - d / GUN_RANGE)) * (u.air ? 0.5 : 1);
     let hits = 0;
     for (let i = 0; i < ROUNDS; i++) if (c.rand() < p0) hits++;
-    for (let i = 0; i < hits && u.alive; i++) damage(c, u, 'round', 1, 'wing');
+    for (let i = 0; i < hits && u.alive; i++) damage(c, u, 'round', gunAspect(u, line), 'wing');
     c.events.push({ sound: 'cannon', p });
     c.blasts.push({ kind: hits ? 'spark' : 'dust', p: tc, age: 0, life: hits ? 0.4 : GUN_DUST_LIFE });
     return true;
@@ -383,6 +386,12 @@ export function stepWingman(c: Combat, w: Wingman, h: Heli, world: World, dt: nu
       const u = w.target !== null ? c.units[w.target] : null;
       if (!u || !u.alive) {
         say(c, w, u ? 'TARGET DESTROYED. BACK ON YOUR WING' : 'BACK ON YOUR WING');
+        w.order = 'follow';
+        w.target = null;
+        break;
+      }
+      if (!busy && w.hellfires === 0 && !gunAnySide(u)) {
+        say(c, w, 'NO HELLFIRES FOR THAT ONE. BACK ON YOUR WING');
         w.order = 'follow';
         w.target = null;
         break;
