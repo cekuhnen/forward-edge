@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { createCombat, HELLFIRE_SMOKE_LIFE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -175,6 +175,19 @@ describe('TADS', () => {
     const before = c.stores.hellfire;
     press(c, h, world);
     expect(c.stores.hellfire).toBe(before - 1);
+  });
+
+  it('a Hellfire leaves a trail of smoke that hangs for most of its flight', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -2500]]);
+    h.pitch = -1 * (Math.PI / 180);
+    select(c, h, world, 'hellfire');
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    press(c, h, world);
+    run(c, h, world, 0.5);
+    const puffs = c.blasts.filter((b) => b.kind === 'smoke');
+    expect(puffs.length).toBeGreaterThan(5);
+    for (const b of puffs) expect(b.life).toBe(HELLFIRE_SMOKE_LIFE);
   });
 
   it('prompts within 12 degrees of the crosshair', () => {

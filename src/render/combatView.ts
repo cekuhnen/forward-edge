@@ -141,6 +141,9 @@ const DUST_SPREAD = 0.15;
  */
 const FIRE_FOR: Partial<Record<BlastKind, number>> = { rocket: 0.7, hellfire: 0.95 };
 const HIT_SMOKE_SPREAD = 0.12;
+/** Motor smoke: seconds a puff takes to spread to full width however long it hangs, then its spread a second. */
+const SMOKE_GROW = 4;
+const SMOKE_SPREAD = 0.08;
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -865,6 +868,7 @@ export class CombatView {
       const m = this.blasts.next();
       let size = s.from + (s.to - s.from) * Math.sqrt(t);
       // dust puffs up in the first moments however long it hangs, then spreads slowly as it drifts
+      if (b.kind === 'smoke') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / SMOKE_GROW))) * (1 + SMOKE_SPREAD * Math.max(0, b.age - SMOKE_GROW));
       if (b.kind === 'dust') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / DUST_PUFF))) * (1 + DUST_SPREAD * b.age);
       // a rocket's or Hellfire's burst: the fireball swells as it burns, then its smoke hangs and spreads
       const fireFor = FIRE_FOR[b.kind];

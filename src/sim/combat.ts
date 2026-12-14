@@ -340,6 +340,9 @@ const HELLFIRE_SPEED = 420;
 const HELLFIRE_ACCEL = 160;
 const HELLFIRE_TURN = 1.1; // rad/s
 const HELLFIRE_ARM = 250;
+/** Seconds a Hellfire's motor smoke hangs, and seconds between the puffs it lays. */
+export const HELLFIRE_SMOKE_LIFE = 10;
+const HELLFIRE_SMOKE_EVERY = 0.03;
 const HELLFIRE_ARC = 35 * DEG;
 /** Held Space: seconds between Hellfires. Realistic leaves time to move the laser on. */
 const RIPPLE_EASY = 1.5;
@@ -1253,8 +1256,10 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     m.life -= dt;
     m.trail -= dt;
     if (m.trail <= 0) {
-      blast(c, 'smoke', [...m.p] as Vec3);
-      m.trail = 0.02;
+      // a Hellfire's trail hangs over most of its flight, back to where it came off the rail
+      if (m.kind === 'hellfire') c.blasts.push({ kind: 'smoke', p: [...m.p] as Vec3, age: 0, life: HELLFIRE_SMOKE_LIFE });
+      else blast(c, 'smoke', [...m.p] as Vec3);
+      m.trail = m.kind === 'hellfire' ? HELLFIRE_SMOKE_EVERY : 0.02;
     }
     let hit = hitUnit(c, m.p, p1);
     // proximity fuse on the Sidewinder
