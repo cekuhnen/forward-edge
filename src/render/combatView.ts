@@ -135,6 +135,12 @@ const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.0
 /** Seconds a dust cloud takes to puff up to full size, and how much it spreads each second after. */
 const DUST_PUFF = 0.6;
 const DUST_SPREAD = 0.15;
+/**
+ * A rocket or Hellfire bursting: seconds its fireball burns before it is all smoke, and how much
+ * that smoke spreads each second as it hangs and drifts over the spot.
+ */
+const FIRE_FOR: Partial<Record<BlastKind, number>> = { rocket: 0.7, hellfire: 0.95 };
+const HIT_SMOKE_SPREAD = 0.12;
 /** What a strike into a river throws up instead of dust and earth: its column's height, metres. */
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
@@ -227,12 +233,12 @@ const SEARCH_LOOK_UP = 60;
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
   spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
   dust: { color: '#a89068', end: '#c8b090', from: 1.5, to: 6, rise: 1.5, opacity: 0.8 },
-  rocket: { color: '#ffd060', end: '#404040', from: 4, to: 15, rise: 4, opacity: 0.95 },
+  rocket: { color: '#ffd060', end: '#4a4640', from: 4, to: 15, rise: 4, opacity: 0.95 },
   hellfire: { color: '#ffe080', end: '#383838', from: 5, to: 18, rise: 5, opacity: 0.95 },
   kill: { color: '#ffb030', end: '#202020', from: 4, to: 16, rise: 10, opacity: 0.95 },
   // motor smoke, laid every few hundredths of a second so the puffs join into a thin line that
   // slowly spreads and thins out
-  smoke: { color: '#f0f0f0', end: '#b8b8b8', from: 0.3, to: 1.5, rise: 0.3, opacity: 0.45 },
+  smoke: { color: '#f0f0f0', end: '#b8b8b8', from: 0.3, to: 2.6, rise: 0.8, opacity: 0.45 },
   // an enemy missile's motor smoke: thick and slow to clear, so you can see where it came from
   trail: { color: '#f4f4f4', end: '#a8a8a8', from: 0.5, to: 2.8, rise: 0.8, opacity: 0.55 },
   dud: { color: '#a89068', end: '#808080', from: 1, to: 3, rise: 0.5, opacity: 0.7 },
@@ -860,6 +866,10 @@ export class CombatView {
       let size = s.from + (s.to - s.from) * Math.sqrt(t);
       // dust puffs up in the first moments however long it hangs, then spreads slowly as it drifts
       if (b.kind === 'dust') size = (s.from + (s.to - s.from) * Math.sqrt(Math.min(1, b.age / DUST_PUFF))) * (1 + DUST_SPREAD * b.age);
+      // a rocket's or Hellfire's burst: the fireball swells as it burns, then its smoke hangs and spreads
+      const fireFor = FIRE_FOR[b.kind];
+      const burnt = fireFor ? Math.min(1, b.age / fireFor) : Math.min(1, t * 1.6);
+      if (fireFor) size = (s.from + (s.to - s.from) * Math.sqrt(burnt)) * (1 + HIT_SMOKE_SPREAD * Math.max(0, b.age - fireFor));
       const least = BLAST_MIN[b.kind];
       if (least) size = Math.max(size, eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2])) * least * (1 - t * 0.5));
       m.scale.setScalar(size);
@@ -896,10 +906,11 @@ export class CombatView {
       }
       m.rotation.set(b.p[0], b.p[2], t);
       const mat = m.material as THREE.MeshBasicMaterial;
-      mat.color.copy(col.set(s.color).lerp(end.set(s.end), Math.min(1, t * 1.6)));
+      mat.color.copy(col.set(s.color).lerp(end.set(s.end), burnt));
       // by night only fire shows; smoke and dust are faint shapes in the moonlight
       if (this.look === 'night' && DARK_BY_NIGHT.has(b.kind)) mat.color.multiplyScalar(0.05);
-      mat.opacity = s.opacity * (b.kind === 'dust' ? (1 - t) ** 1.2 : 1 - t * t);
+      if (this.look === 'night' && fireFor) mat.color.multiplyScalar(1 - 0.9 * burnt);
+      mat.opacity = s.opacity * (b.kind === 'dust' ? (1 - t) ** 1.2 : fireFor ? 1 - t ** 1.5 : 1 - t * t);
       // motor smoke by night, ours and the enemy's: a faint moonlit line, lit warm just behind the motor
       if (night && (b.kind === 'smoke' || b.kind === 'trail')) {
         mat.color.copy(SMOKE_MOONLIT).lerp(SMOKE_MOTORLIT, Math.max(0, 1 - b.age / SMOKE_MOTORLIT_FOR));
@@ -915,7 +926,11 @@ export class CombatView {
         hm.scale.copy(m.scale);
         hm.renderOrder = m.renderOrder;
         const hmat = hm.material as THREE.MeshBasicMaterial;
-        if (heat === 'hot') {
+        if (fireFor) {
+          // white-hot while it burns, then its smoke a warm haze, cooling as it hangs
+          hmat.color.copy(IR_WHITE).lerp(IR_WARM, burnt);
+          hmat.opacity = s.opacity * (1 - t) ** 2;
+        } else if (heat === 'hot') {
           hmat.color.copy(IR_WHITE).lerp(IR_WARM, Math.min(1, t * 1.4));
           hmat.opacity = s.opacity * (1 - t * t);
         } else {
