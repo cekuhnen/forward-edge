@@ -21,7 +21,9 @@
 //   as the round accelerates away (Doppler). Hydras go in pairs, one from each pod.
 // - Outdoor echo: no room reverb, just a few separate, dull echoes off tree lines and hills a
 //   third of a second and more after the report (a shared convolution). At range the echoes
-//   fall off more slowly than the report, so they make up more of what you hear.
+//   fall off more slowly than the report, so they make up more of what you hear. The chain gun
+//   has its own: separate echoes of ten rounds a second would sound like a second gun, so its
+//   echo is a smooth roll.
 // - The closed canopy: in the cockpit, outside sounds (bangs, enemy guns, launches) come through
 //   quieter and without their highs. Our own guns and rockets are on the airframe and stay loud.
 // - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
@@ -193,11 +195,18 @@ function motor(ctx: BaseAudioContext, o: Motor, starts: number[], seed: number):
   });
 }
 
+/** Reflectors for the outdoor echo: range in metres and strength. */
+const REFLECTORS = [[60, 0.5], [110, 1], [190, 0.6], [280, 0.45], [420, 0.35], [600, 0.3]];
+/** For a gun firing ten rounds a second, a few sharp echoes would each repeat the burst a little off
+ *  its beat, a ghost gun. Many weaker, longer reflections overlap instead and roll away. */
+const ROLLING = Array.from({ length: 20 }, (_, i) => [70 + i * 27, 0.8 + 0.2 * Math.sin(i * 2.3)]);
+
 /** Stereo impulse response of open country. Nothing is near enough to make a room's dense reverb:
  *  the report comes back as a few separate echoes off tree lines and hills 60 to 600 m away (there
  *  and back, so a third of a second to three and a half seconds later), each smeared and duller the
- *  farther it went, then a faint low rumble from far ridges. Scaled to unit energy. */
-export function outdoorIR(ctx: BaseAudioContext, seconds: number, seed: number): AudioBuffer {
+ *  farther it went, then a faint low rumble from far ridges. `rolling` gives the gun's version, a
+ *  smooth roll of many overlapping echoes. Scaled to unit energy. */
+export function outdoorIR(ctx: BaseAudioContext, seconds: number, seed: number, rolling = false): AudioBuffer {
   const sr = ctx.sampleRate;
   const n = Math.round(seconds * sr);
   const buf = ctx.createBuffer(2, n, sr);
@@ -222,12 +231,14 @@ export function outdoorIR(ctx: BaseAudioContext, seconds: number, seed: number):
     const d = buf.getChannelData(ch);
     const rand = rng(seed + ch * 101);
     // reflectors: range in metres and strength; each ear hears them a little differently
-    for (const [range0, strength] of [[60, 0.5], [110, 1], [190, 0.6], [280, 0.45], [420, 0.35], [600, 0.3]]) {
+    for (const [range0, strength] of rolling ? ROLLING : REFLECTORS) {
       const range = range0 * (0.9 + rand() * 0.2);
       const delay = (2 * range) / SOUND_SPEED;
       if (delay > seconds - 0.2) continue;
-      const amp = (strength * (0.6 + rand() * 0.6)) / (range / 100);
-      burst(d, rand, delay, 0.015 + (range / SOUND_SPEED) * 0.05, 2500 / (1 + range / 150), amp * amp, smear);
+      // the roll fades gently with time rather than falling off with each echo's distance
+      const amp = strength * (0.6 + rand() * 0.6) * (rolling ? Math.exp(-range / 350) : 100 / range);
+      const len = rolling ? 0.06 + (range / SOUND_SPEED) * 0.25 : 0.015 + (range / SOUND_SPEED) * 0.05;
+      burst(d, rand, delay, len, 2500 / (1 + range / 150), amp * amp, smear);
     }
     // far ridges: a faint low roll that swells after a second and dies away
     burst(d, rand, 0.9, seconds - 0.9, 300, 0.08, (u) => Math.min(1, u * 6) * Math.exp(-u * 3));
@@ -354,6 +365,8 @@ export class Sound {
   private blade!: OscillatorNode;
   private rumbleGain!: GainNode;
   private echo!: ConvolverNode;
+  /** The same country heard after a gun firing ten rounds a second: a roll rather than separate echoes. */
+  private gunEcho!: ConvolverNode;
   private sfxBuffers: Record<CombatSound, AudioBuffer[]> | null = null;
   /** In the cockpit (outside sounds come through the canopy) or outside it, as in the intro. */
   private inside = false;
@@ -480,6 +493,10 @@ export class Sound {
     this.echo.normalize = false;
     this.echo.buffer = outdoorIR(ctx, 4, 5);
     this.echo.connect(this.master);
+    this.gunEcho = ctx.createConvolver();
+    this.gunEcho.normalize = false;
+    this.gunEcho.buffer = outdoorIR(ctx, 4, 7, true);
+    this.gunEcho.connect(this.master);
 
     // missile warning: a 1 kHz tone gated on and off four times a second
     const tone = ctx.createOscillator();
@@ -612,7 +629,8 @@ export class Sound {
       src.start();
       return;
     }
-    const near = kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'hit' || kind === 'decoy';
+    // our own guns, rockets and hits are on the airframe; a wingman's or the other crew's are out there
+    const near = kind === 'hit' || ((kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'decoy') && distance < 30);
     g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300)) * (this.inside ? CANOPY_GAIN : 1);
     src.playbackRate.value = near ? 0.97 + Math.random() * 0.06 : 0.9 + Math.random() * 0.2;
     let out: AudioNode = src;
@@ -633,7 +651,7 @@ export class Sound {
       const e = ctx.createGain();
       e.gain.value = wet * (near ? 0.15 : Math.min(0.45, 0.45 / (1 + distance / 1500)) * (this.inside ? CANOPY_GAIN : 1));
       out.connect(e);
-      e.connect(this.echo);
+      e.connect(kind === 'cannon' ? this.gunEcho : this.echo);
     }
     src.start(ctx.currentTime + (near ? 0 : distance / SOUND_SPEED));
   }

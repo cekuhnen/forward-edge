@@ -94,4 +94,23 @@ describe('outdoor echo', () => {
       expect(i / d.length).toBeLessThan(0.15);
     }
   });
+
+  it("rolls after the chain gun: no single echo stands out to repeat the burst like a second gun", () => {
+    const roll = outdoorIR(fakeCtx(), 4, 7, true);
+    let e = 0;
+    for (let ch = 0; ch < 2; ch++) for (const x of roll.getChannelData(ch)) e += x * x;
+    expect(e / 2).toBeCloseTo(1, 3);
+    const loudest = (d: Float32Array) => {
+      let max = 0;
+      for (let t = 0; t < 3.9; t += 0.01) max = Math.max(max, window(d, t, t + 0.05).rms ** 2 * 0.05 * 48000);
+      return max;
+    };
+    for (let ch = 0; ch < 2; ch++) {
+      expect(window(roll.getChannelData(ch), 0, 0.3).rms).toBe(0);
+      // the sharp echoes put a third or more of it in one 50 ms stretch; the roll half that at most
+      const sharp = loudest(ir.getChannelData(ch));
+      expect(sharp).toBeGreaterThan(0.3);
+      expect(loudest(roll.getChannelData(ch))).toBeLessThan(sharp / 2);
+    }
+  });
 });
