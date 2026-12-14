@@ -1650,7 +1650,8 @@ export class Game {
     paperBar(g, 16);
     g.text('MISSION ORDERS', 6, 5, PAPER.ink, 'bold');
     button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, this.ordersFrom === 'map' ? 'MAP' : 'BACK', () => (this.mode = this.ordersFrom), { style: 'grey' });
-    drawOrders(g, this.mission, this.world, { done: { primary: this.primaryDone, secondary: this.secondaryDone } });
+    // the sector as on the briefing; none in training
+    drawOrders(g, this.mission, this.world, { done: { primary: this.primaryDone, secondary: this.secondaryDone }, sector: this.training ? undefined : this.world.sector ?? 0 });
     if (this.coopPauseLine()) g.text(this.coopPauseLine()!, W / 2, H - 9, PAPER.red, 'small', 'center');
   }
 
