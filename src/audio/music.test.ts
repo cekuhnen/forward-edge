@@ -18,6 +18,8 @@ describe('intro music', () => {
       for (const e of theme) expect(e.t + e.dur).toBeLessThanOrEqual(hit + 1e-6);
       const chord = ev.filter((e) => e.voice === 'brass' && Math.abs(e.t - hit) < 1e-6);
       expect(chord.length).toBe(6);
+      // it comes in a second into the intro
+      expect(theme[0].t).toBeCloseTo(1, 5);
       // it opens on the rising fourth F#–B
       expect(theme.slice(0, 2).map((e) => e.midi)).toEqual([54, 59]);
     });

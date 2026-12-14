@@ -1,10 +1,10 @@
 // The intro's music: the main theme of Wagner's Ride of the Valkyries (Die Walküre, 1856; public
 // domain), arranged for a small synth band. Synthesized like every other sound, no recordings.
 //
-// It is laid out around the intro's own timeline: high string trills and rising runs while the
-// Apache climbs, then the theme in the brass over a galloping bass, first in B minor and again a
-// third up in D major, a timpani roll while the gun stows, and one big B minor chord on the
-// Hellfire hit.
+// It is laid out around the intro's own timeline: a second of string trill and one rising run,
+// then the theme in the brass over a galloping bass from the start of the Apache's climb, first in
+// B minor and again a third up in D major, a timpani roll while the gun stows, and one big B minor
+// chord on the Hellfire hit. The tempo stretches so the theme fills the time in between.
 //
 // The score is plain data (score()), so it can be checked without Web Audio; playScore() turns it
 // into oscillators scheduled on the audio clock.
@@ -56,13 +56,16 @@ const THEME_BEATS = THEME.reduce((s, p) => s + p.notes.reduce((n, [, u]) => n + 
 /** The final chord, B minor from the bass up. */
 const CHORD = ['B2', 'F#3', 'B3', 'D4', 'F#4', 'B4'];
 
+/** Seconds of trill and run before the theme comes in. */
+const LEAD = 1;
+
 /**
  * The whole score, in seconds from the start of the intro, for an intro whose Hellfires hit at
- * `hit`. The theme ends a beat before the hit; everything before it is trills and runs.
+ * `hit`. The theme starts `LEAD` seconds in and ends a beat before the hit.
  */
 export function score(hit: number): NoteEvent[] {
-  // a dotted quarter at about 133, slower only if the intro were too short to hold the theme
-  const beat = Math.min(0.45, (hit - 1.2) / (THEME_BEATS + 1));
+  // a dotted quarter at about 90 for the intro as it is, near Wagner's own tempo
+  const beat = Math.min(0.7, Math.max(0.3, (hit - LEAD) / (THEME_BEATS + 1)));
   const s = beat / SIXTEENTHS;
   const themeAt = hit - (THEME_BEATS + 1) * beat;
   const out: NoteEvent[] = [];
