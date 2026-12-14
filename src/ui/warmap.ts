@@ -109,6 +109,10 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
     g.rect(x - 3, y - 3, 7, 7, m.on ? (lit ? PAL.yellow : PAL.white) : '#a0a0a0');
     g.text(m.label, x + 1, y - 2, PAL.black, 'small', 'center');
   }
+  // which of the region's maps this is, like a map sheet's number: one more for each region won
+  const sheet = `SECTOR ${(world.sector ?? 0) + 1}`;
+  g.rect(v.x + 2, v.y + v.h - 10, sheet.length * 4 + 3, 8, 'rgba(0,0,0,0.65)');
+  g.text(sheet, v.x + 4, v.y + v.h - 9, PAL.white, 'small');
   ctx.restore();
 }
 
