@@ -27,7 +27,8 @@
 // Hinds wait until they see you, charge, fire forward, overshoot and come round again. On the
 // way in they loose their two IR air-to-air missiles from stand-off range (at you, the other
 // player, our wingman or our scout; the last two flare some of them), then close with the gun.
-// A ground team it has found gets rocket salvos and the gun instead (team.ts).
+// A ground team it has found gets rocket salvos and the gun instead (team.ts), and so do our
+// troops when it has nothing better (troops.ts); they shoot back.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 // RUGGED: low among the trees they see you at half the range. Observation posts on the
 // summits do not fight; one that watches you for a few seconds puts its group on the alert,
@@ -48,9 +49,10 @@ import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
 import { frameOf } from './airframe';
-import { lineOfSight } from './combat';
+import { lineOfSight, unitCentre } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutHit, scoutPos } from './scout';
 import { hindFindsTeam, say, teamBurst, teamHuntable, teamRockets } from './team';
+import { hindTroopTarget, troopBurst, troopRockets } from './troops';
 import { raidHeading } from './raid';
 import { HIND_SEES_WING, hurtWing, WING_CALLSIGN, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
@@ -874,7 +876,7 @@ function tellScramble(c: Combat, m: Mark, ans: GridAnswer) {
   shoot(c, m, { k: 'alert', text: `HIND LAUNCHED ${clockBearing(m.h, u.x, u.z)} ${km.toFixed(1)} KM` });
 }
 
-/** A Hind's rocket salvo in flight: smoke trails on their way, then bursts round the team. */
+/** A Hind's rocket salvo in flight: smoke trails on their way, then bursts round the team or among our troops. */
 function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: number) {
   const s = a.salvo!;
   const f = clamp((c.time - s.t0) / (s.t1 - s.t0), 0, 1);
@@ -886,7 +888,8 @@ function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: num
   if (f < 1) return;
   for (const p of s.hits) c.blasts.push({ kind: 'rocket', p: [p[0], solidHeight(world, p[0], p[2]) + 1, p[2]], age: 0, life: 0.8 });
   c.events.push({ sound: 'explosion', p: s.hits[0] });
-  teamRockets(c);
+  if (s.on === 'troops') troopRockets(c, s.hits);
+  else teamRockets(c);
   a.salvo = undefined;
 }
 
@@ -983,7 +986,18 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       onTeam = true;
     }
   }
-  const other = onScout || onWing || onMate !== null || onTeam;
+  // and our troops, the last choice: one that gave itself away
+  let onTroop = false;
+  const free = !(st.seen || onScout || onWing || onMate || onTeam);
+  const troop = free ? hindTroopTarget(c, world, u, a.troopHunt) : null;
+  a.troopHunt = troop ?? undefined;
+  if (troop !== null) {
+    prey = unitCentre(c.units[troop]);
+    preyV = [0, 0, 0];
+    preyDist = len(sub(prey, pos));
+    onTroop = true;
+  }
+  const other = onScout || onWing || onMate !== null || onTeam || onTroop;
   const seen = st.seen || other;
   // near one of our bases the prey is under its air defence: the Hind turns back
   // (a raider came for the base: the cover doesn't turn it back)
@@ -1059,19 +1073,20 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const toPrey = other ? sub(prey, pos) : to;
   const off = Math.acos(clamp(dot(fwd, norm([toPrey[0], 0, toPrey[2]])), -1, 1));
   // an air-to-air missile out of gun range: at you, the other player, our wingman or our scout
-  const aamMark = onMate ?? (onScout || onWing || onTeam ? null : marks.find((m) => !m.out) ?? null);
-  if (a.mode === 'attack' && seen && !onTeam && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
+  const ground = onTeam || onTroop;
+  const aamMark = onMate ?? (onScout || onWing || ground ? null : marks.find((m) => !m.out) ?? null);
+  if (a.mode === 'attack' && seen && !ground && (a.aam ?? HIND_AAM) > 0 && a.aamCool <= 0 && preyDist > HIND_AAM_MIN && preyDist < HIND_AAM_MAX && off < HIND_AAM_CONE) {
     a.aam = (a.aam ?? HIND_AAM) - 1;
     a.aamCool = HIND_AAM_GAP * c.skill.reload;
     if (aamMark) shoot(c, aamMark, { k: 'missile', from: add(pos, fwd, 6), seeker: 'fair' });
     else launchAtFriend(c, add(pos, fwd, 6), prey, onWing ? 'wing' : 'scout');
   }
-  // a rocket salvo at our ground team, a few seconds' flight
-  if (onTeam && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
+  // a rocket salvo at our ground team or troops, a few seconds' flight
+  if (ground && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
     a.rocketCool = HIND_ROCKET_GAP * c.skill.reload;
     const from = add(pos, fwd, 6);
     const hits = Array.from({ length: SALVO }, (): [number, number, number] => [prey[0] + gauss(c.rand) * SALVO_SPREAD, prey[1], prey[2] + gauss(c.rand) * SALVO_SPREAD]);
-    a.salvo = { from: [from[0], from[1], from[2]], hits, t0: c.time, t1: c.time + preyDist / HIND_ROCKET_SPEED, trail: 0 };
+    a.salvo = { from: [from[0], from[1], from[2]], hits, t0: c.time, t1: c.time + preyDist / HIND_ROCKET_SPEED, trail: 0, on: onTeam ? 'team' : 'troops' };
     c.events.push({ sound: 'rocket', p: from });
   }
   if (a.mode === 'attack' && seen && preyDist < HIND_GUN_RANGE && off < HIND_GUN_CONE && a.gunCool <= 0) {
@@ -1084,6 +1099,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     if (onScout) hindBurst(c);
     if (onWing) wingBurst(c);
     if (onTeam) teamBurst(c);
+    if (onTroop && troop !== null) troopBurst(c, troop);
   }
   if (st.burst > 0) {
     st.burst--;

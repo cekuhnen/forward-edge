@@ -9,8 +9,11 @@
 // - Ground fighting, kept simple: every second each unit with a gun may fire at the nearest enemy
 //   it can see in range, with a hit chance by weapon, target armour and range (tank on tank 8% a
 //   second at 2 km). A unit standing still is seen only within SPOT_STILL; one that moves or
-//   fires is seen as far as there is a line of sight. Hinds fire on our vehicles too. A hit
-//   destroys. Shots fly as tracers; a miss throws up dust by the target.
+//   fires is seen as far as there is a line of sight. A hit destroys. Shots fly as tracers; a
+//   miss throws up dust by the target.
+// - Hinds: one that sees our troops give themselves away (moving, firing, or close) makes rocket
+//   and gun runs on them when it has no helicopter to go for (enemy.ts). Ours fight back: the
+//   infantry's Stingers (none in 1966) and the vehicles' 25 mm and .50 cal wear a Hind down.
 // - The battery fires a barrage now and then on the enemy nearest our positions, clear of our
 //   own troops and of you: earth thrown up, and a little damage.
 // - The war's ground missions (planGround): SUPPORT THE ATTACK (our column drives into a
@@ -355,6 +358,9 @@ export interface TroopShot {
   big: boolean;
   /** Fired by our side (red tracer) or the enemy's (green). */
   ours: boolean;
+  /** At a Hind: the damage a hit does (its hp), and a Stinger's smoke trail (seconds to the next puff). */
+  harm?: number;
+  trail?: number;
 }
 
 /** SUPPORT THE ATTACK or ESCORT: our column on its way. */
@@ -409,6 +415,8 @@ export interface Troops {
   ambush: number | null;
   /** What our troops say on the radio, for the game to pass on. */
   radio: string[];
+  /** Stingers fired, by unit id (each infantry team has STINGERS_EACH). */
+  stingers: Map<number, number>;
 }
 
 export function createTroops(seed: number): Troops {
@@ -424,6 +432,7 @@ export function createTroops(seed: number): Troops {
     assault: null,
     ambush: null,
     radio: [],
+    stingers: new Map(),
   };
 }
 
@@ -453,9 +462,9 @@ function duel(c: Combat, world: World, moving: Set<number>) {
   const t = c.troops;
   const ours = c.units.filter((u) => u.alive && u.troop);
   if (!ours.length) return;
-  // the enemy on the ground can be shot; Hinds shoot back but our ground units don't take them on
+  // the enemy on the ground; a Hind fights ours with its own runs (enemy.ts) and they shoot back (antiAir)
   const theirGround = c.units.filter((u) => u.alive && u.enemy && !u.air && !u.post);
-  const theirGuns = c.units.filter((u) => u.alive && u.enemy && !u.post && GROUND_GUNS[u.kind] && !(u.air && u.air.falling));
+  const theirGuns = theirGround.filter((u) => GROUND_GUNS[u.kind]);
   const back = t.assault?.state === 'back' ? new Set(t.assault.ids) : null;
   // the assault fires on the move: that is how it attacks
   const assault = new Set(t.assault?.ids ?? []);
@@ -481,6 +490,128 @@ function duel(c: Combat, world: World, moving: Set<number>) {
   };
   fight(ours, theirGround);
   fight(theirGuns, ours);
+  // and a Hind in reach
+  const hinds = c.units.filter((u) => u.alive && u.enemy && u.kind === 'hind' && !u.air!.falling);
+  if (hinds.length) antiAir(c, world, ours, hinds, back);
+}
+
+// ---------------------------------------------------------------- Hinds
+
+/** Our troops against a Hind: per round of the fight, the chance a shooter in reach hits it at close range, and the damage (a Hind has 8). */
+interface AirGun {
+  range: number;
+  p: number;
+  harm: number;
+  speed: number;
+}
+const AIR_GUNS: Partial<Record<UnitKind, AirGun>> = {
+  // the Bradley's 25 mm
+  m2: { range: 2000, p: 0.1, harm: 2, speed: 1100 },
+  // a .50 cal on the turret or the roof
+  m1: { range: 1500, p: 0.05, harm: 1, speed: 900 },
+  m113: { range: 1500, p: 0.05, harm: 1, speed: 900 },
+  m551: { range: 1500, p: 0.05, harm: 1, speed: 900 },
+  hmmwv: { range: 1500, p: 0.05, harm: 1, speed: 900 },
+  // rifles and machine guns
+  gi: { range: 700, p: 0.04, harm: 1, speed: 850 },
+};
+/** Each infantry team has this many Stingers (not in 1966), fired from STINGER_MIN to STINGER_REACH when it gets a tone. */
+export const STINGERS_EACH = 1;
+const STINGER_MIN = 300;
+const STINGER_REACH = 3000;
+const STINGER_TONE = 0.35;
+/** A Hind drops flares and jinks: this share of Stingers find it, and one that does brings it down. */
+const STINGER_HIT = 0.55;
+const STINGER_SPEED = 600;
+const STINGER_HARM = 99;
+
+/** Does this region's infantry carry Stingers? */
+function haveStingers(): boolean {
+  return REGION.id !== 'seasia';
+}
+
+function antiAir(c: Combat, world: World, ours: Unit[], hinds: Unit[], back: Set<number> | null) {
+  const t = c.troops;
+  for (const s of ours) {
+    if (back?.has(s.id)) continue;
+    const near = hinds
+      .map((u) => ({ u, d: Math.hypot(u.x - s.x, u.z - s.z) }))
+      .filter((e) => e.d < STINGER_REACH && sees(c, world, s, e.u))
+      .sort((a, b) => a.d - b.d)[0];
+    if (!near) continue;
+    const { u, d } = near;
+    // a Stinger, if the team has one left and gets a tone
+    if (s.kind === 'gi' && haveStingers() && (t.stingers.get(s.id) ?? 0) < STINGERS_EACH && d > STINGER_MIN && c.rand() < STINGER_TONE) {
+      t.stingers.set(s.id, (t.stingers.get(s.id) ?? 0) + 1);
+      airShot(c, s, u, c.rand() < STINGER_HIT, STINGER_HARM, STINGER_SPEED, true);
+      c.events.push({ sound: 'launch', p: muzzle(s) });
+      say(c, 'GROUND: STINGER AWAY ON THE HIND');
+      continue;
+    }
+    const g = AIR_GUNS[s.kind];
+    if (!g || d > g.range) continue;
+    const p = g.p * (1 - 0.6 * (d / g.range));
+    airShot(c, s, u, c.rand() < p, g.harm, g.speed, false);
+  }
+}
+
+/** A round or a Stinger from one of ours at a Hind: it flies to where the Hind is, a little off if it misses. */
+function airShot(c: Combat, s: Unit, u: Unit, hit: boolean, harm: number, speed: number, stinger: boolean) {
+  const t = c.troops;
+  const a = muzzle(s);
+  let b = unitCentre(u);
+  if (!hit) b = add(b, [gauss(c.rand) * 12, gauss(c.rand) * 8, gauss(c.rand) * 12]);
+  const d = Math.max(1, len(sub(b, a)));
+  t.shots.push({ p: a, v: scale(sub(b, a), speed / d), left: d / speed, target: u.id, hit, big: stinger, ours: true, harm, trail: stinger ? 0 : undefined });
+  t.seen.set(s.id, c.time + SEEN_FOR);
+  blast(c, stinger ? 'flash' : 'spark', a);
+}
+
+/** A Hind finds our troops this far off (one that moved or fired lately, or any close by), and forgets them beyond HIND_FORGETS_TROOPS. */
+export const HIND_SEES_TROOPS = 3000;
+const HIND_FORGETS_TROOPS = 4500;
+/** A Hind rocket bursting this close destroys at this chance, by armour; a dug-in position less. */
+const ROCKET_KILL = 18;
+const ROCKET_KILLS: Record<string, number> = { soft: 0.7, light: 0.35, heavy: 0.08, field: 0.2, bunker: 0.05 };
+/** A Hind gun burst at one of ours: the chance it destroys it, by armour. */
+const BURST_KILLS: Record<string, number> = { soft: 0.3, light: 0.08, heavy: 0, field: 0.05, bunker: 0 };
+
+/**
+ * The unit of ours a Hind makes runs on: the one it had, while that lives and is near; else the
+ * nearest it can see that gives itself away (moved or fired lately, or close). Null: none.
+ */
+export function hindTroopTarget(c: Combat, world: World, hind: Unit, had: number | undefined): number | null {
+  if (had !== undefined) {
+    const u = c.units[had];
+    if (u?.alive && Math.hypot(u.x - hind.x, u.z - hind.z) < HIND_FORGETS_TROOPS) return had;
+  }
+  let best: Unit | null = null, bestD = HIND_SEES_TROOPS;
+  for (const u of c.units) {
+    if (!u.alive || !u.troop || u.air) continue;
+    const d = Math.hypot(u.x - hind.x, u.z - hind.z);
+    if (d >= bestD || !spotted(c, u, d) || !sees(c, world, hind, u)) continue;
+    best = u;
+    bestD = d;
+  }
+  if (best && had === undefined) say(c, `GROUND: HIND MAKING RUNS ON US AT ${gridRef(best.x, best.z)}`);
+  return best ? best.id : null;
+}
+
+/** A Hind's rocket salvo lands among our troops. */
+export function troopRockets(c: Combat, hits: Vec3[]) {
+  for (const p of hits) {
+    for (const u of c.units) {
+      if (!u.alive || !u.troop || u.air || Math.hypot(u.x - p[0], u.z - p[2]) > ROCKET_KILL) continue;
+      const k = (ROCKET_KILLS[armorOf(u.kind)] ?? 0.2) * (u.troop.role === 'hold' ? HULL_DOWN : 1);
+      if (c.rand() < k) killUnit(c, u, 'troops');
+    }
+  }
+}
+
+/** A Hind's gun burst at one of ours. */
+export function troopBurst(c: Combat, id: number) {
+  const u = c.units[id];
+  if (u?.alive && u.troop && c.rand() < (BURST_KILLS[armorOf(u.kind)] ?? 0)) killUnit(c, u, 'troops');
 }
 
 function fire(c: Combat, world: World, s: Unit, u: Unit, hit: boolean, g: Gun) {
@@ -507,8 +638,21 @@ function stepShots(c: Combat, world: World, dt: number) {
   for (const s of t.shots) {
     s.left -= dt;
     s.p = add(s.p, scale(s.v, dt));
+    if (s.trail !== undefined && s.left > 0 && (s.trail -= dt) <= 0) {
+      s.trail = 0.03;
+      blast(c, 'trail', s.p);
+    }
     if (s.left > 0) continue;
     const u = c.units[s.target];
+    if (s.harm !== undefined) {
+      // at a Hind: a hit wears it down, a miss goes on into the sky
+      if (s.hit && u?.alive) {
+        u.hp -= s.harm;
+        blast(c, 'spark', s.p);
+        if (u.hp <= 0) killUnit(c, u, 'troops');
+      }
+      continue;
+    }
     if (s.hit && u?.alive) killUnit(c, u, 'troops');
     else blast(c, 'dust', [s.p[0], terrainHeight(world, s.p[0], s.p[2]) + 0.5, s.p[2]]);
   }

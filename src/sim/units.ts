@@ -152,8 +152,10 @@ export interface AirState {
   aamCool?: number;
   /** It has found our ground team and makes rocket runs on it (team.ts), seconds to the next salvo, and the salvo in flight. */
   teamHunt?: boolean;
+  /** The unit of our troops it makes runs on (troops.ts). */
+  troopHunt?: number;
   rocketCool?: number;
-  salvo?: { from: [number, number, number]; hits: [number, number, number][]; t0: number; t1: number; trail: number };
+  salvo?: { from: [number, number, number]; hits: [number, number, number][]; t0: number; t1: number; trail: number; on: 'team' | 'troops' };
   /** Shot down and falling. */
   falling: boolean;
   /** The last burst was at our scout helicopter, not you. */

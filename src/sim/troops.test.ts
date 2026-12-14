@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createCombat, killUnit, lineOfSight, type Combat } from './combat';
+import { createCombat, killUnit, lineOfSight, stepCombat, type Combat, type CombatInput } from './combat';
+import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { wrapPi } from './math';
 import { generateMission, objectiveDone } from './mission';
@@ -159,6 +160,57 @@ describe('the ground fight', () => {
     expect(c.units.filter((u) => !u.alive).every((u) => u.killer === 'troops')).toBe(true);
     expect(c.kills).toBe(0);
     expect(c.friendlyKills).toBe(0);
+  });
+
+  it('a Hind that sees ours makes rocket runs on them; they call it', () => {
+    const [a, b] = arena(1000);
+    // trucks, with nothing to shoot back
+    const c = battle([{ kind: 'm35', at: a }, { kind: 'm35', at: [a[0], a[1] + 40] }, { kind: 'm35', at: [a[0], a[1] - 40] }], []);
+    const hind: Unit = { id: 3, kind: 'hind', x: b[0], y: terrainHeight(world, ...b) + 40, z: b[1], heading: -Math.PI / 2, hp: 8, alive: true, enemy: true, group: 0,
+      air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } };
+    c.units.push(hind);
+    c.los.push(false);
+    c.threats = createThreatStates(c.units);
+    const h = far();
+    let rockets = 0;
+    const idle: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
+    for (let t = 0; t < 60; t += 1 / 30) {
+      c.events = [];
+      stepCombat(c, h, world, idle, 1 / 30);
+      rockets += c.events.filter((e) => e.sound === 'rocket').length;
+    }
+    expect(rockets).toBeGreaterThan(0);
+    expect(c.troops.radio.some((r) => r.startsWith('GROUND: HIND MAKING RUNS ON US'))).toBe(true);
+    expect(c.units.slice(0, 3).some((u) => !u.alive)).toBe(true);
+    expect(c.friendlyKills).toBe(0);
+  });
+
+  it('ours fight a Hind: Stingers and guns bring it down, nobody\'s score', () => {
+    const [a, b] = arena(1500);
+    const c = battle([{ kind: 'gi', at: a }, { kind: 'gi', at: [a[0], a[1] + 60] }, { kind: 'm2', at: [a[0], a[1] - 60] }], []);
+    c.units.push({ id: 3, kind: 'hind', x: b[0], y: terrainHeight(world, ...b) + 40, z: b[1], heading: 0, hp: 8, alive: true, enemy: true, group: 0,
+      air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } });
+    run(c, 60);
+    expect(c.troops.radio).toContain('GROUND: STINGER AWAY ON THE HIND');
+    expect(c.units[3].alive).toBe(false);
+    expect(c.units[3].killer).toBe('troops');
+    expect(c.kills).toBe(0);
+  });
+
+  it('has no Stingers in 1966', () => {
+    setRegion('seasia');
+    try {
+      const [a, b] = arena(1500);
+      const c = battle([{ kind: 'gi', at: a }, { kind: 'gi', at: [a[0], a[1] + 60] }], []);
+      c.units.push({ id: 2, kind: 'hind', x: b[0], y: terrainHeight(world, ...b) + 40, z: b[1], heading: 0, hp: 8, alive: true, enemy: true, group: 0,
+        air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } });
+      run(c, 60);
+      expect(c.troops.radio).not.toContain('GROUND: STINGER AWAY ON THE HIND');
+      // and rifles do nothing at 1.5 km
+      expect(c.units[2].alive).toBe(true);
+    } finally {
+      setRegion('europe');
+    }
   });
 
   it('has an ambush hold its fire until AMBUSH_OPEN', () => {
