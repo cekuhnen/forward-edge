@@ -154,6 +154,10 @@ export interface AirState {
   teamHunt?: boolean;
   /** The unit of our troops it makes runs on (troops.ts). */
   troopHunt?: number;
+  /** Rocket salvos left (left out: a full load, HIND_SALVOS). */
+  salvos?: number;
+  /** Its last prey was on the ground: with that gone and nothing else in sight, it goes home. */
+  onGround?: boolean;
   /** Anti-tank missiles left (left out: a full load, HIND_ATGM), seconds to the next, and the one in flight. */
   atgm?: number;
   atgmCool?: number;

@@ -211,6 +211,14 @@ const HIND_ROCKET_CONE = 0.15;
 const HIND_ROCKET_GAP = 6;
 const HIND_ROCKET_SPEED = 550;
 const SALVO = 4;
+/**
+ * What it carries for the ground: this many salvos, and it hunts our team or troops only while it
+ * has rockets or anti-tank missiles left and has not been hurt to HIND_BREAK_OFF of its health.
+ * Spent or hurt, or its prey gone with nothing else in sight, it goes home: one Hind can do only
+ * so much to our troops before it has to be rearmed.
+ */
+export const HIND_SALVOS = 4;
+const HIND_BREAK_OFF = 0.5;
 const SALVO_SPREAD = 25;
 /**
  * Anti-tank missiles (AT-6 Spiral) for our armour: four, from this range, radio guided from the
@@ -1022,10 +1030,14 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       onMate = m;
     }
   }
-  // and our ground team, once it has found them: only when there is no helicopter to go for
+  // and our ground team, once it has found them: only when there is no helicopter to go for,
+  // and while it has the rockets or missiles for it and is not hurt
+  // (its anti-tank missiles are for armour only: with the rockets gone, armour is all it goes for)
+  const fit = u.hp > UNIT_TYPES.hind.hp * HIND_BREAK_OFF;
+  const rockets = fit && (a.salvos ?? HIND_SALVOS) > 0, missiles = fit && (a.atgm ?? HIND_ATGM) > 0;
   let onTeam = false;
   const gt = c.team;
-  if (!teamHuntable(gt)) a.teamHunt = false;
+  if (!rockets || !teamHuntable(gt)) a.teamHunt = false;
   else {
     if (a.teamHunt && Math.hypot(gt.p[0] - u.x, gt.p[2] - u.z) > HIND_FORGETS_TEAM) a.teamHunt = false;
     if (!a.teamHunt && hindFindsTeam(c, gt, world, pos, dt)) a.teamHunt = true;
@@ -1038,8 +1050,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   }
   // and our troops, the last choice: one that gave itself away
   let onTroop = false;
-  const free = !(st.seen || onScout || onWing || onMate || onTeam);
-  const troop = free ? hindTroopTarget(c, world, u, a.troopHunt, (a.atgm ?? HIND_ATGM) > 0) : null;
+  const free = (rockets || missiles) && !(st.seen || onScout || onWing || onMate || onTeam);
+  const troop = free ? hindTroopTarget(c, world, u, a.troopHunt, missiles, !rockets) : null;
   a.troopHunt = troop ?? undefined;
   if (troop !== null) {
     prey = unitCentre(c.units[troop]);
@@ -1048,6 +1060,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     onTroop = true;
   }
   const other = onScout || onWing || onMate !== null || onTeam || onTroop;
+  // its prey on the ground is gone, or it is spent or hurt, and nothing else is in sight: home
+  const groundDone = !!a.onGround && !(st.seen || other) && (a.mode === 'attack' || a.mode === 'extend');
+  a.onGround = onTeam || onTroop;
   // at our armour with anti-tank missiles left, it stands off and fires from a hover
   const tank = onTroop && troop !== null && armoured(c.units[troop]) && (a.atgm ?? HIND_ATGM) > 0;
   const seen = st.seen || other;
@@ -1060,7 +1075,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   a.rocketCool = (a.rocketCool ?? 0) - dt;
   a.atgmCool = (a.atgmCool ?? 0) - dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
-  if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
+  if ((covered || groundDone) && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
     a.modeTime = 0;
   } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid' || a.mode === 'search') && seen && !covered) {
@@ -1144,8 +1159,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     c.troops.radio.push('GROUND: MISSILE FROM THE HIND, INCOMING');
   }
   // a rocket salvo at our ground team or troops, a few seconds' flight
-  if (ground && !tank && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
+  if (ground && !tank && (a.salvos ?? HIND_SALVOS) > 0 && a.mode === 'attack' && !a.salvo && a.rocketCool <= 0 && preyDist > HIND_ROCKET_MIN && preyDist < HIND_ROCKET_MAX && off < HIND_ROCKET_CONE) {
     a.rocketCool = HIND_ROCKET_GAP * c.skill.reload;
+    a.salvos = (a.salvos ?? HIND_SALVOS) - 1;
     const from = add(pos, fwd, 6);
     const hits = Array.from({ length: SALVO }, (): [number, number, number] => [prey[0] + gauss(c.rand) * SALVO_SPREAD, prey[1], prey[2] + gauss(c.rand) * SALVO_SPREAD]);
     a.salvo = { from: [from[0], from[1], from[2]], hits, t0: c.time, t1: c.time + preyDist / HIND_ROCKET_SPEED, trail: 0, on: onTeam ? 'team' : 'troops' };

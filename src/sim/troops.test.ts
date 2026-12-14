@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createCombat, killUnit, lineOfSight, stepCombat, type Combat, type CombatInput } from './combat';
-import { createThreatStates } from './enemy';
+import { createThreatStates, HIND_SALVOS } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { wrapPi } from './math';
 import { generateMission, objectiveDone } from './mission';
@@ -183,6 +183,36 @@ describe('the ground fight', () => {
     expect(c.troops.radio.some((r) => r.startsWith('GROUND: HIND MAKING RUNS ON US'))).toBe(true);
     expect(c.units.slice(0, 3).some((u) => !u.alive)).toBe(true);
     expect(c.friendlyKills).toBe(0);
+  });
+
+  it('a Hind cannot wipe out a column: its rockets run out and it goes home; hurt, it leaves ours alone', () => {
+    for (const hurt of [false, true]) {
+      const [a, b] = arena(1000);
+      // a line of trucks with nothing to shoot back
+      const c = battle(Array.from({ length: 8 }, (_, i) => ({ kind: 'm35' as UnitKind, at: [a[0], a[1] + (i - 4) * 40] as XZ })), []);
+      const hind: Unit = { id: 8, kind: 'hind', x: b[0], y: terrainHeight(world, ...b) + 40, z: b[1], heading: -Math.PI / 2, hp: hurt ? 3 : 8, alive: true, enemy: true, group: 0,
+        air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false } };
+      c.units.push(hind);
+      c.los.push(false);
+      c.threats = createThreatStates(c.units);
+      const h = far();
+      const idle: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
+      let salvos = 0;
+      for (let t = 0; t < 240; t += 1 / 20) {
+        c.events = [];
+        stepCombat(c, h, world, idle, 1 / 20);
+        salvos += c.events.filter((e) => e.sound === 'rocket').length;
+      }
+      const lost = c.units.slice(0, 8).filter((u) => !u.alive).length;
+      if (hurt) {
+        expect(salvos).toBe(0);
+        expect(lost).toBe(0);
+      } else {
+        expect(salvos).toBe(HIND_SALVOS);
+        expect(lost).toBeLessThan(8);
+        expect(['return', 'wait']).toContain(hind.air!.mode);
+      }
+    }
   });
 
   it('a Hind goes for our armour first with its anti-tank missiles, one at a time', () => {

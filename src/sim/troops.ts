@@ -574,22 +574,23 @@ const HIND_FORGETS_TROOPS = 4500;
 /** A Hind rocket bursting this close destroys at this chance, by armour; a dug-in position less. */
 const ROCKET_KILL = 18;
 const ROCKET_KILLS: Record<string, number> = { soft: 0.7, light: 0.35, heavy: 0.08, field: 0.2, bunker: 0.05 };
-/** A Hind gun burst at one of ours: the chance it destroys it, by armour. */
-const BURST_KILLS: Record<string, number> = { soft: 0.3, light: 0.08, heavy: 0, field: 0.05, bunker: 0 };
+/** A Hind gun burst at one of ours: the chance it destroys it, by armour; dug in, less. */
+const BURST_KILLS: Record<string, number> = { soft: 0.15, light: 0.03, heavy: 0, field: 0.02, bunker: 0 };
 
 /**
  * The unit of ours a Hind makes runs on: the one it had, while that lives and is near; else the
  * nearest it can see that gives itself away (moved or fired lately, or close). Null: none.
+ * With anti-tank missiles left armour counts as half as far; with only those left, only armour.
  */
-export function hindTroopTarget(c: Combat, world: World, hind: Unit, had: number | undefined, armourFirst = false): number | null {
+export function hindTroopTarget(c: Combat, world: World, hind: Unit, had: number | undefined, armourFirst = false, armourOnly = false): number | null {
   if (had !== undefined) {
     const u = c.units[had];
-    if (u?.alive && Math.hypot(u.x - hind.x, u.z - hind.z) < HIND_FORGETS_TROOPS) return had;
+    if (u?.alive && (!armourOnly || armoured(u)) && Math.hypot(u.x - hind.x, u.z - hind.z) < HIND_FORGETS_TROOPS) return had;
   }
   // with anti-tank missiles left, armour counts as half as far
   let best: Unit | null = null, bestScore = Infinity;
   for (const u of c.units) {
-    if (!u.alive || !u.troop || u.air) continue;
+    if (!u.alive || !u.troop || u.air || (armourOnly && !armoured(u))) continue;
     const d = Math.hypot(u.x - hind.x, u.z - hind.z);
     const score = d * (armourFirst && armoured(u) ? 0.5 : 1);
     if (d >= HIND_SEES_TROOPS || score >= bestScore || !spotted(c, u, d) || !sees(c, world, hind, u)) continue;
@@ -631,7 +632,7 @@ export function troopRockets(c: Combat, hits: Vec3[]) {
 /** A Hind's gun burst at one of ours. */
 export function troopBurst(c: Combat, id: number) {
   const u = c.units[id];
-  if (u?.alive && u.troop && c.rand() < (BURST_KILLS[armorOf(u.kind)] ?? 0)) killUnit(c, u, 'troops');
+  if (u?.alive && u.troop && c.rand() < (BURST_KILLS[armorOf(u.kind)] ?? 0) * (u.troop.role === 'hold' ? HULL_DOWN : 1)) killUnit(c, u, 'troops');
 }
 
 function fire(c: Combat, world: World, s: Unit, u: Unit, hit: boolean, g: Gun) {
