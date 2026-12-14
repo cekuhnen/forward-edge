@@ -47,7 +47,7 @@ export function drawOrders(g: Gfx, m: Mission, world: World, o: OrdersInfo = {})
       : m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : '') +
     groundOrder(m));
   section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
-    'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
+    'A forward base will challenge you. {red:Answer wrong and its guns and Stingers open up.}');
   section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
   const open = world.bases.filter((b) => b.forward && b.friendly).map((b) => `{blue:${b.name.split(' ').pop()}}`);
   const rearm = open.length ? `Rearm at ${open.join(' or ')}.` : '{red:Forward bases overrun.}';

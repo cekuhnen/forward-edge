@@ -2,14 +2,15 @@
 // do once you have landed and shut down (rearm and refuel, repair).
 //
 // Each friendly base challenges a helicopter that comes within 1.8 km in the air. The right
-// countersign clears you; a wrong or missing one makes its guns fire on you. A base forgets
-// you once you are 3 km away, and challenges again next time. The home base knows you at
+// countersign clears you; a wrong or missing one makes its Vulcan and its Stinger team fire on
+// you. A base forgets you once you are 3 km away, and challenges again next time (the Stinger
+// team has fresh rounds by then). The home base knows you at
 // start-up.
 //
 // Repairs take long enough for the enemy to bring up reinforcements (PLAN.md section 8).
 
 import { createDamage } from './damage';
-import { createThreatStates } from './enemy';
+import { createThreatStates, STINGERS } from './enemy';
 import type { Combat } from './combat';
 import type { Heli } from './flight';
 import { fuelTanks, storesFor, type AnyLoadout } from './loadout';
@@ -48,6 +49,7 @@ export function forgetDistant(world: World, clearance: Clearance[], c: Combat, h
     if (s === null || dist(world, i, h) < FORGET_RANGE) return;
     clearance[i] = null;
     c.hostileBases = c.hostileBases.filter((b) => b !== i);
+    for (const u of c.units) if (u.base === i && c.threats[u.id]) c.threats[u.id].sam = STINGERS;
   });
 }
 

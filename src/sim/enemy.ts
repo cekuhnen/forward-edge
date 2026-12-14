@@ -114,6 +114,16 @@ const BURST = 10;
 /** A bunker's shoulder-launched SAM: chance per engagement, and the nearest range it is used at, metres. */
 const BUNKER_SAM_CHANCE = 0.25;
 const BUNKER_SAM_MIN = 1000;
+/**
+ * Each of our bases keeps a Stinger team by its Vulcan. After a wrong countersign it fires too:
+ * this many rounds, no nearer than STINGER_MIN (the missile must arm) nor farther than the base
+ * remembers you, after a few seconds of seeker tone, and a pause between shots.
+ */
+export const STINGERS = 2;
+const STINGER_MIN = 300;
+const STINGER_RANGE = 2900;
+const STINGER_TONE = 3;
+const STINGER_GAP = 8;
 /** A ZSU-23-4 empties more rounds per burst than a bunker's gun (arcade mode). */
 const ZSU_BURST = 20;
 /** Chance a connecting bunker round counts: a rifle-calibre MG hurts far less than 23 mm. */
@@ -201,8 +211,10 @@ export interface ThreatState {
   track: number;
   cool: number;
   ammo: number;
-  /** Shoulder-launched missiles left in a bunker. */
+  /** Shoulder-launched missiles left in a bunker, or with the Stinger team at one of our bases. */
   sam: number;
+  /** When the Stinger team last fired. */
+  samAt?: number;
   burst: number;
   seen: boolean;
   /** Rounds fired by a ZSU-23-4, to pick out the tracers. */
@@ -232,7 +244,7 @@ export interface EnemyMissile {
 }
 
 export function createThreatStates(units: Unit[]): ThreatState[] {
-  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, sam: u.kind === 'bunker' ? 2 : 0, burst: 0, seen: false, shots: 0, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
+  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, sam: u.kind === 'bunker' ? 2 : u.base !== undefined ? STINGERS : 0, burst: 0, seen: false, shots: 0, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
 }
 
 export function heliCentre(h: Body): Vec3 {
@@ -442,6 +454,14 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1) * (suppressedNow(c, u) ? SUPPRESSED : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
+    // the base's Stinger team, on its own pace beside the gun
+    if (u.base !== undefined && st.sam > 0 && st.seen && st.track >= STINGER_TONE && dist > STINGER_MIN && dist < STINGER_RANGE && c.time - (st.samAt ?? -99) >= STINGER_GAP) {
+      const b = world.bases[u.base];
+      st.sam--;
+      st.samAt = c.time;
+      shoot(c, m, { k: 'missile', from: [b.x, u.y + 1.5, b.z], seeker: 'good' });
+      shoot(c, m, { k: 'alert', text: `STINGER LAUNCH FROM ${b.name}` });
+    }
     if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
       st.cool = t.reload * c.skill.reload;
       if (t.weapon === 'flak') {

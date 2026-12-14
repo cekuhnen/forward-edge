@@ -6,6 +6,7 @@ import { createCombat, stepCombat, type CombatInput } from './combat';
 import { createFlyingHeli } from './flight';
 import { DEFAULT_LOADOUT, storesFor } from './loadout';
 import { objectiveDone } from './mission';
+import { STINGERS } from './enemy';
 import { generateWorld, terrainHeight } from './terrain';
 
 const DT = 1 / 60;
@@ -61,6 +62,30 @@ describe('countersign', () => {
       const firing = c.enemyRounds.length > 0 || c.hitAt > 0;
       expect(firing).toBe(reply !== 'right');
     }
+  });
+
+  it('a wrong answer brings the Stinger team out too, never on a cleared helicopter', () => {
+    for (const reply of ['nonsense', 'GRANITE']) {
+      const c = createCombat(world, 3);
+      const clearance = createClearance(world);
+      const vulcan = c.units.find((u) => u.base === alphaIndex)!;
+      const st = c.threats[vulcan.id];
+      expect(st.sam).toBe(STINGERS);
+      const h = createFlyingHeli(vulcan.x, vulcan.z + 900, 0, 30);
+      answerChallenge(c, clearance, alphaIndex, reply, 'GRANITE');
+      for (let t = 0; t < 12; t += DT) stepCombat(c, h, world, idle, DT);
+      expect(st.sam < STINGERS).toBe(reply !== 'GRANITE');
+    }
+  });
+
+  it('a base that forgives has its Stingers back', () => {
+    const c = createCombat(world, 3);
+    const clearance = createClearance(world);
+    const vulcan = c.units.find((u) => u.base === alphaIndex)!;
+    answerChallenge(c, clearance, alphaIndex, '', 'GRANITE');
+    c.threats[vulcan.id].sam = 0;
+    forgetDistant(world, clearance, c, createFlyingHeli(alpha.x + 3500, alpha.z, 0, 40));
+    expect(c.threats[vulcan.id].sam).toBe(STINGERS);
   });
 
   it('a base forgets you once you are well away, and forgives', () => {

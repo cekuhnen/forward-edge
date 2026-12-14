@@ -682,7 +682,7 @@ export class ChecklistScreen extends Menu {
       y += 10;
       y += g.rich(body, 22, y, W - 32, P.text, PAPER_COLORS) + 6;
     };
-    item('DO YOU KNOW YOUR COUNTERSIGN?', `A base asks {blue:${m.password}}; you answer {blue:${m.countersign}}. Get it wrong and {red:our own guns open fire}.`);
+    item('DO YOU KNOW YOUR COUNTERSIGN?', `A base asks {blue:${m.password}}; you answer {blue:${m.countersign}}. Get it wrong and {red:our own guns and Stingers open fire}.`);
     item('DO YOU KNOW YOUR TARGETS?', `Primary {blue:${m.primary.label}} at grid {blue:${m.primary.grid}}, secondary {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`);
     item('REMEMBER THE TIME AND WEATHER', `${weatherText(m, true)} You can lift {blue:${num(maxWeight(m.tempF))}\u00a0lb}.`);
     button(g, this.hits, { x: 6, y: 172, w: 110, h: 22 }, 'YES,', () => this.app.arming(), { sub: 'CONTINUE' });
