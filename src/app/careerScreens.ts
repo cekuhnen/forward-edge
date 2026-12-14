@@ -471,6 +471,8 @@ export class DebriefScreen extends Menu {
     if (p) g.text(`${RANKS[p.rank]} ${p.name}`, 108, 6, P.blue, 'bold');
     g.text('MISSION:', 10, 15, P.ink, 'bold');
     g.text(`${this.app.mission?.orderNo ?? ''}  ${clockTime(r.elapsed)}`, 72, 15, P.text, 'bold');
+    // the sector flown (still the world built: after a region won the new map comes later); none in training
+    if (!r.training) g.text(`SECTOR ${(this.app.ctx.world.sector ?? 0) + 1}`, W - 10, 15, P.blue, 'bold', 'right');
     let y = 27 + g.rich(this.narrative(), 10, 27, W - 20, P.text, PAPER_COLORS);
     y += 4;
     if (r.training) {
