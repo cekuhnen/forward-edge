@@ -4,7 +4,7 @@
 import { MATE_TIMEOUT } from '../sim/coop';
 import { SMOKE_HEIGHT, SMOKE_RADIUS, smokeDensity, smokeSize } from '../sim/smoke';
 import * as THREE from 'three';
-import type { BlastKind, Combat, CombatEvent } from '../sim/combat';
+import { ROCKET_SPEED, type BlastKind, type Combat, type CombatEvent } from '../sim/combat';
 import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
 import { approach, clamp, wrapPi } from '../sim/math';
 import { searchPoint } from '../sim/react';
@@ -204,6 +204,21 @@ const COOK_OFF = 30;
 const COOK_SMALL = 2.6;
 const COOK_BIG = 7;
 const COOK_SPARKS = 0.0045;
+/**
+ * A Hydra's motor lighting in the tube throws out a shower of sparks, burning bits of igniter and
+ * propellant: most blown forward after the rocket, some out of the pod's back, slowing in the air
+ * and falling away in under a second. Sparks per rocket, their drag (per second), the least width
+ * of a streak per metre of distance, and how long a streak is per m/s (the eye's smear).
+ */
+const LAUNCH_SPARKS = 24;
+const LAUNCH_DRAG = 2.5;
+const LAUNCH_SPARK_MIN = 0.0016;
+const LAUNCH_SPARK_SMEAR = 0.02;
+/** A steady 0..1 from a number, so each spark flies the same way every frame. */
+const rnd = (n: number) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
 const carriesAmmo = (u: Unit) => u.kind === 'truck' && u.enemy && u.id % 3 === 2;
 const PLUME_RISE = 100;
 const PLUME_HEIGHT = 320;
@@ -350,6 +365,9 @@ export class CombatView {
   /** Sounds this frame's cook-offs make, for the game to play (it empties the list). */
   readonly heard: CombatEvent[] = [];
   private cookSparks!: Pool<THREE.Mesh>;
+  /** Rockets leaving the pods: where, which way and when, for their sparks. */
+  private launches: { p: THREE.Vector3; dir: THREE.Vector3; heli: THREE.Vector3; at: number; seed: number }[] = [];
+  private launchSparks!: Pool<THREE.Mesh>;
   /** Where shells landed this flight and when: they smoulder for a while. */
   private craters: { x: number; y: number; z: number; at: number; seed: number }[] = [];
   /** Water thrown up where strikes land in a river. */
@@ -444,6 +462,9 @@ export class CombatView {
     let cookCore = false;
     this.cookFire = new Pool(this.group, () => new THREE.Mesh(ballGeo, (cookCore = !cookCore) ? this.fallFireOuter : this.fallFireCore));
     this.cookSparks = new Pool(this.group, () => new THREE.Mesh(ballGeo, this.fallFireCore));
+    // a streak along its flight (stretched on z, which lookAt points the way it goes); white-yellow and orange
+    let sparkCore = false;
+    this.launchSparks = new Pool(this.group, () => new THREE.Mesh(ballGeo, (sparkCore = !sparkCore) ? this.fallFireCore : this.fallFireOuter));
     const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
     this.group.add(this.effects);
     const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
@@ -637,6 +658,7 @@ export class CombatView {
     this.splashes.clear();
     this.cookOffs = [];
     this.cooked.clear();
+    this.launches = [];
     this.heard.length = 0;
     this.gunBursts.clear();
     this.gunBurstsIr.clear();
@@ -668,7 +690,23 @@ export class CombatView {
       // our chain gun (and the wingman's): back along its flight to about where it left the gun
       if (fresh(r) && night) gf.flash(r.p[0] - r.v[0] * dt * 0.5, r.p[1] - r.v[1] * dt * 0.5, r.p[2] - r.v[2] * dt * 0.5, 0.35, 16, c.time, 0.05);
     }
-    for (const ms of both<{ p: number[] }>(c.missiles, gh?.missiles)) if (fresh(ms) && night) gf.flash(ms.p[0], ms.p[1], ms.p[2], 0.9, 30, c.time, 0.35);
+    for (const ms of both<{ p: number[] }>(c.missiles, gh?.missiles)) {
+      if (!fresh(ms)) continue;
+      if (night) gf.flash(ms.p[0], ms.p[1], ms.p[2], 0.9, 30, c.time, 0.35);
+      // a rocket just off our pods (or the wingman's): its sparks, from the tube it left
+      // (the other pilot's are rebuilt each message, never new to this, so they throw none)
+      const r = ms as (typeof c.missiles)[number];
+      if (r.kind !== 'rocket' || !c.missiles.includes(r) || r.travelled > 120) continue;
+      const v = new THREE.Vector3(r.v[0], r.v[1], r.v[2]);
+      const dir = v.clone().normalize();
+      this.launches.push({
+        p: new THREE.Vector3(r.p[0], r.p[1], r.p[2]).addScaledVector(dir, -r.travelled),
+        dir,
+        heli: v.addScaledVector(dir, -ROCKET_SPEED),
+        at: c.time - (r.age ?? 0),
+        seed: Math.random() * 1000,
+      });
+    }
     for (const ms of both<{ p: number[] }>(c.enemyMissiles, gh?.enemyMissiles)) if (fresh(ms) && night) gf.flash(ms.p[0], ms.p[1], ms.p[2], 0.9, 30, c.time, 0.35);
     for (const sh of c.troops.shots) {
       if (fresh(sh) && night) gf.flash(sh.p[0], sh.p[1], sh.p[2], sh.big ? 0.7 : 0.18, sh.big ? 24 : 8, c.time, sh.big ? 0.15 : 0.06);
@@ -1194,6 +1232,45 @@ export class CombatView {
     }
     this.cookFire.end();
     this.cookSparks.end();
+
+    // sparks off the pods as the rockets go: each flung out, slowed by the air, falling
+    this.launches = this.launches.filter((l) => c.time - l.at < 1);
+    this.launchSparks.begin();
+    const side = new THREE.Vector3();
+    const u0 = new THREE.Vector3();
+    const at = new THREE.Vector3();
+    for (const l of this.launches) {
+      const t = c.time - l.at;
+      if (t < 0) continue;
+      // how far the air lets it go by now, and how fast it still flies, as shares of its start
+      const slow = Math.exp(-LAUNCH_DRAG * t);
+      const gone = (1 - slow) / LAUNCH_DRAG;
+      const sag = (9.8 / LAUNCH_DRAG) * (t - gone);
+      for (let k = 0; k < LAUNCH_SPARKS; k++) {
+        const n = l.seed + k * 7.31;
+        const life = 0.25 + 0.65 * rnd(n);
+        if (t > life) continue;
+        // most forward after the rocket, a third out of the pod's back, all scattered wide
+        const back = rnd(n + 1) < 0.35;
+        const along = back ? -(8 + 22 * rnd(n + 2)) : 18 + 42 * rnd(n + 2);
+        side.set(rnd(n + 3) - 0.5, rnd(n + 4) - 0.5, rnd(n + 5) - 0.5).normalize();
+        side.multiplyScalar((back ? 14 : 10) * (0.3 + rnd(n + 6)));
+        u0.copy(l.heli).addScaledVector(l.dir, along).add(side);
+        at.copy(l.p).addScaledVector(u0, gone);
+        at.y -= sag;
+        if (this.world && at.y < terrainHeight(this.world, at.x, at.z)) continue;
+        // its velocity now, to point the streak along
+        u0.multiplyScalar(slow);
+        u0.y -= (9.8 / LAUNCH_DRAG) * (1 - slow);
+        const m = this.launchSparks.next();
+        m.position.copy(at);
+        m.lookAt(tmp.copy(at).add(u0));
+        const fade = 1 - (t / life) ** 2;
+        const w = Math.max(0.04, eye.distanceTo(at) * LAUNCH_SPARK_MIN) * fade;
+        m.scale.set(w, w, Math.max(w * 2, u0.length() * LAUNCH_SPARK_SMEAR));
+      }
+    }
+    this.launchSparks.end();
 
     // rotor wash: dust under every helicopter low over the ground, yours too
     const washers: WashSource[] = [];

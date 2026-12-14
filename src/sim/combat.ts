@@ -332,7 +332,8 @@ const GUN_SIGMA_FAR = 0.003;
 const GUN_SIGMA_RANGE = 1500;
 /** Share of that spread left at point blank: the closer the target, the tighter the rounds group. */
 const GUN_SIGMA_NEAR = 0.3;
-const ROCKET_SPEED = 600;
+/** A Hydra off the rail, m/s over the helicopter's own speed (the view backs it out to find that speed). */
+export const ROCKET_SPEED = 600;
 /** Long enough that a rocket fired at any range comes down and bursts on the ground, not in the air. */
 const ROCKET_LIFE = 25;
 /** Hydra 70s are an area weapon, but a pair should land a few metres apart, not tens. */
