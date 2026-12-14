@@ -25,7 +25,7 @@ import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
 import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
-import { PIXEL_ASPECT } from '../ui/gfx';
+import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
 import { dryWeight, fuelTanks, isKiowa, storesFor, type AnyLoadout } from '../sim/loadout';
@@ -68,7 +68,9 @@ import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Ta
 import { drawHud } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
-import { Hits } from '../ui/widgets';
+import { button, Hits } from '../ui/widgets';
+import { PAPER, paperBar, paperPage } from '../ui/theme';
+import { drawOrders } from './orders';
 import { collectiveRate, mixAxis, WING_PAD_NAMES, type PadMode } from './gamepad';
 import { airFrom, toWorld, troopsFrom } from '../ui/mapdraw';
 
@@ -147,7 +149,7 @@ export interface FlightReport {
   style?: FlightStyle;
 }
 
-type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
+type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage' | 'orders';
 
 export class Game {
   private world: World;
@@ -629,6 +631,7 @@ export class Game {
             if (!this.settings.voice) hush();
           }
           else if (code === 'KeyS') this.pausePage = (this.pausePage + 1) % PAUSE_PAGES;
+          else if (code === 'KeyM') this.mode = 'orders';
           else if (code === 'KeyC' && this.onKeys) {
             this.onKeys(this);
             return;
@@ -640,6 +643,10 @@ export class Game {
             return;
           }
           this.save();
+          break;
+        case 'orders':
+          // back to the pause card it was opened from
+          if (code === 'KeyM' || code === 'Escape' || code === 'KeyP' || code === 'Enter' || code === 'Space') this.mode = 'paused';
           break;
         case 'damage':
           if (code === 'KeyI' || code === 'Escape' || code === 'Enter' || code === 'Space') this.mode = this.pausedFrom;
@@ -683,7 +690,7 @@ export class Game {
     }
     this.hits.mouse = this.input.mouse;
     for (const [x, y] of this.input.takeClicks()) {
-      if (this.mode === 'landed' || this.mode === 'ended' || this.mode === 'damage' || this.mode === 'challenge') {
+      if (this.mode === 'landed' || this.mode === 'ended' || this.mode === 'damage' || this.mode === 'challenge' || this.mode === 'orders') {
         this.hits.click(x, y);
         if (this.done) return;
         continue;
@@ -838,7 +845,7 @@ export class Game {
     const name = this.coopFlight?.mateName ?? '';
     // a pause while you are busy (damage page, landing) takes hold when you get back to flying: see update()
     if (on && (this.mode === 'flying' || this.mode === 'map')) this.pause(name);
-    if (!on && this.mode === 'paused') {
+    if (!on && (this.mode === 'paused' || this.mode === 'orders')) {
       this.mode = this.pausedFrom;
       this.pausedBy = null;
       this.radio(`${name} CONTINUED`);
@@ -950,7 +957,7 @@ export class Game {
     this.flash = Math.max(0, this.flash - dt * 1.5);
     this.clock += dt;
     if (this.mode === 'ended') this.endTimer += dt;
-    if (this.mode === 'paused' || this.mode === 'challenge' || this.mode === 'landed' || this.mode === 'damage') {
+    if (this.mode === 'paused' || this.mode === 'orders' || this.mode === 'challenge' || this.mode === 'landed' || this.mode === 'damage') {
       this.sound.update(null);
       this.sound.warning(false);
       this.coopOut(dt);
@@ -1487,6 +1494,13 @@ export class Game {
       d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
       return;
     }
+    if (this.mode === 'orders') {
+      d.clear3D();
+      this.drawOrdersPage(d.begin2D());
+      this.hits.end();
+      d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
+      return;
+    }
     if (this.mode === 'map') {
       d.clear3D();
       const mg = d.begin2D();
@@ -1615,6 +1629,16 @@ export class Game {
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
+  }
+
+  /** The briefing's orders again, opened from the pause card, with the objectives done so far marked. */
+  private drawOrdersPage(g: Gfx) {
+    paperPage(g);
+    paperBar(g, 16);
+    g.text('MISSION ORDERS', 6, 5, PAPER.ink, 'bold');
+    button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, 'BACK', () => (this.mode = 'paused'), { style: 'grey' });
+    drawOrders(g, this.mission, this.world, { done: { primary: this.primaryDone, secondary: this.secondaryDone } });
+    if (this.coopPauseLine()) g.text(this.coopPauseLine()!, W / 2, H - 9, PAPER.red, 'small', 'center');
   }
 
   /** Where the locked target and the TARGET prompt sit on screen. */

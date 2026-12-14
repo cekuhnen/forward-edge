@@ -249,7 +249,7 @@ export function pauseTaps(page: number, canSpeak = true): { x: number; y: number
     at(0, 0, 'KeyF'), at(0, 1, 'KeyG'), at(0, 2, 'KeyT'), at(0, 3, 'KeyK'),
     at(1, 0, 'KeyN'), at(1, 1, 'KeyP'), at(1, 2, 'KeyS'), at(1, 3, 'KeyB'),
     ...(page !== PAD_PAGE ? [{ x: 228, y: 12, w: 66, h: 9, code: 'KeyC' }] : []),
-    at(0, 4, 'KeyL'),
+    at(0, 4, 'KeyL'), at(1, 4, 'KeyM'),
   ];
 }
 
@@ -290,6 +290,7 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text('P  CONTINUE', RIGHT_X, y + 9, PAL.blue);
   g.text('S  NEXT PAGE', RIGHT_X, y + 17, PAL.blue);
   g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, RIGHT_X, y + 25, PAL.blue);
+  g.text('M  MISSION ORDERS', RIGHT_X, y + 33, PAL.blue);
 }
 
 export interface ResultInfo {

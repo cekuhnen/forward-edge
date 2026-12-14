@@ -179,7 +179,7 @@ describe('touch controls', () => {
 describe('pause card taps', () => {
   it('cover the settings lines of a keys page and the change-keys label', () => {
     const codes = pauseTaps(0).map((t) => t.code);
-    expect(codes).toEqual(['KeyF', 'KeyG', 'KeyT', 'KeyK', 'KeyN', 'KeyP', 'KeyS', 'KeyB', 'KeyC', 'KeyL']);
+    expect(codes).toEqual(['KeyF', 'KeyG', 'KeyT', 'KeyK', 'KeyN', 'KeyP', 'KeyS', 'KeyB', 'KeyC', 'KeyL', 'KeyM']);
     expect(pauseTaps(PAD_PAGE).map((t) => t.code)).not.toContain('KeyC');
   });
 
