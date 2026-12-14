@@ -133,7 +133,7 @@ const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth
  */
 const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
 /** Kinds whose least size grows more slowly than distance past 200 m, so they still look smaller far off. */
-const FAR_SHRINKS = new Set<BlastKind>(['dust', 'rocket', 'hellfire']);
+const FAR_SHRINKS = new Set<BlastKind>(['dust', 'rocket', 'hellfire', 'flash', 'shell', 'earth', 'pall']);
 /** Seconds a dust cloud takes to puff up to full size, and how much it spreads each second after. */
 const DUST_PUFF = 0.6;
 const DUST_SPREAD = 0.15;
@@ -891,7 +891,7 @@ export class CombatView {
       const least = BLAST_MIN[b.kind];
       if (least) {
         const d = eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2]));
-        // dust and the blast of a rocket or a Hellfire shrink as they get farther off, as the 30 mm bursts do
+        // dust and the blast of a rocket, a Hellfire or a shell shrink as they get farther off, as the 30 mm bursts do
         size = Math.max(size, (FAR_SHRINKS.has(b.kind) ? farLeast(d, least) : d * least) * (1 - t * 0.5));
       }
       m.scale.setScalar(size);
@@ -1023,8 +1023,8 @@ export class CombatView {
         if (t * SMOULDER_RISE > since) continue;
         const m = this.burning.next();
         m.position.set(h.x + driftX * 0.3 * t, h.y + 1 + SMOULDER_HEIGHT * t, h.z + driftZ * 0.3 * t);
-        // a wisp, but never under a pixel or two far off
-        m.scale.setScalar(Math.max(3 + t * 10, eye.distanceTo(m.position) * 0.005));
+        // a wisp, never under a pixel or two far off, but smaller the farther it is
+        m.scale.setScalar(Math.max(3 + t * 10, farLeast(eye.distanceTo(m.position), 0.005)));
         m.rotation.set(h.seed + k, k, 0);
         const mat = puffColour(m, t, SMOULDER, null, SMOULDER_NIGHT, false);
         mat.opacity = 0.65 * fade * (1 - t) ** 0.7;
