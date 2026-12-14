@@ -27,7 +27,7 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { calls: MapArty[]; missions: string; mortars: string | null } | null) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { calls: MapArty[]; missions: string; mortars: string | null } | null, orders?: { hits: Hits; open: () => void }) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
@@ -55,7 +55,11 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       // and the mortars with our positions (mortars.ts)
       ...(arty?.mortars ? [{ label: 'MORT', value: arty.mortars, color: '#70b0ff' }] : []),
     ],
-    keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ...(arty ? [['K', 'FIRE ON INS'] as [string, string]] : []), ['=', 'FAST TIME'], ['M', 'BACK']],
+    // a click on the map sets the INS cross without a line of its own: the panel is short
+    keys: [['ARROWS', 'MOVE INS'], ...(arty ? [['K', 'FIRE ON INS'] as [string, string]] : []), ['=', 'FAST TIME'],
+      // the briefing's orders again (game.ts), a click on the line too
+      ...(orders ? [['ENTER', 'ORDERS', orders.open] as [string, string, () => void]] : []), ['M', 'BACK']],
+    hits: orders?.hits,
   });
   if (radio) drawMapRadio(g, radio);
 }

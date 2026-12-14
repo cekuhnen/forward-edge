@@ -87,9 +87,13 @@ describe('touch controls', () => {
   });
 
   it('shows the map only what it needs, and the helpers only when there are some', () => {
-    expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map']);
+    expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders']);
     // the team and the scout can be called from the map too
-    expect(touchButtons('map', { ...EXTRAS, lase: true, scout: true }).map((b) => b.id)).toEqual(['pause', 'map', 'lase', 'scout']);
+    expect(touchButtons('map', { ...EXTRAS, lase: true, scout: true }).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders', 'lase', 'scout']);
+    // the mission orders are Enter, and make room for the wingman's orders
+    expect(touchButtons('map', EXTRAS).find((b) => b.id === 'missionOrders')?.code).toBe('Enter');
+    expect(touchButtons('map', { ...EXTRAS, wing: true, wingMenu: true }).some((b) => b.id === 'missionOrders')).toBe(false);
+    expect(touchButtons('flight', EXTRAS).some((b) => b.id === 'missionOrders')).toBe(false);
     const t = new TouchControls();
     t.mode = 'map';
     expect(t.pads()).toEqual(['right']);

@@ -161,6 +161,8 @@ export class Game {
   private heli!: Heli;
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
+  /** Where the orders page was opened: the pause card or the map, where it goes back to. */
+  private ordersFrom: 'paused' | 'map' = 'paused';
   /** Co-op: the other pilot paused the flight (their name), or null when you did. */
   private pausedBy: string | null = null;
   /** The pause card's page: keys for flying, for combat, then the spotters. */
@@ -631,7 +633,7 @@ export class Game {
             if (!this.settings.voice) hush();
           }
           else if (code === 'KeyS') this.pausePage = (this.pausePage + 1) % PAUSE_PAGES;
-          else if (code === 'KeyM') this.mode = 'orders';
+          else if (code === 'KeyM') this.openOrders();
           else if (code === 'KeyC' && this.onKeys) {
             this.onKeys(this);
             return;
@@ -645,8 +647,8 @@ export class Game {
           this.save();
           break;
         case 'orders':
-          // back to the pause card it was opened from
-          if (code === 'KeyM' || code === 'Escape' || code === 'KeyP' || code === 'Enter' || code === 'Space') this.mode = 'paused';
+          // back to the pause card or the map it was opened from
+          if (code === 'KeyM' || code === 'Escape' || code === 'KeyP' || code === 'Enter' || code === 'Space') this.mode = this.ordersFrom;
           break;
         case 'damage':
           if (code === 'KeyI' || code === 'Escape' || code === 'Enter' || code === 'Space') this.mode = this.pausedFrom;
@@ -667,6 +669,7 @@ export class Game {
           break;
         case 'map':
           if (code === 'KeyM' || code === 'Escape') this.mode = 'flying';
+          else if (code === 'Enter') this.openOrders();
           else if (code === 'KeyP') this.pause();
           else if (code === 'KeyI') this.damageReport();
           else if (code === 'Equal') this.toggleFastTime();
@@ -716,6 +719,8 @@ export class Game {
         continue;
       }
       if (this.mode !== 'map') continue;
+      // the ORDERS line in the side panel
+      if (this.hits.click(x, y)) continue;
       const v = sectorView();
       if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
       [this.insX, this.insZ] = toWorld(v, x, y);
@@ -845,7 +850,7 @@ export class Game {
     const name = this.coopFlight?.mateName ?? '';
     // a pause while you are busy (damage page, landing) takes hold when you get back to flying: see update()
     if (on && (this.mode === 'flying' || this.mode === 'map')) this.pause(name);
-    if (!on && (this.mode === 'paused' || this.mode === 'orders')) {
+    if (!on && (this.mode === 'paused' || (this.mode === 'orders' && this.ordersFrom === 'paused'))) {
       this.mode = this.pausedFrom;
       this.pausedBy = null;
       this.radio(`${name} CONTINUED`);
@@ -1509,12 +1514,14 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty());
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty(), { hits: this.hits, open: () => this.openOrders() });
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();
         drawTouch(mg, this.input.touch);
       }
+      this.hits.end();
+      d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
       return;
     }
     const hud = this.settings.hud;
@@ -1631,12 +1638,18 @@ export class Game {
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
   }
 
-  /** The briefing's orders again, opened from the pause card, with the objectives done so far marked. */
+  /** The orders page, from the pause card or the map; the flight holds still while it is up. */
+  private openOrders() {
+    this.ordersFrom = this.mode === 'map' ? 'map' : 'paused';
+    this.mode = 'orders';
+  }
+
+  /** The briefing's orders again, opened from the pause card or the map, with the objectives done so far marked. */
   private drawOrdersPage(g: Gfx) {
     paperPage(g);
     paperBar(g, 16);
     g.text('MISSION ORDERS', 6, 5, PAPER.ink, 'bold');
-    button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, 'BACK', () => (this.mode = 'paused'), { style: 'grey' });
+    button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, this.ordersFrom === 'map' ? 'MAP' : 'BACK', () => (this.mode = this.ordersFrom), { style: 'grey' });
     drawOrders(g, this.mission, this.world, { done: { primary: this.primaryDone, secondary: this.secondaryDone } });
     if (this.coopPauseLine()) g.text(this.coopPauseLine()!, W / 2, H - 9, PAPER.red, 'small', 'center');
   }

@@ -8,6 +8,7 @@ import { Gfx, H, W } from './gfx';
 import { drawZones } from './zonemap';
 import { drawBaseLabels, drawCross, drawHeliSprite, drawMapShots, type MapShot, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol, MapLabels, pointLabel, LABEL_OBJECTIVE, LABEL_TEAM, LABEL_FRONT, COST_TROOP } from './mapdraw';
 import { textWidth } from './font';
+import { area, type Hits } from './widgets';
 
 /** One cell is 18 by 15 logical pixels, which is square on the 4:3 screen. */
 const CELL_W = 18;
@@ -108,8 +109,10 @@ export interface SectorPage {
   markHome?: boolean;
   /** Grid references at the top of the side panel. */
   lines: PanelLine[];
-  /** Short key hints at the foot of the side panel, two to a line at most. */
-  keys: [string, string][];
+  /** Short key hints at the foot of the side panel, two to a line at most; one with an action can be clicked. */
+  keys: [string, string, (() => void)?][];
+  /** Where the clickable key hints go. */
+  hits?: Hits;
   /** A warning at the top of the panel, such as STILL FLYING. */
   note?: string;
   /** The ground team, in missions that have one. */
@@ -250,8 +253,13 @@ function drawPanel(g: Gfx, p: SectorPage) {
     y += 9;
   }
   y += 4;
+  // short of room (a busy mission's many lines), the symbols' legend goes so the keys stay on screen
+  const legendH = p.legend ? p.legend.length * 8 + 3 : LEGEND.length * 8 + 11;
+  const fits = y + legendH + p.keys.length * 8 <= H - 3;
   g.rect(x + 3, y - 3, w - 6, 1, '#5878e0');
-  if (p.legend) {
+  if (!fits) {
+    // no legend
+  } else if (p.legend) {
     for (const item of p.legend) {
       item.draw(g, x + 8, y + 2);
       g.text(item.label, x + 15, y, PAL.white, 'small');
@@ -270,8 +278,13 @@ function drawPanel(g: Gfx, p: SectorPage) {
     g.text('OUR BASE', x + 15, y, PAL.white, 'small');
     y += 11;
   }
-  g.rect(x + 3, y - 3, w - 6, 1, '#5878e0');
-  for (const [k, what] of p.keys) {
+  if (fits) g.rect(x + 3, y - 3, w - 6, 1, '#5878e0');
+  for (const [k, what, act] of p.keys) {
+    if (act && p.hits) {
+      const box = { x: x + 2, y: y - 2, w: w - 4, h: 8 };
+      if (p.hits.over(box)) g.rect(box.x, box.y, box.w, box.h, '#3858c8');
+      area(p.hits, box, act);
+    }
     g.text(k, x + 4, y, PAL.yellow, 'small');
     g.text(what, x + w - 4, y, PAL.white, 'small', 'right');
     y += 8;

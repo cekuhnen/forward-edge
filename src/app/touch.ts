@@ -107,6 +107,12 @@ function nightButton(x: TouchExtras): TouchButton[] {
   return [{ id: 'nvg', label: 'NVG', code: 'KeyY', box: { x: 176, y: 2, w: 24, h: 12 }, lit: x.nightVision }];
 }
 
+/** The mission orders on the map's top row, left of X2; it steps aside for the wingman's orders as X2 does. */
+function ordersButton(x: TouchExtras): TouchButton[] {
+  if (x.wingMenu) return [];
+  return [{ id: 'missionOrders', label: 'ORDERS', code: 'Enter', box: { x: 168, y: 2, w: 33, h: 12 } }];
+}
+
 /** The buttons for a mode, with the game's labels. */
 export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
   if (!mode) return [];
@@ -114,7 +120,7 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
     { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
   ];
-  if (mode === 'map') return [...top, ...wingButtons(x), ...fastButton(x), ...helperButtons(x)];
+  if (mode === 'map') return [...top, ...wingButtons(x), ...ordersButton(x), ...fastButton(x), ...helperButtons(x)];
   const out: TouchButton[] = [
     ...top,
     ...wingButtons(x),
