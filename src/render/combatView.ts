@@ -86,7 +86,8 @@ const SMOKE_MOTORLIT_FOR = 0.2;
 const ROCKET_GLOW = 0.7;
 /**
  * The same for the glow of an enemy tracer round: a thin streak along its flight, so far-off
- * fire stays visible without turning into balls. Radius, its limits, and half the length.
+ * fire stays visible without turning into balls (past 200 m it grows more slowly than distance:
+ * see farLeast). Radius, its limits, and half the length.
  */
 const TRACER_SIZE = 0.0015;
 const TRACER_MIN = 0.1;
@@ -745,7 +746,7 @@ export class CombatView {
       // the burning tracer: still a point of light far off and coming straight at you
       const streak = this.enemyGlow.next();
       streak.position.set(r.p[0], r.p[1], r.p[2]);
-      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, eye.distanceTo(streak.position) * TRACER_SIZE));
+      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, farLeast(eye.distanceTo(streak.position), TRACER_SIZE)));
       streak.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
       streak.scale.set(thick, thick, Math.max(thick, TRACER_HALF));
       const m = this.enemyTracers.next();
@@ -763,13 +764,13 @@ export class CombatView {
       if (eye.distanceTo(muzzleOf(i, u, 3.2)) < GLOW_FROM) return;
       const flash = this.enemyGlow.next();
       flash.position.copy(muzzle);
-      flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.6, eye.distanceTo(flash.position) * TRACER_SIZE)) * (1 + 0.35 * Math.sin(c.time * 70)));
+      flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.6, farLeast(eye.distanceTo(flash.position), TRACER_SIZE))) * (1 + 0.35 * Math.sin(c.time * 70)));
     });
     // 57 mm shells: one bright tracer each, and a big flash at the gun as it leaves
     for (const sh of both(c.shells, gh?.shells)) {
       const dot = this.enemyGlow.next();
       dot.position.set(sh.p[0], sh.p[1], sh.p[2]);
-      dot.scale.setScalar(Math.min(2.4, Math.max(0.3, eye.distanceTo(dot.position) * SHELL_SIZE)));
+      dot.scale.setScalar(Math.min(2.4, Math.max(0.3, farLeast(eye.distanceTo(dot.position), SHELL_SIZE))));
     }
     c.units.forEach((u, i) => {
       const since = c.time - shotAt(i);
@@ -777,7 +778,7 @@ export class CombatView {
       if (eye.distanceTo(muzzleOf(i, u, 5)) < GLOW_FROM * 2) return;
       const flash = this.enemyGlow.next();
       flash.position.copy(muzzle);
-      flash.scale.setScalar(Math.min(9, Math.max(2, eye.distanceTo(flash.position) * SHELL_SIZE * 2.4)) * (1 - since * 3));
+      flash.scale.setScalar(Math.min(9, Math.max(2, farLeast(eye.distanceTo(flash.position), SHELL_SIZE * 2.4))) * (1 - since * 3));
     });
     this.enemyTracers.end();
     this.enemyGlow.end();
@@ -789,7 +790,7 @@ export class CombatView {
       m.material = s.ours ? this.ourTracer : this.theirTracer;
       m.position.set(s.p[0], s.p[1], s.p[2]);
       m.lookAt(look.set(s.p[0] + s.v[0], s.p[1] + s.v[1], s.p[2] + s.v[2]));
-      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, eye.distanceTo(m.position) * TRACER_SIZE)) * (s.big ? 1.6 : 1);
+      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, farLeast(eye.distanceTo(m.position), TRACER_SIZE))) * (s.big ? 1.6 : 1);
       m.scale.set(thick, thick, s.big ? 20 : 12);
     }
     this.groundTracers.end();
@@ -801,7 +802,7 @@ export class CombatView {
       const halo = (p: ArrayLike<number>, v: ArrayLike<number>, kind: number, big = 1) => {
         const at = tmp.set(p[0], p[1], p[2]);
         const d = eye.distanceTo(at);
-        const thick = clamp(d * HALO_SIZE, HALO_MIN, HALO_MAX) * big;
+        const thick = clamp(farLeast(d, HALO_SIZE), HALO_MIN, HALO_MAX) * big;
         const speed = Math.hypot(v[0], v[1], v[2]);
         // the streak trails behind it, never back as far as the eye (a round just fired from under you)
         const tail = Math.min(speed * HALO_STREAK, HALO_STREAK_MAX, d * 0.5);
