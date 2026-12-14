@@ -30,6 +30,18 @@ const FLASH_SIZE = { day: 2.4, night: 4.5, flir: 5.5 } as const;
  */
 const FLASH_MIN = { day: 0.013, night: 0.022, flir: 0.024 } as const;
 const FRAG_MIN = { day: 0.004, night: 0.008, flir: 0.008 } as const;
+/**
+ * Out to FAR_FROM metres the least size grows with distance, so a burst there covers no less of
+ * the screen than one at FAR_FROM. Beyond FAR_FROM it grows more slowly, as distance to the power
+ * FAR_GROW, so a farther burst still looks smaller: at 1.5 km a third the size it shows at 200 m, at 3 km a fifth.
+ */
+const FAR_FROM = 200;
+const FAR_GROW = 0.4;
+
+/** The least size of something `least` per metre of distance across, seen from `dist` metres. */
+export function farLeast(dist: number, least: number): number {
+  return least * (dist <= FAR_FROM ? dist : FAR_FROM * (dist / FAR_FROM) ** FAR_GROW);
+}
 /** A fragment's least width, metres, and its streak: seconds of its flight the eye holds, by look. */
 const FRAG_WIDTH = { day: 0.35, night: 0.5, flir: 0.5 } as const;
 const FRAG_STREAK = { day: 0.06, night: 0.1, flir: 0.09 } as const;
@@ -95,7 +107,7 @@ export class GunBursts {
       if (look === 'flir') {
         const t = age / CLOUD_LIFE;
         const m = next(false);
-        const r = Math.max(3 + 7 * Math.sqrt(t), dist * FLASH_MIN.flir * (1 + t));
+        const r = Math.max(3 + 7 * Math.sqrt(t), farLeast(dist, FLASH_MIN.flir) * (1 + t));
         m.scale.set(r, r * 0.7, r);
         m.position.set(b.x, b.y + 0.6 + r * 0.5 + t * 2, b.z);
         m.rotation.set(b.seed * 5, b.seed * 9, 0);
@@ -107,7 +119,7 @@ export class GunBursts {
       if (age < FLASH_LIFE) {
         const t = age / FLASH_LIFE;
         const m = next(false);
-        const r = Math.max(FLASH_SIZE[look] * (0.7 + 0.6 * t), dist * FLASH_MIN[look]);
+        const r = Math.max(FLASH_SIZE[look] * (0.7 + 0.6 * t), farLeast(dist, FLASH_MIN[look]));
         m.scale.setScalar(r);
         m.position.set(b.x, b.y + r * 0.45, b.z);
         m.rotation.set(b.seed * 7, b.seed * 3, t);
@@ -119,7 +131,7 @@ export class GunBursts {
       if (age < FRAG_LIFE) {
         const t = age / FRAG_LIFE;
         const k = FRAGS[look];
-        const w = Math.max(FRAG_WIDTH[look], dist * FRAG_MIN[look]);
+        const w = Math.max(FRAG_WIDTH[look], farLeast(dist, FRAG_MIN[look]));
         for (let i = 0; i < k; i++) {
           const a = b.seed * 6.28 + (i / k) * Math.PI * 2 + Math.sin(i * 12.9 + b.seed * 40) * 0.4;
           const speed = 24 + 18 * ((Math.sin(i * 7.3 + b.seed * 91) + 1) / 2);

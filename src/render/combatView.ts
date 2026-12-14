@@ -16,7 +16,7 @@ import { Headlights } from './headlights';
 import { GroundFlashes } from './groundFlash';
 import { RotorWash, type WashSource } from './rotorWash';
 import { Splashes } from './splash';
-import { GunBursts } from './gunBursts';
+import { GunBursts, farLeast } from './gunBursts';
 
 /** Part of a helicopter's rotors (kept as they are when the rest turns to wreckage). */
 function inRotor(o: THREE.Object3D): boolean {
@@ -887,7 +887,11 @@ export class CombatView {
       const burnt = fireFor ? Math.min(1, b.age / fireFor) : Math.min(1, t * 1.6);
       if (fireFor) size = (s.from + (s.to - s.from) * Math.sqrt(burnt)) * (1 + HIT_SMOKE_SPREAD * Math.max(0, b.age - fireFor));
       const least = BLAST_MIN[b.kind];
-      if (least) size = Math.max(size, eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2])) * least * (1 - t * 0.5));
+      if (least) {
+        const d = eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2]));
+        // dust from a round or a small shell shrinks as it gets farther off, as the bursts do
+        size = Math.max(size, (b.kind === 'dust' ? farLeast(d, least) : d * least) * (1 - t * 0.5));
+      }
       m.scale.setScalar(size);
       // the fireball shows over the earth it throws up (none of them hide what is drawn after)
       m.renderOrder = b.kind === 'shell' || b.kind === 'flash' ? 1 : 0;
