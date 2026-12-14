@@ -129,11 +129,10 @@ const SMOKE_PUFFS: [number, number, number, number][] = [
 const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
 /**
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
- * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few.
+ * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few. Past
+ * 200 m it grows more slowly than distance (farLeast), so a farther one still looks smaller.
  */
 const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
-/** Kinds whose least size grows more slowly than distance past 200 m, so they still look smaller far off. */
-const FAR_SHRINKS = new Set<BlastKind>(['dust', 'rocket', 'hellfire', 'flash', 'shell', 'earth', 'pall', 'flare']);
 /** Seconds a dust cloud takes to puff up to full size, and how much it spreads each second after. */
 const DUST_PUFF = 0.6;
 const DUST_SPREAD = 0.15;
@@ -891,8 +890,8 @@ export class CombatView {
       const least = BLAST_MIN[b.kind];
       if (least) {
         const d = eye.distanceTo(tmp.set(b.p[0], b.p[1], b.p[2]));
-        // dust, flares and the blast of a rocket, a Hellfire or a shell shrink as they get farther off, as the 30 mm bursts do
-        size = Math.max(size, (FAR_SHRINKS.has(b.kind) ? farLeast(d, least) : d * least) * (1 - t * 0.5));
+        // past 200 m the least size grows more slowly than distance, so a farther one still looks smaller
+        size = Math.max(size, farLeast(d, least) * (1 - t * 0.5));
       }
       m.scale.setScalar(size);
       // the fireball shows over the earth it throws up (none of them hide what is drawn after)
