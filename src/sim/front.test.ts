@@ -51,7 +51,7 @@ describe('front line', () => {
     expect(m.broke).toBe(true);
     expect(f).toEqual({ km: 0, won: 1, strength: START_STRENGTH });
     expect(moveNews(m)[0]).toMatch(/won/);
-    expect(frontNews(f)).toMatch(/NEW OFFENSIVE/);
+    expect(frontNews(f)).toMatch(/NEW SECTOR/);
   });
 
   it('north is a smaller z, and training has no line', () => {

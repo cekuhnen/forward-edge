@@ -170,6 +170,8 @@ export class WarScreen extends Menu {
   private arrowsAt = 0;
   /** The attacks shown, one arrow each. */
   private moves: Move[] = [];
+  /** When next turn's plans come up; never after a region won (they are for the next sector). */
+  private nextTurn = Infinity;
 
   constructor(app: App, private s: Settlement, private then: () => void) {
     super(app);
@@ -212,15 +214,22 @@ export class WarScreen extends Menu {
     this.steps.push({ at: t + 0.3, zones: f.supply });
     t += 0.3 + TICK + 0.8;
 
-    // the region won or the front collapsed: the war starts again
-    if (s.won || s.collapsed) {
-      this.beats.push({ at: t, title: s.won ? 'THE REGION IS WON' : 'THE FRONT COLLAPSED', lines: [s.won ? '{green:A NEW OFFENSIVE BEGINS}' : '{red:BACK TO THE START LINE}'] });
+    // the region won: the map stays on the victory, the war goes on over a new sector (App.ensureWorld)
+    if (s.won) {
+      this.beats.push({ at: t, title: 'THE REGION IS WON', lines: ['{green:ON TO A NEW SECTOR}', 'NEW GROUND, A NEW ENEMY LINE. WHAT THEY LEARNT OF YOU, THEY KEEP'] });
+      this.end = t + 1.2;
+      return;
+    }
+    // the front collapsed: the war starts again here
+    if (s.collapsed) {
+      this.beats.push({ at: t, title: 'THE FRONT COLLAPSED', lines: ['{red:BACK TO THE START LINE}'] });
       t += 1.2;
     }
 
     // next turn: both sides mass
     this.beats.push({ at: t, title: 'NEXT TURN', lines: planLines(layout, s.plan) });
     this.steps.push({ at: t + 0.2, zones: f.plans });
+    this.nextTurn = t + 0.2;
     this.end = t + 0.2 + TICK;
   }
 
@@ -258,7 +267,7 @@ export class WarScreen extends Menu {
 
     const v = warView(6, 21, 186);
     const t = this.clock;
-    const nextTurn = this.steps[this.steps.length - 1].at;
+    const nextTurn = this.nextTurn;
     // this turn's attacks while they play, then next turn's plans
     const arrows: WarArrow[] = t >= nextTurn ? planArrows(s.plan)
       : this.moves.map((m, i) => ({ from: m.from, to: m.to, side: m.side, held: m.result === 'held', grow: (t - this.arrowsAt - i * ARROW) / ARROW }));

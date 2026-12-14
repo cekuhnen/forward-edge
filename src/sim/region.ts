@@ -161,3 +161,14 @@ export let REGION: RegionInfo = REGIONS.europe;
 export function setRegion(id: RegionId) {
   REGION = REGIONS[id];
 }
+
+/**
+ * Each region's first sector; missions vary the enemy, not the ground. Winning a region moves the
+ * pilot's war on to the next sector there (Front.sector), a new map. Training flies over Europe's first.
+ */
+const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991, seasia: 1966, camerica: 1983 };
+
+/** The map seed of a region's nth sector (0: the first, as it always was). */
+export function sectorSeed(id: RegionId, n: number): number {
+  return WORLD_SEEDS[id] + n * 1009;
+}

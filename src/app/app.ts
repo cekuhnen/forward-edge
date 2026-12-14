@@ -36,23 +36,31 @@ import type { CoopSession, MissionMsg } from '../net/session';
 import { createCombat } from '../sim/combat';
 import { generateMission } from '../sim/mission';
 import { loadSettings, type Settings } from './settings';
-import { setRegion, type RegionId } from '../sim/region';
+import { sectorSeed, setRegion, type RegionId } from '../sim/region';
 import { applyRegionPalette } from '../render/palette';
 import { FullscreenButton } from './fullscreen';
 
-/** One sector per region; missions vary the enemy, not the ground. Training flies over Europe. */
-const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991, seasia: 1966, camerica: 1983 };
 
 export function regionFor(s: Settings): RegionId {
   return s.training ? 'europe' : s.region;
 }
 
-/** Set the region everywhere (generator, units, missions, colours) and build its sector. */
-function buildWorld(s: Settings): World {
+/** Set the region everywhere (generator, units, missions, colours) and build its nth sector. */
+function buildWorld(s: Settings, sector: number): World {
   const id = regionFor(s);
   setRegion(id);
   applyRegionPalette(id);
-  return generateWorld(WORLD_SEEDS[id], s.terrain);
+  const n = s.training ? 0 : sector;
+  const world = generateWorld(sectorSeed(id, n), s.terrain);
+  world.sector = n;
+  return world;
+}
+
+/** What a built world was made from: a change in any of them builds another. */
+interface Built {
+  region: RegionId;
+  terrain: Settings['terrain'];
+  sector: number;
 }
 
 export interface Screen {
@@ -101,6 +109,10 @@ export class App {
   risk = 1;
   /** Co-op: the room you are in with another player (net/session.ts), or null alone. */
   coop: CoopSession | null = null;
+  /** What the world now built was made from. */
+  private built: Built;
+  /** A war on a sector that is not the pilot's own (a co-op wingman over the lead's): flown, never saved. */
+  private visiting: War | null = null;
 
   constructor(root: HTMLElement) {
     const settings = loadSettings();
@@ -110,19 +122,43 @@ export class App {
     sound.setEnabled(settings.sound);
     // ?sector=1 builds the old 14.4 km map, for comparison
     if (new URLSearchParams(location.search).get('sector') === '1') setSectorScale(1);
-    const world = buildWorld(settings);
+    this.built = { region: regionFor(settings), terrain: settings.terrain, sector: 0 };
+    const world = buildWorld(settings, 0);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.fullscreen = new FullscreenButton(root, (x, y) => display.toLogical(x, y));
     this.roster = loadRoster(localStorage);
     this.screen = new IntroScreen(this);
   }
 
-  /** Rebuild the sector and its 3D view after the terrain or the region changes. */
-  rebuildWorld() {
+  /** Rebuild the sector and its 3D view after the terrain, the region or the pilot's sector changes. */
+  rebuildWorld(sector = this.sector) {
     const ctx = this.ctx;
     ctx.view.dispose();
-    ctx.world = buildWorld(ctx.settings);
+    this.built = { region: regionFor(ctx.settings), terrain: ctx.settings.terrain, sector: ctx.settings.training ? 0 : sector };
+    this.visiting = null;
+    ctx.world = buildWorld(ctx.settings, sector);
     ctx.view = new WorldView(ctx.world);
+  }
+
+  /**
+   * The world is the pilot's own sector: rebuilt if another pilot, a region won or a setting left
+   * it on another. Not for a co-op wingman, who flies over the lead's (takeCoopMission).
+   */
+  ensureWorld() {
+    if (this.coop?.open && this.coop.role === 'guest') return;
+    const s = this.ctx.settings, b = this.built;
+    const sector = s.training ? 0 : this.sector;
+    if (b.region !== regionFor(s) || b.terrain !== s.terrain || b.sector !== sector) this.rebuildWorld(sector);
+  }
+
+  /** The pilot's sector in the region flown now: how many times they have won it. */
+  get sector(): number {
+    return this.front?.sector ?? 0;
+  }
+
+  /** The world built is the pilot's own sector (not another pilot's, nor a co-op lead's). */
+  get onOwnSector(): boolean {
+    return this.built.sector === (this.ctx.settings.training ? 0 : this.sector);
   }
 
   saveRoster() {
@@ -152,8 +188,18 @@ export class App {
     if (!p || !f || !this.ctx.settings.war) return null;
     const wars = (p.wars ??= {});
     const id = regionFor(this.ctx.settings);
-    let w = wars[id];
-    if (!warFits(this.ctx.world, w)) w = wars[id] = newWar(this.ctx.world, f.km);
+    const old: War | undefined = wars[id];
+    let w = old;
+    if (!warFits(this.ctx.world, w)) {
+      // the world is another sector than the pilot's: a war for this flight only, theirs kept
+      if (!this.onOwnSector) {
+        if (!warFits(this.ctx.world, this.visiting ?? undefined)) this.visiting = { ...newWar(this.ctx.world, 0), habits: old?.habits };
+        w = this.visiting!;
+      } else {
+        // a new sector or terrain starts the war again; what the enemy learnt of the pilot it keeps
+        w = wars[id] = { ...newWar(this.ctx.world, f.km), habits: old?.habits, collapsed: old?.collapsed };
+      }
+    }
     ensurePlan(this.ctx.world, w);
     return w;
   }
@@ -185,6 +231,7 @@ export class App {
     this.go(new RosterScreen(this));
   }
   summary() {
+    this.ensureWorld();
     this.go(new SummaryScreen(this));
   }
   briefing() {
@@ -195,6 +242,7 @@ export class App {
     const co = this.coop?.open ? this.coop : null;
     // in co-op the lead chooses: the wingman waits in the room for the orders
     if (co && (co.role === 'guest' || co.state !== 'ready')) return this.coopRoom();
+    this.ensureWorld();
     const seed = Math.floor(Math.random() * 1e6);
     // the enemy keeps to its zones of the pilot's war, and forward bases in zones not ours are overrun
     const frontKm = this.front?.km ?? null;
@@ -221,7 +269,7 @@ export class App {
     const war = this.war;
     const frontKm = this.front?.km ?? null;
     const strength = this.front ? frontStrength(this.front) : null;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null });
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, sector: this.built.sector, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null });
     this.briefing();
   }
 
@@ -236,11 +284,11 @@ export class App {
     co.close();
     this.coop = null;
     const s = this.ctx.settings;
-    if (co.saved && (co.saved.region !== s.region || co.saved.terrain !== s.terrain)) {
+    if (co.saved) {
       s.region = co.saved.region;
       s.terrain = co.saved.terrain;
-      this.rebuildWorld();
     }
+    this.ensureWorld();
   }
 
   /** The lead's orders reach the wingman: the same sector, the same front, the same mission. */
@@ -248,10 +296,12 @@ export class App {
     const co = this.coop!;
     const s = this.ctx.settings;
     co.saved ??= { region: s.region, terrain: s.terrain };
-    if (s.region !== m.region || s.terrain !== m.terrain) {
+    // an older lead sends no sector: its region's first
+    const sector = m.sector ?? 0;
+    if (s.region !== m.region || s.terrain !== m.terrain || this.built.sector !== sector || this.built.region !== m.region || this.built.terrain !== m.terrain) {
       s.region = m.region;
       s.terrain = m.terrain;
-      this.rebuildWorld();
+      this.rebuildWorld(sector);
     }
     applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
     // an older lead sends no zones: the straight line then

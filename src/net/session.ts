@@ -32,6 +32,8 @@ export interface MissionMsg {
   mission: Mission;
   region: RegionId;
   terrain: TerrainKind;
+  /** Which of the region's maps the host is on (App.sector). Missing from older hosts: the first. */
+  sector?: number;
   /** The host's front line in the region (km), so both have the same bases. */
   frontKm: number | null;
   /** The host's enemy strength there (front.ts), so both place the same groups. Missing from older hosts. */

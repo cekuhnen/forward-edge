@@ -378,10 +378,13 @@ export class DebriefScreen extends Menu {
     if (lost) p.status = r.status;
     const front = app.front;
     const war = app.war;
-    // breaking the enemy line in a region: an Air Medal
+    // breaking the enemy line in a region: an Air Medal, and the war moves on to a new sector there
+    // (the map is built when the war turn has played: App.ensureWorld); not over a co-op lead's sector
+    const ownSector = app.onOwnSector;
     const airMedal = () => {
       p.medals.am = (p.medals.am ?? 0) + 1;
       this.change.medals.splice(this.change.medals.indexOf('ph') >= 0 ? this.change.medals.indexOf('ph') : this.change.medals.length, 0, 'am');
+      if (front && ownSector) front.sector = (front.sector ?? 0) + 1;
     };
     if (scored && front && war) {
       // the zones (war.ts): kills and losses where they happened, then the borders settle

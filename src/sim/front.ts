@@ -2,7 +2,8 @@
 // across the sector. Our bases are south of it, the enemy north. A mission with both objectives
 // pushes it 2 km north, one objective 1 km, none lets it slip 1 km south. Forward bases the line
 // falls back past are overrun (no landing, no Vulcan) until it moves past them again. When the
-// line reaches the far north the region is won: an Air Medal, and the front starts again.
+// line reaches the far north the region is won: an Air Medal, and the front starts again on a
+// new sector of the region (a new map: App.ensureWorld).
 //
 // Attrition (PLAN.md 17.2): the enemy has a strength, 0 to 100. What was destroyed in a mission
 // takes points off it (air defence counts most: it shields everything else) and pushes the line
@@ -20,6 +21,8 @@ export interface Front {
   km: number;
   /** Times this region has been won. */
   won: number;
+  /** Which of the region's maps the war is on: one more for each region won. Missing in older saves: the first (0). */
+  sector?: number;
   /** The enemy's strength, 0 to 100. Missing in saves before 17.2: START_STRENGTH. */
   strength?: number;
 }
@@ -135,7 +138,7 @@ export interface FrontMove {
   /** Forward bases lost and retaken by this move. */
   lost: string[];
   retaken: string[];
-  /** The line reached the far north: the region is won and the front starts again. */
+  /** The line reached the far north: the region is won and the front starts again, on a new sector. */
   broke: boolean;
 }
 
@@ -180,7 +183,7 @@ export function moveFront(f: Front, world: World, primary: boolean, secondary: b
 /** One line for the briefing: where the front stands. */
 export function frontNews(f: Front): string {
   const km = Math.round(f.km);
-  if (km === 0) return f.won ? 'A NEW OFFENSIVE. THE FRONT IS BACK ON THE START LINE' : 'THE FRONT IS ON THE START LINE';
+  if (km === 0) return f.won ? 'A NEW SECTOR. THE FRONT IS ON ITS START LINE' : 'THE FRONT IS ON THE START LINE';
   return km > 0 ? `THE FRONT IS ${km} KM NORTH OF THE START LINE. ${FRONT_WIN - km} KM TO BREAK THROUGH` : `THE ENEMY HAS PUSHED US ${-km} KM SOUTH OF THE START LINE`;
 }
 
@@ -193,7 +196,7 @@ export function frontTag(f: Front): string {
 /** The debrief's line on the move. */
 export function moveNews(m: FrontMove): string[] {
   const out: string[] = [];
-  if (m.broke) out.push('The enemy line has {green:broken}. The region is won.');
+  if (m.broke) out.push('The enemy line has {green:broken}. The region is won: we push on into {green:a new sector}.');
   else if (m.km > 0) out.push(`The front has moved {green:${m.km} km north}.`);
   else if (m.km < 0) out.push(`The front has slipped {red:${-m.km} km south}.`);
   else out.push('The front has {blue:held} where it was.');

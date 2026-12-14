@@ -151,6 +151,9 @@ const PLACE_NAMES: Record<RegionId, string[]> = {
   camerica: ['SAN ISIDRO', 'LA CRUZ', 'EL CARMEN', 'SANTA ROSA', 'LAS PALMAS', 'LA ESPERANZA', 'EL ROSARIO', 'SAN PEDRO', 'SANTA LUCIA', 'EL PARAISO', 'SAN MIGUEL', 'LA UNION', 'EL TRANSITO', 'CERRO VERDE', 'LAS FLORES', 'EL PORVENIR'],
 };
 
+/** How far down the place names each new sector of a region starts. */
+const SECTOR_NAMES = 7;
+
 // ------------------------------------------------------------------------------ layout
 
 interface Place {
@@ -287,7 +290,10 @@ export function zoneLayout(world: World): ZoneLayout {
   const rand = rng(world.seed * 89 + 17);
   const seeds: (Place & { name: string })[] = [];
   const used = new Set<string>();
-  const names = [...(PLACE_NAMES[REGION.id] ?? PLACE_NAMES.europe)];
+  const list = PLACE_NAMES[REGION.id] ?? PLACE_NAMES.europe;
+  // each sector of a region starts further down the list: new ground, other towns (the first as it always was)
+  const from = ((world.sector ?? 0) * SECTOR_NAMES) % list.length;
+  const names = [...list.slice(from), ...list.slice(0, from)];
   const roomAt = (x: number, z: number) => inside(x, z) && seeds.every((s) => Math.hypot(s.x - x, s.z - z) >= SPACING);
   const heightName = (word: string, h: number) => {
     let n = DATUM + Math.round(h);
@@ -492,7 +498,7 @@ export interface Settlement {
   basesLost: string[];
   basesAttacked: string[];
   basesRetaken: string[];
-  /** The enemy HQ, or its last zone, fell: the region is won and the war starts again. */
+  /** The enemy HQ, or its last zone, fell: the region is won and the war starts again, on a new sector (App.ensureWorld). */
   won: boolean;
   /** Both forward bases' zones fell to the enemy: HQ pulls the line back to the start. */
   collapsed: boolean;
@@ -841,7 +847,7 @@ export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'bases
 export function warNews(s: WarNewsOf): string[] {
   const list = (names: string[]) => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   const out: string[] = [];
-  if (s.won) return ['The enemy HQ has {green:fallen}. The region is won.'];
+  if (s.won) return ['The enemy HQ has {green:fallen}. The region is won: we push on into {green:a new sector}.'];
   if (s.spoiled) out.push(`Their attack on {blue:${s.spoiled}} was {green:broken up}.`);
   for (const p of s.surrendered ?? []) out.push(p.side === 'enemy' ? `Cut off, {green:${p.name}} has given up.` : `Cut off, {red:${p.name}} has given up.`);
   if (s.taken.length) out.push(`We have taken {green:${list(s.taken)}}.`);

@@ -101,6 +101,8 @@ export interface Base {
 
 export interface World {
   seed: number;
+  /** Which of its region's maps this is (App.sector): 0 the first, one more for each region won. Its towns get other names. */
+  sector?: number;
   /** The front line as a z (front.ts): enemy groups keep north of it. Left out in training. */
   front?: number;
   /** The enemy's strength on this front, 0 to 100 (front.ts): how many groups it fields. Left out in training. */
