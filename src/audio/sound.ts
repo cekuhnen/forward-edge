@@ -33,7 +33,6 @@ import type { CombatSound } from '../sim/combat';
 import { WHISTLE } from '../sim/artillery';
 import type { Heli } from '../sim/flight';
 import { clamp, rng, smoothstep } from '../sim/math';
-import { playScore, score, type Music } from './music';
 
 const ROTOR_REV_S = 60 / 289; // AH-64 main rotor, 289 rpm
 const BLADES = 4;
@@ -531,12 +530,6 @@ export class Sound {
     set(this.hissFilter.frequency, 3200);
     set(this.hissGain.gain, 0.035 * level);
     set(this.windGain.gain, 0);
-  }
-
-  /** The intro's music, starting now, laid out so its last chord lands `hit` seconds from now. */
-  valkyries(hit: number): Music | null {
-    if (!this.ctx) return null;
-    return playScore(this.ctx, this.master, score(hit), this.ctx.currentTime + 0.05);
   }
 
   /** The electric whir of the gun turret slewing, for `seconds`. */
