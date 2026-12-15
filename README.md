@@ -49,6 +49,7 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | , | Targets in view from left to right |
 | [ / ] | Next enemy (never our own) / next friendly |
 | / , [ ] on the map | Jump the INS cross: nearest the cross, west to east, the enemy's (objectives, known positions, fixes, Hinds), ours; again soon after: the next one. K then fires there |
+| / , [ ] choosing the mission | Pick among HQ's offers on the war map: the one nearest the front, west to east, the one against the enemy's plan (spoiling their attack first), the one for ours (our attack first); again soon after: the next one. Buttons under the cards too |
 | Click or tap a box | Lock that unit (every unit in sight has one; Easy shows ours in blue) |
 | T | Store the locked target (Shift + T: clear all) |
 | G | Spotter: lase / laser off |
@@ -76,7 +77,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Left stick | Up / down: collective. Left / right: tail rotor |
 | RT / LT | Lock target and fire / next target |
 | Hold LT, let go | Nearest target |
-| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross |
+| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Choosing the mission: pick among the offers |
 | RB / LB | Next weapon / store the locked target |
 | A / B | Chaff / flare |
 | X | Hover hold |

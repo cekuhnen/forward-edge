@@ -210,6 +210,19 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual(['Enter']);
   });
 
+  it('LT + D-pad in menus: the picks (the war\'s mission offers), the D-pad alone still moves', () => {
+    const i = input();
+    i.poll('menu', 1 / 60, [pad([BTN.LT])]);
+    i.poll('menu', 1 / 60, [pad([BTN.LT, BTN.RIGHT])]);
+    i.poll('menu', 1 / 60, [pad([BTN.LT])]);
+    i.poll('menu', 1 / 60, [pad([BTN.LT, BTN.DOWN])]);
+    i.poll('menu', 1 / 60, [pad([BTN.LT])]);
+    i.poll('menu', 0.6, [pad()]);
+    expect(i.takePressed()).toEqual(['BracketRight', 'Comma']);
+    i.poll('menu', 1 / 60, [pad([BTN.DOWN])]);
+    expect(i.takePressed()).toEqual(['ArrowDown']);
+  });
+
   it('START: a tap pauses when let go, a hold is fast time', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.START])]);

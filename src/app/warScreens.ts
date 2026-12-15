@@ -16,6 +16,7 @@ import { ensureTheater, flanksOf, sideOf, theaterNews, type Flanks, type Neighbo
 import { drawTheater, theaterColumns } from '../ui/theatermap';
 import type { App, Screen } from './app';
 import { Menu } from './menu';
+import { OFFER_PICK_NONE, OFFER_PICKS, offerPick, offerPickOrder, type OfferPickCode } from './offerPicks';
 
 const P = PAPER;
 
@@ -53,8 +54,14 @@ export interface Choice {
 
 const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT', flank: 'OUR FLANK' };
 
+/** Seconds within which a target pick pressed again steps on to the next offer. */
+const PICK_AGAIN = 3;
+
 export class ChoiceScreen extends Menu {
   private pick = 0;
+  /** The last target pick (offerPicks.ts) and when; a note while one finds nothing. */
+  private pickRun: { code: OfferPickCode; at: number } | null = null;
+  private note: { text: string; at: number } | null = null;
 
   constructor(app: App, private c: Choice, private war: War) {
     super(app);
@@ -67,9 +74,21 @@ export class ChoiceScreen extends Menu {
     this.app.orders(this.c.seed, this.c.groups, this.c.offers[this.pick].aim);
   }
 
+  /** A target pick: the offer it lands on is chosen. */
+  private pickOffer(code: OfferPickCode) {
+    const again = this.pickRun?.code === code && this.clock - this.pickRun.at < PICK_AGAIN;
+    this.pickRun = { code, at: this.clock };
+    const order = offerPickOrder(code, this.c.offers, zoneLayout(this.app.ctx.world), this.war.zones, this.war.plan);
+    const i = offerPick(order, this.pick, again);
+    if (i === null) this.note = { text: OFFER_PICK_NONE[code] ?? '', at: this.clock };
+    else [this.pick, this.note] = [i, null];
+  }
+
   protected key(code: string) {
     const n = this.c.offers.length;
-    if (code === 'Escape') this.app.summary();
+    const p = OFFER_PICKS.find((p) => p.code === code);
+    if (p) this.pickOffer(p.code);
+    else if (code === 'Escape') this.app.summary();
     else if (code === 'Enter' || code === 'Space') this.fly();
     else if (code === 'KeyT') openTheater(this.app, this);
     else if (/^(Digit|Numpad)[1-3]$/.test(code)) {
@@ -130,7 +149,8 @@ export class ChoiceScreen extends Menu {
     // the stake starts at 15 + titleH, with a few pixels under it before the edge; when
     // three long cards would run into the key line, only the chosen one keeps its stake
     const full = sizes.reduce((a, s) => a + 15 + s.titleH + s.stakeH + 4 + 3, 0);
-    const tight = full > H - 12 - cy;
+    // (and above the key line, the row of target picks)
+    const tight = full > H - 24 - cy;
     offers.forEach((o, i) => {
       const on = i === this.pick;
       const { titleH, stakeH } = sizes[i];
@@ -147,7 +167,13 @@ export class ChoiceScreen extends Menu {
       this.hits.add(box, () => (on ? this.fly() : (this.pick = i)));
       cy += h + 3;
     });
-    g.text('1 2 3 CHOOSE   ENTER FLY IT   ESC BACK', W / 2 + 74, H - 9, P.text, 'small', 'center');
+    // the target picks, as / , [ ] (and LT + D-pad): which offer meets the front, their plan or ours
+    OFFER_PICKS.forEach((p, i) => {
+      const lit = this.pickRun?.code === p.code && this.clock - this.pickRun.at < 0.4;
+      button(g, this.hits, { x: x + i * 36, y: H - 22, w: 33, h: 10 }, p.label, () => this.pickOffer(p.code), { style: lit ? 'green' : 'grey', font: 'small' });
+    });
+    const note = this.note && this.clock - this.note.at < 2 ? this.note.text : '';
+    g.text(note || '1 2 3 CHOOSE   ENTER FLY IT   ESC BACK', W / 2 + 74, H - 9, note ? P.red : P.text, 'small', 'center');
   }
 }
 

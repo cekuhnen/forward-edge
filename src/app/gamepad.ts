@@ -146,6 +146,8 @@ export const PAD_CHORDS: Partial<Record<PadMode, { mod: number; keys: Partial<Re
   wingMenu: TARGET_CHORD,
   // on the map the same picks jump the INS cross (mapPicks.ts)
   map: TARGET_CHORD,
+  // in menus they pick among the war's mission offers (offerPicks.ts); other menus pay them no mind
+  menu: TARGET_CHORD,
 };
 
 /** Seconds a button is held for its long code. */
