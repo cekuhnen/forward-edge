@@ -24,7 +24,8 @@ import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, MAX_STRENGTH, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
-import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
+import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, zoneLayout, type Settlement } from '../sim/war';
+import { ensureTheater, rollTheater, type NeighbourChange } from '../sim/theater';
 import { evolveOrbat } from '../sim/orbat';
 import { learn } from '../sim/learn';
 import { rng } from '../sim/math';
@@ -360,7 +361,7 @@ export class DebriefScreen extends Menu {
   private change: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
   /** How the front moved (not in training or an aborted flight): the straight line, or the zones. */
   private moved: FrontMove | null = null;
-  private settled: { zones: Settlement; strength: number; change: number } | null = null;
+  private settled: { zones: Settlement; strength: number; change: number; theater: NeighbourChange[] } | null = null;
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -403,6 +404,14 @@ export class DebriefScreen extends Menu {
       // fresh formations add to the enemy's overall strength too
       if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);
       app.unflown = [];
+      // the brigades either side fight their own war turn (theater.ts); not over a co-op lead's sector
+      let theater: NeighbourChange[] = [];
+      if (own && ownSector) {
+        const at = (name: string) => zoneLayout(world).zones.find((z) => z.name === name) ?? { x: 0 };
+        theater = rollTheater(ensureTheater(front), app.roster.line, {
+          taken: zones.taken.map(at), lost: [...zones.lost, ...zones.basesLost].map(at),
+        }, rng((m?.seed ?? 1) * 53 + 11));
+      }
       if (zones.won) {
         front.won++;
         front.strength = START_STRENGTH;
@@ -422,7 +431,7 @@ export class DebriefScreen extends Menu {
       if (own && r.style) war.habits = learn(war.habits, r.style);
       applyWar(world, war);
       evolveOrbat(world, war, frontStrength(front), rng((m?.seed ?? 1) * 31 + 7));
-      this.settled = { zones, strength: frontStrength(front), change: zones.won ? 0 : frontStrength(front) - s0 };
+      this.settled = { zones, strength: frontStrength(front), change: zones.won ? 0 : frontStrength(front) - s0, theater };
     } else if (scored && front) {
       this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary, { destroyed: r.destroyed, losses: r.losses });
       if (this.moved.broke) airMedal();

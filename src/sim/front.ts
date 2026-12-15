@@ -14,6 +14,7 @@
 // Training ignores it. Pure: no three.js, no DOM.
 
 import type { World } from './terrain';
+import type { Neighbour } from './theater';
 import type { UnitKind } from './units';
 
 export interface Front {
@@ -25,6 +26,8 @@ export interface Front {
   sector?: number;
   /** The enemy's strength, 0 to 100. Missing in saves before 17.2: START_STRENGTH. */
   strength?: number;
+  /** The brigades either side of ours (theater.ts, PLAN.md 21.2): west to east, ours left out. Missing in older saves: made level with our line on first use. */
+  theater?: Neighbour[];
 }
 
 /** A new front's enemy strength, and its bounds. */
