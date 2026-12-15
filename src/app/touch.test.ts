@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PAD_RADIUS, PAD_ZONES, TouchControls, touchButtons } from './touch';
 import { pauseTaps, PAD_PAGE, RADIO_PAGE } from '../ui/screens';
+import { CLASSIC_PICKS, SIDE_PICKS } from '../ui/cockpitLayout';
 
 const EXTRAS = { yLabel: 'START', lase: false, scout: false };
 
@@ -56,6 +57,21 @@ describe('touch controls', () => {
     });
     expect(codes).toEqual(['Slash', 'Comma', 'BracketLeft', 'BracketRight']);
     expect(touchButtons('map', EXTRAS).some((b) => b.id.startsWith('pick'))).toBe(false);
+  });
+
+  it('a finger on one of the cockpit\'s pick buttons presses it, though it lies in a thumb pad\'s area', () => {
+    for (const [view, picks] of [['classic panel', CLASSIC_PICKS], ['modern left', SIDE_PICKS.modern.left], ['kiowa right', SIDE_PICKS.kiowa.right]] as const) {
+      const t = flying();
+      t.extras = { ...EXTRAS, panel: picks };
+      const enemy = picks.find((p) => p.code === 'BracketLeft')!;
+      const inPad = Object.values(PAD_ZONES).some((z) => enemy.box.x >= z.x && enemy.box.x <= z.x + z.w && enemy.box.y >= z.y);
+      expect(inPad, view).toBe(true);
+      expect(t.down(1, ...centre(enemy.box)), view).toBe('BracketLeft');
+      expect(t.pad('left') ?? t.pad('right'), view).toBeNull();
+      t.up(1);
+      // just beside the stack the pad still takes the thumb
+      expect(t.down(2, enemy.box.x + enemy.box.w + 6, enemy.box.y + 3), view).toBe('');
+    }
   });
 
   it('the right pad is the cyclic, centred where the thumb lands, and springs back', () => {

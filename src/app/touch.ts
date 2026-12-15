@@ -68,6 +68,11 @@ export interface TouchExtras {
   /** The jammers that are on (their buttons lit). */
   irJam?: boolean;
   radarJam?: boolean;
+  /**
+   * The cockpit's own push-buttons in view (the target picks on the panel or a side console). A
+   * finger on one presses it, though it lies inside a thumb pad's area.
+   */
+  panel?: { label: string; code: string; box: Box }[];
 }
 
 /** The wingman's orders as buttons, in the order of the number keys (wingman.ts WING_ORDERS). */
@@ -212,6 +217,11 @@ export class TouchControls {
       if (b.hold) this.held.add(b.code);
       // a button with a long code waits to see whether this is a tap or a hold
       return b.long ? '' : b.code;
+    }
+    const p = this.modeNow === 'flight' ? this.extras.panel?.find((p) => inside(p.box, x, y)) : undefined;
+    if (p) {
+      this.grabs.set(id, { kind: 'button', button: { id: `panel-${p.code}`, ...p }, t: 0 });
+      return p.code;
     }
     const side = this.pads().find((s) => inside(PAD_ZONES[s], x, y) && ![...this.grabs.values()].some((g) => g.kind === 'pad' && g.side === s));
     if (side) {

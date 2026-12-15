@@ -316,6 +316,8 @@ export class Game {
       fast: this.coopFlight ? null : this.timeRate,
       nightVision: this.night ? this.settings.nightVision : null,
       irJam: this.combat.irJam, radarJam: this.combat.radarJam,
+      // the panel's or side console's pick buttons, so a finger on one is not taken for a thumb pad
+      panel: this.mode === 'flying' ? this.panelPicks() : [],
     };
   }
 
