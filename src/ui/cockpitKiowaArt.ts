@@ -6,8 +6,8 @@
 // cabin roof with its tinted overhead window. The panel is the Army's dark grey under a flat
 // black glare shield.
 
-import { ART, coamingPath, fillPath, linear, paintInstruments, screw, strut } from './cockpitArt';
-import { COAMING, KIOWA_PICKS } from './cockpitLayout';
+import { ART, coamingPath, fillPath, linear, paintInstruments, paintShieldPicks, screw, strut } from './cockpitArt';
+import { COAMING } from './cockpitLayout';
 import { Gfx, W, H } from './gfx';
 
 const KIOWA = {
@@ -97,11 +97,7 @@ function paintPanel(g: Gfx) {
   for (const [x, yy] of [[20, 146], [20, 196], [300, 146], [300, 196]]) screw(g, x, yy);
   g.text('OH-58D', W - 21, 143, '#6c747c', 'small', 'center');
   // the target pick buttons along the shield's front, either side of the damage lamps
-  for (const { label, box: { x, y, w, h } } of KIOWA_PICKS) {
-    g.rect(x - 0.5, y - 0.5, w + 1, h + 1, '#000000');
-    g.bevel(x, y, w, h, '#24282c', '#4e565e', '#101214');
-    g.text(label, x + w / 2, y + 0.5, '#8c949c', 'small', 'center');
-  }
+  paintShieldPicks(g, '#24282c', '#4e565e', '#101214', '#8c949c');
 }
 
 /** The Kiowa's whole static front view, in logical coordinates. */

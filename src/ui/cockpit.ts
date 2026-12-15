@@ -15,7 +15,7 @@ import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
-import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, KIOWA_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
@@ -196,7 +196,7 @@ export function drawCockpit(g: Gfx, s: CockpitState) {
   drawStores(g, s);
   drawNav(g, s);
   drawClock(g, s);
-  drawPickButtons(g, s.heli.frame === 'kiowa' ? KIOWA_PICKS : cockpitStyle() === 'classic' ? CLASSIC_PICKS : [], s.pickLit ?? null);
+  drawPickButtons(g, cockpitStyle() === 'classic' ? CLASSIC_PICKS : SHIELD_PICKS, s.pickLit ?? null);
   for (const d of [AIRSPEED, ATTITUDE, ALTIMETER, VSI, COMPASS, THREAT]) glass(g, d);
   art.drawTemplate(g);
   drawFlash(g, s);
@@ -430,7 +430,7 @@ function drawThreat(g: Gfx, blips: Blip[], clock: number) {
 const MESSAGE_SECONDS = 10;
 
 /** The latest radio message, along the foot of the window, whatever the centre screen shows. */
-/** The panel's target pick buttons (Classic or Kiowa): the one just used lights amber. */
+/** The panel's target pick buttons (Classic, or on the modern and Kiowa hood): the one just used lights amber. */
 function drawPickButtons(g: Gfx, picks: PickButton[], lit: string | null) {
   const b = picks.find((p) => p.code === lit);
   if (!b) return;

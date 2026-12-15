@@ -24,7 +24,7 @@ import { PAL } from '../render/palette';
 import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
-import { CLASSIC_PICKS, KIOWA_PICKS, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA, windowBottom } from '../ui/cockpitLayout';
+import { CLASSIC_PICKS, SHIELD_PICKS, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA, windowBottom } from '../ui/cockpitLayout';
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -714,7 +714,7 @@ export class Game {
         this.cycleCrt(1);
         continue;
       }
-      // a click or tap on one of the panel's target pick buttons (Classic or Kiowa) is its key
+      // a click or tap on one of the panel's target pick buttons is its key
       const pick = this.mode === 'flying' ? this.panelPicks().find((p) => x >= p.box.x && x <= p.box.x + p.box.w && y >= p.box.y && y <= p.box.y + p.box.h) : undefined;
       if (pick) {
         this.pendingEdges.push(pick.code);
@@ -1700,10 +1700,10 @@ export class Game {
     return this.settings.cockpit === 'classic' && this.heli.frame !== 'kiowa' && !this.settings.hud && this.look === 0;
   }
 
-  /** The target pick buttons on the panel in view: the Classic Apache's or the Kiowa's (the modern Apache has none). */
+  /** The target pick buttons on the panel in view: the Classic Apache's, or along the hood (modern Apache, Kiowa). */
   private panelPicks(): typeof CLASSIC_PICKS {
     if (this.settings.hud || this.look !== 0) return [];
-    return this.heli.frame === 'kiowa' ? KIOWA_PICKS : this.classicPanel() ? CLASSIC_PICKS : [];
+    return this.classicPanel() ? CLASSIC_PICKS : SHIELD_PICKS;
   }
 
   /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */

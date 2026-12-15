@@ -125,10 +125,10 @@ export const CLASSIC_PICKS: { code: string; label: string; box: Rect }[] = [
 export type PickButton = (typeof CLASSIC_PICKS)[number];
 
 /**
- * Kiowa panel: the same four buttons along the front of the glare shield, two each side of the
- * damage lamps, each as wide as its name.
+ * Modern Apache and Kiowa panels (the same coaming): the same four buttons along the front of
+ * the glare shield, two each side of the damage lamps, each as wide as its name.
  */
-export const KIOWA_PICKS: PickButton[] = ([
+export const SHIELD_PICKS: PickButton[] = ([
   ['Slash', 'AHEAD', 53, 23], ['Comma', 'L-R', 78, 14], ['BracketLeft', 'ENEMY', 227, 23], ['BracketRight', 'OURS', 252, 18],
 ] as const).map(([code, label, x, w]) => ({ code, label, box: { x, y: 117.5, w, h: 6 } }));
 
