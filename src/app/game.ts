@@ -24,7 +24,7 @@ import { PAL } from '../render/palette';
 import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
-import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
+import { COAMING, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -65,7 +65,7 @@ import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
-import { drawHud } from '../ui/hud';
+import { drawHud, markBox } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { button, Hits } from '../ui/widgets';
@@ -86,7 +86,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 /** Seconds the wingman's order menu waits for a number. */
@@ -705,6 +705,12 @@ export class Game {
         this.cycleCrt(1);
         continue;
       }
+      // a click or tap on a unit's box locks it
+      const box = this.mode === 'flying' ? this.boxAt(x, y) : null;
+      if (box !== null) {
+        this.pendingLock = box;
+        continue;
+      }
       if (this.mode === 'flying' && this.settings.mouseFlight) {
         // anywhere else: the mouse takes the cyclic (Esc lets it go)
         this.input.lock();
@@ -1117,6 +1123,10 @@ export class Game {
   private coopFlight: CoopFlight | null = null;
 
   private pendingEdges: string[] = [];
+  /** A unit whose box was clicked or tapped: locked on the next step. */
+  private pendingLock: number | null = null;
+  /** Every unit's box on screen last frame, for clicks and taps. */
+  private boxes: (TargetMark & { id: number })[] = [];
   /** When Shift+K last called the guns (combat time): again within BARRAGE_DOUBLE makes it a barrage. */
   private gunsCalledAt = -99;
 
@@ -1321,6 +1331,11 @@ export class Game {
       nextTarget: flying && edges.includes('Tab') && !this.input.shift,
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       nearestTarget: flying && edges.includes('KeyB'),
+      aheadTarget: flying && edges.includes('Slash'),
+      frontTarget: flying && edges.includes('Comma'),
+      enemyTarget: flying && edges.includes('BracketLeft'),
+      friendTarget: flying && edges.includes('BracketRight'),
+      lockUnit: flying ? this.pendingLock : null,
       storeTarget: flying && edges.includes('KeyT'),
       clearStored: flying && edges.includes('Shift+KeyT'),
       // the team and the scout answer the radio while the map is up too
@@ -1335,6 +1350,7 @@ export class Game {
       realistic: this.settings.realisticFlight,
       autoFire: this.settings.autoFire,
     };
+    this.pendingLock = null;
     for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
     if (flying) {
       // F flare, C chaff; with Shift, the jammer against the same kind of seeker (also 0 and 8)
@@ -1656,6 +1672,21 @@ export class Game {
     if (this.coopPauseLine()) g.text(this.coopPauseLine()!, W / 2, H - 9, PAPER.red, 'small', 'center');
   }
 
+  /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */
+  private boxAt(x: number, y: number): number | null {
+    // in the cockpit only the window shows the world
+    if (!this.settings.hud && y >= COAMING.y) return null;
+    let best: number | null = null, bestD = Infinity;
+    for (const b of this.boxes) {
+      const { w, h } = markBox(b);
+      const dx = Math.abs(x - b.x), dy = Math.abs(y - b.y);
+      if (dx > w + 3 || dy > h + 3) continue;
+      const d = Math.hypot(dx, dy * 1.2);
+      if (d < bestD) [best, bestD] = [b.id, d];
+    }
+    return best;
+  }
+
   /** Where the locked target and the TARGET prompt sit on screen. */
   private targeting(pxPerTan: number): Targeting {
     const c = this.combat;
@@ -1687,15 +1718,15 @@ export class Game {
       const off = noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az;
       accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air);
     }
-    // Easy flight: a small marker on every enemy unit in sight
-    const marks: TargetMark[] = [];
-    if (!this.settings.realisticFlight) {
-      for (const u of c.units) {
-        if (!u.alive || !u.enemy || !c.los[u.id] || u.id === c.lock || u.id === c.candidate) continue;
-        if (rangeTo(h, u) > TADS_RANGE) continue;
-        const m = mark(u.id);
-        if (m) marks.push(m);
-      }
+    // a small box on every unit in sight, to click or tap; easy flight shows our own in blue
+    const marks: Targeting['marks'] = [];
+    this.boxes = [];
+    for (const u of c.units) {
+      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id] || rangeTo(h, u) > TADS_RANGE) continue;
+      const m = mark(u.id);
+      if (!m) continue;
+      this.boxes.push({ ...m, id: u.id });
+      if (u.id !== c.lock && u.id !== c.candidate) marks.push({ ...m, friendly: !!u.troop && !this.settings.realisticFlight });
     }
     // stored targets where TADS last saw them, and the Hellfires on their way
     const stored: Targeting['stored'] = [];

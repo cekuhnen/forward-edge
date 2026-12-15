@@ -11,7 +11,7 @@ export interface Action {
   /** The default key, which is also how the game asks for the action. */
   code: string;
   label: string;
-  group: 'FLYING' | 'VIEW' | 'COMBAT';
+  group: 'FLYING' | 'VIEW' | 'TARGETS' | 'COMBAT';
 }
 
 export const ACTIONS: Action[] = [
@@ -44,9 +44,13 @@ export const ACTIONS: Action[] = [
   { code: 'KeyO', label: 'RETRO LOOK', group: 'VIEW' },
   { code: 'KeyY', label: 'NIGHT VISION', group: 'VIEW' },
   { code: 'Space', label: 'LOCK / FIRE', group: 'COMBAT' },
-  { code: 'Tab', label: 'NEXT TARGET', group: 'COMBAT' },
-  { code: 'KeyB', label: 'NEAREST TARGET', group: 'COMBAT' },
-  { code: 'KeyT', label: 'STORE TARGET', group: 'COMBAT' },
+  { code: 'Tab', label: 'NEXT TARGET (THREAT)', group: 'TARGETS' },
+  { code: 'KeyB', label: 'NEAREST TARGET', group: 'TARGETS' },
+  { code: 'Slash', label: 'TARGET AHEAD', group: 'TARGETS' },
+  { code: 'Comma', label: 'TARGETS LEFT TO RIGHT', group: 'TARGETS' },
+  { code: 'BracketLeft', label: 'NEXT ENEMY', group: 'TARGETS' },
+  { code: 'BracketRight', label: 'NEXT FRIENDLY', group: 'TARGETS' },
+  { code: 'KeyT', label: 'STORE TARGET', group: 'TARGETS' },
   { code: 'Digit4', label: 'AIM-9 SIDEWINDER', group: 'COMBAT' },
   { code: 'Digit5', label: 'ROCKETS', group: 'COMBAT' },
   { code: 'Digit6', label: 'HELLFIRE', group: 'COMBAT' },

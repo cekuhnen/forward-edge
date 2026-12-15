@@ -44,6 +44,11 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | 3 | Rotor engage / disengage |
 | Space | Lock target / fire |
 | Tab | Next target (Shift + Tab: previous) |
+| B | Nearest target; again soon after: the next one out |
+| / | Target nearest the crosshair, ours too; again soon after: the next one out |
+| , | Targets in view from left to right |
+| [ / ] | Next enemy (never our own) / next friendly |
+| Click or tap a box | Lock that unit (every unit in sight has one; Easy shows ours in blue) |
 | T | Store the locked target (Shift + T: clear all) |
 | G | Spotter: lase / laser off |
 | J | Scout helicopter: go forward / move to a new station |

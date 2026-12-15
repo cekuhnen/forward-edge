@@ -160,6 +160,16 @@ export interface CombatInput {
   prevTarget?: boolean;
   /** B: the nearest target in view; pressed again soon after, the next one farther out. */
   nearestTarget?: boolean;
+  /** /: the unit nearest the crosshair, friend or foe; pressed again soon after, the next one out from it. */
+  aheadTarget?: boolean;
+  /** ,: the targets in view from left to right, each press the next one right. */
+  frontTarget?: boolean;
+  /** [: the enemy only, most dangerous first, never one of our own. */
+  enemyTarget?: boolean;
+  /** ]: our own troops in view, nearest first (to see who is who). */
+  friendTarget?: boolean;
+  /** A click or tap on a unit's box: lock that one. */
+  lockUnit?: number | null;
   select: Weapon | null;
   look: -1 | 0 | 1;
   chaff?: boolean;
@@ -220,6 +230,8 @@ export interface Combat {
   candidate: number | null;
   /** When B last picked a target (pressed again within NEAR_AGAIN it steps outward). */
   nearAt?: number;
+  /** When / last picked a target, the same way. */
+  aheadAt?: number;
   /** Stored targets, 1 to 4 in order. */
   stored: StoredTarget[];
   /** Last Hellfire launch (for the ripple held Space fires). */
@@ -728,20 +740,46 @@ function scatter(rand: () => number, dir: Vec3, ax: Axes, sigma: number): Vec3 {
 
 // ---------------------------------------------------------------- step
 
-/** Enemy units visible to TADS in the current view, nearest the crosshair first. */
-/** Targets in view, nearest the crosshair first. `friends`: our own troops too (realistic: you tell them apart yourself). */
-export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1, friends = false): number[] {
+/**
+ * Targets in view, nearest the crosshair first. `friends`: our own troops too (realistic: you
+ * tell them apart yourself); 'only': our own troops and nothing else.
+ */
+export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1, friends: boolean | 'only' = false): number[] {
+  return viewList(c, h, look, friends).sort((a, b) => Math.hypot(a.h, a.v) - Math.hypot(b.h, b.v)).map((e) => e.id);
+}
+
+/** Targets in view from left to right, for the , key. */
+export function leftToRight(c: Combat, h: Heli, look: -1 | 0 | 1, friends: boolean): number[] {
+  return viewList(c, h, look, friends).sort((a, b) => a.h - b.h).map((e) => e.id);
+}
+
+function viewList(c: Combat, h: Heli, look: -1 | 0 | 1, friends: boolean | 'only'): { id: number; h: number; v: number }[] {
   const ax = viewAxes(h, look);
   const eye = eyePos(h);
-  const list: { id: number; a: number }[] = [];
+  const list: { id: number; h: number; v: number }[] = [];
   for (const u of c.units) {
-    if (!u.alive || !(u.enemy || (friends && u.troop)) || !c.los[u.id]) continue;
+    const side = friends === 'only' ? !!u.troop : u.enemy || (friends && !!u.troop);
+    if (!u.alive || !side || !c.los[u.id]) continue;
     const d = sub(unitCentre(u), eye);
     if (len(d) > TADS_RANGE || !inView(ax, d)) continue;
     const a = viewAngles(ax, d);
-    list.push({ id: u.id, a: Math.hypot(a.h, a.v) });
+    list.push({ id: u.id, h: a.h, v: a.v });
   }
-  return list.sort((a, b) => a.a - b.a).map((e) => e.id);
+  return list;
+}
+
+/** The next one in a list after the lock, or the first when the lock is not in it. */
+function stepOn(order: number[], lock: number | null): number {
+  return lock !== null && order.includes(lock) ? order[(order.indexOf(lock) + 1) % order.length] : order[0];
+}
+
+/** A click or tap on a unit's box: it is locked if TADS can hold it. */
+function canLock(c: Combat, h: Heli, world: World, id: number): boolean {
+  const u = c.units[id];
+  if (!u || !u.alive || !(u.enemy || u.troop)) return false;
+  const eye = eyePos(h);
+  const d = sub(unitCentre(u), eye);
+  return len(d) <= TADS_RANGE && inGimbal(h, d) && lineOfSight(world, eye, unitCentre(u));
 }
 
 /** How far a unit's weapon reaches a helicopter (0: it has nothing to fire at one). */
@@ -860,8 +898,34 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
 
   // whatever weapon is up, any target can be locked: a Hellfire on infantry is your call
   const cycle = input.nextTarget || input.prevTarget || input.nearestTarget;
-  if (cycle && optics === 2) note(c, 'TADS FAILED');
-  else if (cycle) {
+  const pick = input.aheadTarget || input.frontTarget || input.enemyTarget || input.friendTarget || input.lockUnit != null;
+  if ((cycle || pick) && optics === 2) note(c, 'TADS FAILED');
+  else if (input.lockUnit != null) {
+    if (canLock(c, h, world, input.lockUnit)) {
+      c.lock = input.lockUnit;
+      softNote(c);
+    } else note(c, 'NO LOCK THERE');
+  } else if (input.aheadTarget) {
+    // whatever is nearest the crosshair, ours too; again soon after, the next one out from it
+    const order = visibleTargets(c, h, input.look, true);
+    if (order.length === 0) note(c, 'NO TARGETS IN VIEW');
+    else {
+      const again = c.aheadAt !== undefined && c.time - c.aheadAt < NEAR_AGAIN;
+      c.lock = again ? stepOn(order, c.lock) : order[0];
+      c.aheadAt = c.time;
+      softNote(c);
+    }
+  } else if (input.frontTarget || input.enemyTarget || input.friendTarget) {
+    // , left to right through what Tab would take; [ the enemy only, by threat; ] our own, nearest first
+    const order = input.frontTarget ? leftToRight(c, h, input.look, !!input.realistic)
+      : input.enemyTarget ? tabOrder(c, h, visibleTargets(c, h, input.look, false))
+        : nearOrder(c, h, visibleTargets(c, h, input.look, 'only'));
+    if (order.length === 0) note(c, input.enemyTarget ? 'NO ENEMY IN VIEW' : input.friendTarget ? 'NO FRIENDLIES IN VIEW' : 'NO TARGETS IN VIEW');
+    else {
+      c.lock = stepOn(order, c.lock);
+      softNote(c);
+    }
+  } else if (cycle) {
     const all = visibleTargets(c, h, input.look, !!input.realistic);
     if (all.length === 0) note(c, 'NO TARGETS IN VIEW');
     else if (input.nearestTarget) {

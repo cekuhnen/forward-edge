@@ -55,8 +55,8 @@ export interface Targeting {
   lockBearing: string;
   /** The selected weapon's chance on the lock (or prompt): 0 out of reach .. 3 good. */
   accuracy: 0 | 1 | 2 | 3;
-  /** Other enemy units in sight (Easy flight only). */
-  marks: TargetMark[];
+  /** Every other unit in sight, a box to click or tap. Friendly: one of ours (easy flight says so). */
+  marks: (TargetMark & { friendly?: boolean })[];
   /** Stored targets on screen, where last seen, with their numbers 1 to 4. */
   /** Stale: it moved while you were on the ground, so this is only where it was last seen. */
   stored: (TargetMark & { n: number; stale?: boolean })[];

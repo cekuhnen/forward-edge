@@ -22,6 +22,8 @@ const NOTE_SECONDS = 2.5;
 const LOCK = '#50ff70';
 const PROMPT = '#ffd060';
 const MARK = 'rgba(255,208,96,0.75)';
+/** Our own troops' boxes, easy flight. */
+const FRIEND_MARK = 'rgba(112,176,255,0.85)';
 /** The ground team's laser spot. */
 const TEAM_LASER = '#ff6060';
 const CLASSIC_WHITE = '#ffffff';
@@ -258,7 +260,7 @@ function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {
   const t = s.targeting;
   if (s.look === 0) drawClassicCross(g, W / 2, cy);
   drawHellfireMarks(g, s, cy, CLASSIC_WHITE);
-  for (const m of t.marks) g.polyline([[m.x, m.y - 2], [m.x + 2, m.y], [m.x, m.y + 2], [m.x - 2, m.y], [m.x, m.y - 2]], MARK, 0.6);
+  drawMarks(g, s);
   if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, CLASSIC_WHITE, 'small', 'center');
   if (t.lock) classicBox(g, t.lock, CLASSIC_SHADES[t.accuracy]);
   else if (t.prompt) {
@@ -350,6 +352,20 @@ function drawLadder(g: Gfx, s: CockpitState, f: HudFrame) {
   });
 }
 
+/** The small box round a unit in sight, half width and height: also what a click or tap must land in. */
+export function markBox(m: TargetMark): { w: number; h: number } {
+  const w = Math.max(3, Math.min(12, m.r));
+  return { w, h: Math.max(2.5, w / 1.2) };
+}
+
+/** A box round every unit in sight that is not the lock or the prompt. */
+function drawMarks(g: Gfx, s: CockpitState) {
+  for (const m of s.targeting.marks) {
+    const { w, h } = markBox(m);
+    g.frame(m.x - w, m.y - h, w * 2, h * 2, m.friendly ? FRIEND_MARK : MARK, 0.6);
+  }
+}
+
 /** Corner brackets around a target. */
 function brackets(g: Gfx, m: TargetMark, color: string) {
   const r = Math.max(4, Math.min(30, m.r));
@@ -398,10 +414,7 @@ export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
     drawRocketCue(g, s, cy);
     return;
   }
-  for (const m of t.marks) {
-    const k = 2;
-    g.polyline([[m.x, m.y - k], [m.x + k, m.y], [m.x, m.y + k], [m.x - k, m.y], [m.x, m.y - k]], MARK, 0.6);
-  }
+  drawMarks(g, s);
   drawHellfireMarks(g, s, cy, LOCK);
   // a lock the window doesn't show: say where to look
   if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, LOCK, 'small', 'center');

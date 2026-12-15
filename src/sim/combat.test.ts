@@ -159,6 +159,59 @@ describe('TADS', () => {
     expect(c.lock).toBe(1);
   });
 
+  it('/ locks what is nearest the crosshair, ours too, and steps out from it when pressed again soon', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 300, -1000], ['m1', 20, -1000], ['truck', -150, -1000]]);
+    c.units[1].enemy = false;
+    c.units[1].troop = { role: 'hold', zone: 0, value: 0 };
+    h.pitch = -1 * (Math.PI / 180);
+    const ahead = () => stepCombat(c, h, world, { ...idle(), aheadTarget: true }, DT);
+    ahead();
+    expect(c.lock).toBe(1); // our own M1, right on the nose
+    ahead();
+    expect(c.lock).toBe(2);
+    c.aheadAt = c.time - 5;
+    ahead();
+    expect(c.lock).toBe(1); // a while later: the one ahead again
+  });
+
+  it(', steps left to right; [ takes only the enemy; ] only our own', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 300, -1000], ['m1', 20, -1000], ['truck', -150, -1000], ['gi', -300, -900]]);
+    for (const id of [1, 3]) {
+      c.units[id].enemy = false;
+      c.units[id].troop = { role: 'hold', zone: 0, value: 0 };
+    }
+    h.pitch = -1 * (Math.PI / 180);
+    const go = (k: Partial<CombatInput>) => {
+      stepCombat(c, h, world, { ...idle(), ...k }, DT);
+      return c.lock;
+    };
+    // easy flight: , goes through the enemy only, as Tab does
+    expect([go({ frontTarget: true }), go({ frontTarget: true }), go({ frontTarget: true })]).toEqual([2, 0, 2]);
+    // realistic: our own too
+    c.lock = null;
+    expect([1, 2, 3, 4].map(() => go({ frontTarget: true, realistic: true }))).toEqual([3, 2, 1, 0]);
+    // [ never lands on one of ours, even in realistic flight
+    c.lock = null;
+    const enemy = [1, 2, 3].map(() => go({ enemyTarget: true, realistic: true }));
+    expect(enemy.every((id) => id === 0 || id === 2)).toBe(true);
+    // ] only ours, nearest first
+    c.lock = null;
+    expect([go({ friendTarget: true }), go({ friendTarget: true }), go({ friendTarget: true })]).toEqual([3, 1, 3]);
+  });
+
+  it('a click on a unit locks it; one out of sight is not locked', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 300, -1000], ['truck', -150, -1000], ['bmp', 0, 1000]]);
+    h.pitch = -1 * (Math.PI / 180);
+    stepCombat(c, h, world, { ...idle(), lockUnit: 1 }, DT);
+    expect(c.lock).toBe(1);
+    stepCombat(c, h, world, { ...idle(), lockUnit: 2 }, DT); // behind: TADS can't turn that far
+    expect(c.lock).toBe(1);
+    expect(c.note).toBe('NO LOCK THERE');
+  });
+
   it('with Hellfire selected, infantry and trucks can still be locked and fired on, with a note', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['infantry', 0, -800], ['truck', 50, -1000], ['tank', -400, -1600]]);

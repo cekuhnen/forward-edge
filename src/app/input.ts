@@ -10,6 +10,8 @@ import { touchOnly } from './orientation';
 
 const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'Escape', 'Enter', 'Backspace', 'Equal', 'Minus',
+  // Firefox's quick find is on / and '; the brackets and comma pick targets
+  'Slash', 'Quote', 'Comma', 'BracketLeft', 'BracketRight',
 ]);
 
 export interface KeyPress {
