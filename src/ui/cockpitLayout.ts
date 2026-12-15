@@ -113,6 +113,25 @@ const CLASSIC_SLOTS: Moved = {
 
 let style: CockpitStyle = 'modern';
 
+/**
+ * Classic panel: four push-buttons on the right wing above the clock, in place of an air vent:
+ * the target picks, as the keyboard's / , [ ] (nearest the crosshair, left to right, the enemy
+ * only, our own only). A click or tap on one is its key.
+ */
+export const CLASSIC_PICKS: { code: string; label: string; box: Rect }[] = [
+  ['Slash', 'AHEAD'], ['Comma', 'L-R'], ['BracketLeft', 'ENEMY'], ['BracketRight', 'OURS'],
+].map(([code, label], i) => ({ code, label, box: { x: 286, y: 128.5 + i * 7, w: 25, h: 6 } }));
+
+/**
+ * Where the window ends and the panel starts, at a given x: the modern coaming is level; the
+ * Classic panel's top is lower in the middle and steps up to its shoulders at the sides.
+ */
+export function windowBottom(x: number, s: CockpitStyle = style): number {
+  if (s !== 'classic') return COAMING.y;
+  const d = Math.min(x, 320 - x);
+  return d <= 42 ? 106 : d >= 49 ? 113 : 106 + (d - 42);
+}
+
 export function cockpitStyle(): CockpitStyle {
   return style;
 }

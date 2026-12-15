@@ -24,7 +24,7 @@ import { PAL } from '../render/palette';
 import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
-import { COAMING, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
+import { CLASSIC_PICKS, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA, windowBottom } from '../ui/cockpitLayout';
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -714,6 +714,12 @@ export class Game {
         this.cycleCrt(1);
         continue;
       }
+      // a click or tap on one of the Classic panel's target pick buttons is its key
+      const pick = this.mode === 'flying' && this.classicPanel() ? CLASSIC_PICKS.find((p) => x >= p.box.x && x <= p.box.x + p.box.w && y >= p.box.y && y <= p.box.y + p.box.h) : undefined;
+      if (pick) {
+        this.pendingEdges.push(pick.code);
+        continue;
+      }
       // a click or tap on a unit's box locks it
       const box = this.mode === 'flying' ? this.boxAt(x, y) : null;
       if (box !== null) {
@@ -1136,6 +1142,9 @@ export class Game {
   private pendingLock: number | null = null;
   /** Every unit's box on screen last frame, for clicks and taps. */
   private boxes: (TargetMark & { id: number })[] = [];
+  /** The last target pick and when (this.clock), to light its Classic push-button. */
+  private pickCode: string | null = null;
+  private pickAt = -99;
   /** When Shift+K last called the guns (combat time): again within BARRAGE_DOUBLE makes it a barrage. */
   private gunsCalledAt = -99;
 
@@ -1360,6 +1369,8 @@ export class Game {
       autoFire: this.settings.autoFire,
     };
     this.pendingLock = null;
+    const picked = flying ? edges.find((e) => CLASSIC_PICKS.some((p) => p.code === e)) : undefined;
+    if (picked) [this.pickCode, this.pickAt] = [picked, this.clock];
     for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
     if (flying) {
       // F flare, C chaff; with Shift, the jammer against the same kind of seeker (also 0 and 8)
@@ -1619,6 +1630,7 @@ export class Game {
       windowHud: this.settings.windowHud,
       classicSight: this.settings.classicSight,
       cockpitStyle: this.settings.cockpit,
+      pickLit: this.clock - this.pickAt < 0.4 ? this.pickCode : null,
       hudView: hud,
       night: this.night,
       hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
@@ -1683,10 +1695,15 @@ export class Game {
     if (this.coopPauseLine()) g.text(this.coopPauseLine()!, W / 2, H - 9, PAPER.red, 'small', 'center');
   }
 
+  /** The Classic panel is up: Apache, panel view, looking ahead (side views have their own art). */
+  private classicPanel(): boolean {
+    return this.settings.cockpit === 'classic' && this.heli.frame !== 'kiowa' && !this.settings.hud && this.look === 0;
+  }
+
   /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */
   private boxAt(x: number, y: number): number | null {
     // in the cockpit only the window shows the world
-    if (!this.settings.hud && y >= COAMING.y) return null;
+    if (!this.settings.hud && y >= windowBottom(x, this.classicPanel() ? 'classic' : 'modern')) return null;
     let best: number | null = null, bestD = Infinity;
     for (const b of this.boxes) {
       const { w, h } = markBox(b, this.settings.classicSight);
