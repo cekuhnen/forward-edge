@@ -74,6 +74,8 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Right stick | Cyclic: pitch and roll |
 | Left stick | Up / down: collective. Left / right: tail rotor |
 | RT / LT | Lock target and fire / next target |
+| Hold LT, let go | Nearest target |
+| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly |
 | RB / LB | Next weapon / store the locked target |
 | A / B | Chaff / flare |
 | X | Hover hold |

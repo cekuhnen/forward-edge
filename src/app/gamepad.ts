@@ -56,7 +56,7 @@ const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.Y]: 'PadY',
     [BTN.LB]: 'KeyT', // store target
     [BTN.RB]: 'PadWeapon',
-    [BTN.LT]: 'Tab', // next target (hold: the nearest, PAD_LONG)
+    [BTN.LT]: 'Tab', // next target (held and let go: the nearest, PAD_LONG; held with the D-pad: PAD_CHORDS)
     [BTN.RT]: 'Space', // lock / fire
     [BTN.BACK]: 'KeyM', // sector map
     [BTN.START]: 'Escape', // pause
@@ -127,11 +127,23 @@ export const WING_PAD_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'Y'];
 export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>> = {
   // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses);
   // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F);
-  // hold LT: the nearest target (as B); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K);
+  // hold LT: the nearest target (as B; in flight when let go, see PAD_CHORDS); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K);
   // hold DOWN: night vision on or off (as Y; not with the wingman's menu up, where DOWN is an order)
   flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
   map: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
   wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage' },
+};
+
+/**
+ * Hold LT and press the D-pad: the target picks, as the keyboard's / , [ ] (UP ahead, DOWN left to
+ * right, LEFT the enemy only, RIGHT our own only). The D-pad's own meaning is left out while LT is
+ * down. With chords on, LT's hold gives the nearest only when it is let go without one (a pick
+ * steps on from the lock, so the nearest must not slip in first); a chord also takes LT's tap.
+ */
+const TARGET_CHORD = { mod: BTN.LT, keys: { [BTN.UP]: 'Slash', [BTN.DOWN]: 'Comma', [BTN.LEFT]: 'BracketLeft', [BTN.RIGHT]: 'BracketRight' } };
+export const PAD_CHORDS: Partial<Record<PadMode, { mod: number; keys: Partial<Record<number, string>> }>> = {
+  flight: TARGET_CHORD,
+  wingMenu: TARGET_CHORD,
 };
 
 /** Seconds a button is held for its long code. */

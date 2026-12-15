@@ -158,6 +158,46 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual([]); // no map after the hold
   });
 
+  it('LT: a tap is the next target, held and let go the nearest, held with the D-pad the target picks', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 0.1, [pad()]);
+    expect(i.takePressed()).toEqual(['Tab']);
+    // held past the hold time: nothing yet, the nearest when let go
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 0.4, [pad([BTN.LT])]);
+    i.poll('flight', 0.4, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['KeyB']);
+    // held a while, then the D-pad: the picks, no look, no nearest and no Tab after
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 0.4, [pad([BTN.LT])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT, BTN.UP])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT, BTN.LEFT])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT, BTN.RIGHT])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT, BTN.RIGHT, BTN.DOWN])]);
+    // DOWN held past its own hold time while LT is down: no night vision
+    i.poll('flight', 0.6, [pad([BTN.LT, BTN.DOWN])]);
+    i.poll('flight', 0.6, [pad([BTN.LT, BTN.DOWN])]);
+    i.poll('flight', 1 / 60, [pad([BTN.LT])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['Slash', 'BracketLeft', 'BracketRight', 'Comma']);
+    // the D-pad alone looks again
+    i.poll('flight', 1 / 60, [pad([BTN.LEFT])]);
+    expect(i.takePressed()).toEqual(['KeyQ']);
+  });
+
+  it('LT on the map: no picks, the nearest still comes at the hold time', () => {
+    const i = input();
+    i.poll('map', 1 / 60, [pad([BTN.LT])]);
+    i.poll('map', 0.4, [pad([BTN.LT])]);
+    i.poll('map', 0.4, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual(['KeyB']);
+  });
+
   it('START: a tap pauses when let go, a hold is fast time', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.START])]);
@@ -207,7 +247,7 @@ describe('Input with a pad', () => {
     expect(w.takePressed()).toEqual(['Digit4']);
   });
 
-  it('LT: a tap is the next target when let go, a short hold the nearest', () => {
+  it('LT: a tap is the next target when let go, a short hold the nearest when let go', () => {
     const i = input();
     i.poll('flight', 1 / 60, [pad([BTN.LT])]);
     expect(i.takePressed()).toEqual([]);
@@ -215,11 +255,10 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual(['Tab']);
     i.poll('flight', 1 / 60, [pad([BTN.LT])]);
     i.poll('flight', 0.2, [pad([BTN.LT])]);
-    expect(i.takePressed()).toEqual([]);
     i.poll('flight', 0.15, [pad([BTN.LT])]);
-    expect(i.takePressed()).toEqual(['KeyB']); // well before the half second of the other holds
+    expect(i.takePressed()).toEqual([]); // held: it may yet be a chord with the D-pad
     i.poll('flight', 1 / 60, [pad()]);
-    expect(i.takePressed()).toEqual([]); // no Tab after the hold
+    expect(i.takePressed()).toEqual(['KeyB']); // well before the half second of the other holds, and no Tab
   });
 
   it('in the wingman menu the D-pad and Y give the orders and the sticks still fly', () => {

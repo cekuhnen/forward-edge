@@ -2,7 +2,7 @@
 // layout works on US, German and other keyboards. A gamepad (gamepad.ts) sends the same key
 // codes from its buttons, gives analog sticks for the flight, and moves a pointer in menus.
 
-import { flightAxes, LONG_PRESS, LONG_PRESS_FAST, NO_AXES, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
+import { flightAxes, LONG_PRESS, LONG_PRESS_FAST, NO_AXES, PAD_CHORDS, PAD_HELD, PAD_KEYS, PAD_LONG, pedalTaps, pressedSince, readPad, shapeAxis, type PadAxes, type PadMode } from './gamepad';
 import { W, H } from '../ui/gfx';
 import { keyFor, type Bindings } from './keybinds';
 import { TouchControls } from './touch';
@@ -46,6 +46,8 @@ export class Input {
   private padIndex: number | null = null;
   private padPrev: boolean[] = [];
   private padHeld = new Set<string>();
+  /** D-pad buttons pressed as a chord (with LT held): they do nothing else until let go. */
+  private padChorded = new Set<number>();
   /** Seconds each button with a long code has been down; -1 once its long code went out. */
   private padHoldTime = new Map<number, number>();
   private pedalPrev = 0;
@@ -204,6 +206,7 @@ export class Input {
       this.padAxes = NO_AXES;
       this.padHeld.clear();
       this.padHoldTime.clear();
+      this.padChorded.clear();
       this.padPointer = false;
       return;
     }
@@ -218,25 +221,42 @@ export class Input {
       this.touchActive = false;
     }
     const send = (code: string) => this.pressed.push({ code, char: null, shift: false, direct: true });
+    // chords: with the modifier held, these buttons send their chord code and the modifier's own tap or hold is spent
+    const chord = mode === 'none' ? undefined : PAD_CHORDS[mode];
+    for (const b of [...this.padChorded]) if (!r.buttons[b]) this.padChorded.delete(b);
+    if (chord && r.buttons[chord.mod]) {
+      for (const b of pressed) {
+        const code = chord.keys[b];
+        if (!code) continue;
+        send(code);
+        this.padChorded.add(b);
+        this.padHoldTime.delete(b);
+        this.padHoldTime.set(chord.mod, -1);
+      }
+    }
     // buttons with a long code: a tap sends its code when let go, a hold the long code
+    // (time -1: spent; -2: held long enough, the long code goes out when let go)
     for (const [k, longCode] of Object.entries(long)) {
       const b = Number(k);
+      if (this.padChorded.has(b)) continue;
       const t = this.padHoldTime.get(b);
       if (r.buttons[b]) {
         if (t === undefined) this.padHoldTime.set(b, 0);
         else if (t >= 0 && t + dt >= (LONG_PRESS_FAST[b] ?? LONG_PRESS)) {
-          this.padHoldTime.set(b, -1);
-          if (longCode) send(longCode);
+          const onRelease = chord?.mod === b;
+          this.padHoldTime.set(b, onRelease ? -2 : -1);
+          if (longCode && !onRelease) send(longCode);
         } else if (t >= 0) this.padHoldTime.set(b, t + dt);
       } else if (t !== undefined) {
         this.padHoldTime.delete(b);
-        if (t >= 0 && prev[b] && keys[b]) send(keys[b]!);
+        if (t === -2 && longCode) send(longCode);
+        else if (t >= 0 && prev[b] && keys[b]) send(keys[b]!);
       }
     }
     for (const b of this.padHoldTime.keys()) if (!(b in long)) this.padHoldTime.delete(b);
     for (const b of pressed) {
       const code = keys[b];
-      if (!code || b in long) continue;
+      if (!code || b in long || this.padChorded.has(b)) continue;
       if (code === 'Shift+Tab') this.pressed.push({ code: 'Tab', char: null, shift: true, direct: true });
       else if (code === 'PadA' && this.padPointer && this.mouse) this.clicks.push([...this.mouse]);
       else this.pressed.push({ code: code === 'PadA' ? 'Enter' : code, char: null, shift: false, direct: true });
