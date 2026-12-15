@@ -27,7 +27,7 @@ export interface MapRadio {
 /** How long a radio message stays on the map, as in the cockpit. */
 const MAP_RADIO_SECONDS = 10;
 
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { calls: MapArty[]; missions: string; mortars: string | null } | null, orders?: { hits: Hits; open: () => void; key: string }) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, timeRate: number, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam, wing?: MapWing, radio?: MapRadio, shots?: MapShot[], ownShots?: MapShot[], route?: XZ[], search?: MapSearch | null, air: MapAir[] = [], fixes: MapFix[] = [], arty?: { calls: MapArty[]; missions: string; mortars: string | null } | null, orders?: { hits: Hits; open: () => void; key: string }) {
   drawSectorPage(g, {
     world, clock, objectives, troops, team, wing, shots, ownShots,
     // a ground mission's column route (troops.ts), the raiders' circle (search.ts), and the
@@ -41,7 +41,7 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
     } : undefined,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },
-    note: accelerated ? 'TIME X2' : 'STILL FLYING',
+    note: timeRate > 1 ? `TIME X${timeRate}` : 'STILL FLYING',
     lines: [
       { label: 'YOU', value: gridRef(h.x, h.z), color: PAL.yellow },
       { label: 'INS', value: gridRef(insX, insZ), color: '#ff6060' },
@@ -130,7 +130,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['HOLD LB R3', 'MORTARS/GUNS   BARRAGE'],
     ['D-PAD', 'LOOK, DOWN: PAGE, HOLD: NVG'],
     ['BACK', 'MAP (UP: ORDERS). HOLD: WINGMAN'],
-    ['START', 'PAUSE (RB PAGE). HOLD: TIME X2'],
+    ['START', 'PAUSE (RB PAGE). HOLD: TIME X2/X4'],
     ['MENUS', 'STICK POINTS, A PICKS, B BACK'],
   ] },
 ];

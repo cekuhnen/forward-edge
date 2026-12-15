@@ -185,7 +185,8 @@ export class Game {
   private insZ = 0;
   private flash = 0;
   /** The clock runs at 2x (=), on the map and in flight. */
-  private accelerated = false;
+  /** The clock's rate: 1, 2 or 4 (=). */
+  private timeRate = 1;
   private endTimer = 0;
   private resultLines: string[] = [];
   private hits = new Hits();
@@ -304,8 +305,8 @@ export class Game {
     const wing = this.combat.wing !== null && this.combat.wing.mode !== 'down' && this.combat.wing.mode !== 'wreck';
     return {
       yLabel: h.crashed ? 'HEIGHT' : yLabel, lase: !!team && team.state !== 'lost', scout: !!team?.scout && team.state !== 'lost', wing, wingMenu: wing && this.wingMenuOpen(),
-      // co-op: one clock for both, so no X2
-      fast: this.coopFlight ? null : this.accelerated,
+      // co-op: one clock for both, so no fast time
+      fast: this.coopFlight ? null : this.timeRate,
       nightVision: this.night ? this.settings.nightVision : null,
       irJam: this.combat.irJam, radarJam: this.combat.radarJam,
     };
@@ -469,7 +470,7 @@ export class Game {
     this.tutorial = 0;
     this.teamHailed = false;
     this.flash = 0;
-    this.accelerated = false;
+    this.timeRate = 1;
     this.endTimer = 0;
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
@@ -812,14 +813,14 @@ export class Game {
         : back > 0 && this.coopFlight ? `REPAIRED IN ${minutes} MIN. ENEMY REINFORCED` : `REARMED AND REPAIRED IN ${minutes} MINUTES`;
   }
 
-  /** =: the clock at 2x or back to 1x. Not in co-op: both pilots share one clock. */
+  /** =: the clock from 1x to 2x to 4x and back to 1x. Not in co-op: both pilots share one clock. */
   private toggleFastTime() {
     if (this.coopFlight) {
       this.radio('NO FAST TIME IN CO-OP');
       return;
     }
-    this.accelerated = !this.accelerated;
-    if (this.mode === 'flying') this.radio(this.accelerated ? 'TIME X2' : 'TIME NORMAL');
+    this.timeRate = this.timeRate >= 4 ? 1 : this.timeRate * 2;
+    if (this.mode === 'flying') this.radio(this.timeRate > 1 ? `TIME X${this.timeRate}` : 'TIME NORMAL');
   }
 
   /** Hand the flight back for the debrief, once. */
@@ -983,7 +984,7 @@ export class Game {
       this.insZ = clamp(this.insZ, -HALF, HALF);
     }
     // co-op: one clock for both, so no fast time
-    const speed = (this.mode === 'map' || this.mode === 'flying') && this.accelerated && !this.coopFlight ? 2 : 1;
+    const speed = (this.mode === 'map' || this.mode === 'flying') && !this.coopFlight ? this.timeRate : 1;
     const hitBefore = this.combat.hitAt;
     this.acc += dt * speed;
     let first = true;
@@ -998,12 +999,12 @@ export class Game {
         break;
       }
     }
-    if (this.accelerated) {
+    if (this.timeRate > 1) {
       // fast time stops for a landing, a challenge, the end, an incoming missile or a hit
       const now = this.mode as Mode;
       const busy = now === 'challenge' || now === 'landed' || now === 'ended';
       const danger = (now === 'flying' || now === 'map') && (this.combat.hitAt !== hitBefore || this.warnings().missile);
-      if (busy || danger) this.accelerated = false;
+      if (busy || danger) this.timeRate = 1;
       if (danger) this.radio('TIME NORMAL');
     }
     this.coopOut(dt);
@@ -1509,7 +1510,7 @@ export class Game {
     if (this.mode === 'map') {
       d.clear3D();
       const mg = d.begin2D();
-      drawSectorMap(mg, this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
+      drawSectorMap(mg, this.world, h, this.insX, this.insZ, h.time, this.timeRate, [
         { ...this.mission.primary, done: this.primaryDone, name: 'PRI' },
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
@@ -1596,7 +1597,7 @@ export class Game {
       hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
       heightHold: this.heightHold ? this.heightHold.agl : null,
       masked: masked(this.combat, h),
-      fastTime: this.accelerated,
+      fastTime: this.timeRate,
       pullUp: terrainWarning(this.world, h),
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
       mate: this.crtMode === 'map' ? this.mapMate() : undefined,

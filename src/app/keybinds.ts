@@ -29,7 +29,7 @@ export const ACTIONS: Action[] = [
   { code: 'Digit1', label: 'PORT ENGINE', group: 'FLYING' },
   { code: 'Digit2', label: 'STARBOARD ENGINE', group: 'FLYING' },
   { code: 'Digit3', label: 'ROTOR', group: 'FLYING' },
-  { code: 'Equal', label: 'FAST TIME X2', group: 'FLYING' },
+  { code: 'Equal', label: 'FAST TIME X2/X4', group: 'FLYING' },
   { code: 'KeyQ', label: 'LOOK LEFT', group: 'VIEW' },
   { code: 'KeyR', label: 'LOOK AHEAD', group: 'VIEW' },
   { code: 'KeyE', label: 'LOOK RIGHT', group: 'VIEW' },

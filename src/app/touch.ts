@@ -61,8 +61,8 @@ export interface TouchExtras {
   wing?: boolean;
   /** Its order menu is open: the five orders are up as buttons. */
   wingMenu?: boolean;
-  /** Fast time is on (X2 lit) or off; null or left out for no X2 (co-op: one clock for both). */
-  fast?: boolean | null;
+  /** The clock's rate: 1 (X2 unlit), 2 or 4 (lit, X2 or X4); null or left out for no button (co-op: one clock for both). */
+  fast?: number | null;
   /** A night flight: NVG is up, lit while night vision is on. Left out by day. */
   nightVision?: boolean | null;
   /** The jammers that are on (their buttons lit). */
@@ -95,7 +95,8 @@ const leftInner = (row: number): Box => ({ x: 2 + COL + 2, y: 20 + row * (BH + G
  */
 function fastButton(x: TouchExtras): TouchButton[] {
   if (x.fast == null || x.wingMenu) return [];
-  return [{ id: 'fast', label: 'X2', code: 'Equal', box: { x: 204, y: 2, w: 24, h: 12 }, lit: x.fast }];
+  // each tap steps 1x, 2x, 4x and back; lit it shows the rate it runs at
+  return [{ id: 'fast', label: x.fast > 2 ? 'X4' : 'X2', code: 'Equal', box: { x: 204, y: 2, w: 24, h: 12 }, lit: x.fast > 1 }];
 }
 
 /**

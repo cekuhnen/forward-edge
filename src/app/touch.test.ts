@@ -119,19 +119,23 @@ describe('touch controls', () => {
     expect(t.down(1, 89 + 2 * 28 + 5, 6)).toBe('Digit3');
   });
 
-  it('X2 is fast time, lit while on, in flight and on the map, never in co-op', () => {
+  it('X2 is fast time, lit while on, X4 at 4x, in flight and on the map, never in co-op', () => {
     for (const mode of ['flight', 'map'] as const) {
-      const off = touchButtons(mode, { ...EXTRAS, fast: false }).find((b) => b.id === 'fast');
+      const off = touchButtons(mode, { ...EXTRAS, fast: 1 }).find((b) => b.id === 'fast');
       expect(off?.code).toBe('Equal');
       expect(off?.lit).toBe(false);
-      expect(touchButtons(mode, { ...EXTRAS, fast: true }).find((b) => b.id === 'fast')?.lit).toBe(true);
+      expect(off?.label).toBe('X2');
+      expect(touchButtons(mode, { ...EXTRAS, fast: 2 }).find((b) => b.id === 'fast')?.lit).toBe(true);
+      const four = touchButtons(mode, { ...EXTRAS, fast: 4 }).find((b) => b.id === 'fast');
+      expect(four?.lit).toBe(true);
+      expect(four?.label).toBe('X4');
       expect(touchButtons(mode, { ...EXTRAS, fast: null }).some((b) => b.id === 'fast')).toBe(false);
       // the wingman's orders take its place while they are up
-      expect(touchButtons(mode, { ...EXTRAS, fast: false, wing: true, wingMenu: true }).some((b) => b.id === 'fast')).toBe(false);
+      expect(touchButtons(mode, { ...EXTRAS, fast: 1, wing: true, wingMenu: true }).some((b) => b.id === 'fast')).toBe(false);
     }
     const t = new TouchControls();
     t.mode = 'flight';
-    t.extras = { ...EXTRAS, fast: false };
+    t.extras = { ...EXTRAS, fast: 1 };
     expect(t.down(1, 214, 8)).toBe('Equal');
   });
 
@@ -168,7 +172,7 @@ describe('touch controls', () => {
   });
 
   it('keeps buttons apart and clear of the thumb pad corners', () => {
-    const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: false, nightVision: true };
+    const all = { yLabel: 'START', lase: true, scout: true, wing: true, fast: 1, nightVision: true };
     for (const extras of [{ ...all, wingMenu: true }, { ...all, wingMenu: false }]) {
       const bs = touchButtons('flight', extras);
       const overlap = (a: typeof bs[0]['box'], b: typeof bs[0]['box']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
