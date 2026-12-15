@@ -137,6 +137,11 @@ export interface AirState {
   raidX?: number;
   raidZ?: number;
   raidOut?: number;
+  /** A raider's waypoints still to fly before the base, its speed on them (m/s), seconds still to wait on the ground, and whether it presses on to the base when it sees you. */
+  raidRoute?: [number, number][];
+  raidSpeed?: number;
+  raidHold?: number;
+  raidPress?: boolean;
   /** Scrambled (scramble.ts): the grid it searches, when it stops looking there (set on arriving), and whether it has flown its one search. */
   searchX?: number;
   searchZ?: number;

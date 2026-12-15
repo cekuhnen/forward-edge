@@ -412,6 +412,10 @@ export interface MapAir {
   z: number;
   heading: number;
   kind: 'hind' | 'hip';
+  /** A report, not where it is now (the raid, raid.ts): how many it stands for, seconds old, and older ones fade. */
+  n?: number;
+  age?: number;
+  fade?: number;
 }
 
 /** The helicopters among `ids` still flying or on the ground, for the map. Ordinary Hinds are never passed in: HQ doesn't know where they are. */
@@ -427,22 +431,28 @@ const AIR_MERGE = 10;
 
 /** HQ's enemy helicopters: the sprite in the enemy's gold over a dark shadow, its type under it; a pair flying together as one, "2 HIPS". */
 export function drawEnemyAir(g: Gfx, v: MapView, air: MapAir[], clock: number, labels?: MapLabels) {
-  const marks: { x: number; y: number; heading: number; kind: MapAir['kind']; n: number }[] = [];
+  const marks: { x: number; y: number; heading: number; kind: MapAir['kind']; n: number; age?: number; fade: number }[] = [];
   for (const a of air) {
     const [x, y] = toScreen(v, a.x, a.z);
-    const near = marks.find((m) => m.kind === a.kind && Math.hypot(m.x - x, m.y - y) < AIR_MERGE);
+    // reports stand alone: each is where they were at its time
+    const near = a.age === undefined ? marks.find((m) => m.age === undefined && m.kind === a.kind && Math.hypot(m.x - x, m.y - y) < AIR_MERGE) : undefined;
     if (near) {
       near.x = (near.x * near.n + x) / (near.n + 1);
       near.y = (near.y * near.n + y) / (near.n + 1);
       near.n++;
-    } else marks.push({ x, y, heading: a.heading, kind: a.kind, n: 1 });
+    } else marks.push({ x, y, heading: a.heading, kind: a.kind, n: a.n ?? 1, age: a.age, fade: a.fade ?? 1 });
   }
   for (const m of marks) {
     const len = m.kind === 'hip' ? 10 : 9;
+    g.ctx.globalAlpha = m.fade;
     drawHeliSprite(g, m.x + 0.6, m.y + 0.6, m.heading, PAL.black, len, clock);
     drawHeliSprite(g, m.x, m.y, m.heading, TROOP_GOLD, len, clock);
+    g.ctx.globalAlpha = 1;
+    // older reports keep their sprite only: one label, on the latest
+    if (m.fade < 1) continue;
     const name = m.kind === 'hip' ? 'HIP' : 'HIND';
-    pointLabel(g, labels, m.n > 1 ? `${m.n} ${name}S` : name, m.x, m.y, 5, TROOP_GOLD, LABEL_AIR);
+    const text = `${m.n > 1 ? `${m.n} ${name}S` : name}${m.age !== undefined ? ` ${Math.floor(m.age)}S` : ''}`;
+    pointLabel(g, labels, text, m.x, m.y, 5, TROOP_GOLD, LABEL_AIR);
   }
 }
 

@@ -35,6 +35,8 @@ export const HELP_COST = { lase: 50, scoutLaunch: 100, scoutMove: 50, wingman: 2
 export const UNSEEN_BONUS = 400;
 /** A Hind raid on one of our bases beaten before the base fell (raid.ts, PLAN.md 18.1). */
 export const QUICK_BONUS = 300;
+/** The Hind raid beaten before either raider reached the base (raid.ts, PLAN.md 18.1 rework). */
+export const CLEAN_BONUS = 200;
 /** Share of the target value the wingman's kills give you. */
 export const WING_SHARE = 0.5;
 
@@ -99,6 +101,8 @@ export interface Outcome {
   unseen?: boolean;
   /** A Hind raid on one of our bases beaten (raid.ts): the QUICK REACTION bonus. */
   quick?: boolean;
+  /** The raid intercepted before it reached the base: CLEAN INTERCEPT on top. */
+  clean?: boolean;
 }
 
 export interface Score {
@@ -123,7 +127,7 @@ export function timeFactor(seconds: number): number {
 }
 
 export function scoreMission(o: Outcome): Score {
-  const bonus = (o.primary && o.unseen ? UNSEEN_BONUS : 0) + (o.quick ? QUICK_BONUS : 0);
+  const bonus = (o.primary && o.unseen ? UNSEEN_BONUS : 0) + (o.quick ? QUICK_BONUS : 0) + (o.quick && o.clean ? CLEAN_BONUS : 0);
   const objectives = (o.primary ? 1000 : 0) + (o.secondary ? 600 : 0) + bonus;
   const help = o.help ? helpCost(o.help) : 0;
   const wing = Math.round([...(o.wingKills ?? []), ...(o.artyKills ?? [])].reduce((s, k) => s + TARGET_VALUE[k], 0) * WING_SHARE);

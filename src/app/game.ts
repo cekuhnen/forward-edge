@@ -14,7 +14,7 @@ import {
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
 import { createWingman, orderWing, ORDER_NAMES, WING_CALLSIGN, WING_ORDERS } from '../sim/wingman';
-import { QUICK_BONUS, UNSEEN_BONUS, type HelpUsed } from '../sim/scoring';
+import { CLEAN_BONUS, QUICK_BONUS, UNSEEN_BONUS, type HelpUsed } from '../sim/scoring';
 import { chat, createChat, flush, type ChatEvent, type ChatState } from '../sim/chatter';
 import { canSpeak, hush, speak } from './voice';
 import { actionFor, withKeys } from './keybinds';
@@ -47,9 +47,9 @@ import {
   type Clearance,
 } from '../sim/bases';
 import { enemyTurn, HOT_REARM_MINUTES, sightingsOf } from '../sim/onpad';
-import { baseOut, createRaid, raidPass, stepRaid, type Raid } from '../sim/raid';
+import { baseOut, createRaid, raidPass, raidReports, stepRaid, type Raid } from '../sim/raid';
 import { createDigIn, digInPass, stepDigIn, type DigIn } from '../sim/digin';
-import { flashKind, type FlashNews } from '../sim/flash';
+import { flashKind, type FlashKind, type FlashNews } from '../sim/flash';
 import { orbatAfter, type Orbat } from '../sim/orbat';
 import { enemySide } from '../sim/war';
 import { flightStyle, type FlightStyle } from '../sim/learn';
@@ -133,6 +133,8 @@ export interface FlightReport {
   unseen: boolean;
   /** Flash traffic beaten: a Hind raid on one of our bases (raid.ts) or a column stopped (digin.ts): a bonus. */
   quick: boolean;
+  /** The raid beaten before either Hind reached the base (raid.ts): a bonus on top. */
+  clean: boolean;
   /** Where a column dug in (digin.ts): the war makes that zone stronger for the enemy. */
   dugIn: XZ[];
   /** Our troops (troops.ts): each zone's change in our strength, and a line on how they did. */
@@ -359,7 +361,8 @@ export class Game {
   /** Enemy helicopters HQ reports while their flash traffic is on: the raid's Hinds, the Hips and their escort. */
   private reportedAir(): number[] {
     return [
-      ...(this.raid?.state === 'on' ? this.raid.ids : []),
+      // the raid's Hinds as they are only once you have had them in sight: before that, HQ's reports (raidReports)
+      ...(this.raid?.state === 'on' && this.raid.contact ? this.raid.ids : []),
       ...(this.airmobile?.state === 'on' ? [...this.airmobile.hips.map((f) => f.id), this.airmobile.escort] : []),
       ...(this.supply?.state === 'on' && this.supply.carrier === 'hips' ? this.supply.ids : []),
     ];
@@ -409,6 +412,7 @@ export class Game {
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
       quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten',
+      clean: !!this.raid?.clean,
       // a dug-in column, and an air assault's troops on the ground: a stronger enemy where they are
       dugIn: [...(this.digIn?.state === 'dug' ? [this.digIn.at] : []), ...(this.airmobile?.state === 'landed' ? [this.airmobile.lz] : [])],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
@@ -475,13 +479,16 @@ export class Game {
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
     this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella, this.mission.ground ?? null);
-    const flash = flashKind(this.mission.seed, !!this.world.war);
+    // ?flash=raid (or digin, search, ...) forces that flash traffic, due 20 s after lift-off: for testing
+    const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('flash') as FlashKind | null : null;
+    const flash = forced ?? flashKind(this.mission.seed, !!this.world.war);
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
     this.search = createSearch(this.mission.seed, flash === 'search');
     this.contact = createContact(this.mission.seed, flash === 'contact');
     this.airmobile = createAirmobile(this.mission.seed, flash === 'airmobile');
     this.supply = createSupply(this.mission.seed, flash === 'supply');
+    if (forced) for (const t of [this.raid, this.digIn, this.search, this.contact, this.airmobile, this.supply]) t.dueAir = t.retryAir = 20;
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -1475,6 +1482,8 @@ export class Game {
     const team = this.combat.team;
     if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
     if (this.raid?.state === 'beaten') lines.push(`{blue:You beat the Hind raid on ${this.raid.name}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (this.raid?.clean) lines.push(`{blue:Neither Hind got near ${this.raid.name}: CLEAN INTERCEPT bonus +${CLEAN_BONUS}.}`);
+    if (this.raid?.state === 'held') lines.push(`{ink:${this.raid.name}'s Vulcan brought the raiders down.}`);
     if (this.raid?.state === 'lost') lines.push(`{red:The Hind raid put ${this.raid.name} out of action.}`);
     const d = this.digIn;
     // "on HILL 412", "at KRANZBACH"
@@ -1531,7 +1540,7 @@ export class Game {
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
       ], troopsFrom(this.combat.units), this.mapTeam(), this.combat.wing ? {
         x: this.combat.wing.x, z: this.combat.wing.z, heading: this.combat.wing.heading, lost: this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck',
-      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), airFrom(this.combat.units, this.reportedAir()), liveFixes(this.combat), this.mapArty(), { hits: this.hits, open: () => this.openOrders(), key: this.input.padActive ? 'UP' : 'ENTER' });
+      } : this.mapMate(), { msg: this.message, age: h.time - this.messageAt }, this.mateShots(), this.ownShots(), this.mission.ground?.column?.route, searchCircle(this.search), [...airFrom(this.combat.units, this.reportedAir()), ...raidReports(this.raid)], liveFixes(this.combat), this.mapArty(), { hits: this.hits, open: () => this.openOrders(), key: this.input.padActive ? 'UP' : 'ENTER' });
       if (this.input.touchActive) {
         // the wingman's buttons follow its menu here too
         this.input.touch.extras = this.touchExtras();

@@ -556,6 +556,11 @@ function antiAir(c: Combat, world: World, ours: Unit[], hinds: Unit[], back: Set
   }
 }
 
+/** A burst from one of our guns (a base's Vulcan, raid.ts) at a Hind: the tracer flies the ground fight's way. */
+export function ourAirShot(c: Combat, s: Unit, u: Unit, hit: boolean, harm: number, speed: number) {
+  airShot(c, s, u, hit, harm, speed, false);
+}
+
 /** A round or a Stinger from one of ours at a Hind: it flies to where the Hind is, a little off if it misses. */
 function airShot(c: Combat, s: Unit, u: Unit, hit: boolean, harm: number, speed: number, stinger: boolean) {
   const t = c.troops;

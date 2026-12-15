@@ -54,7 +54,7 @@ import { lineOfSight, unitCentre } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutHit, scoutPos } from './scout';
 import { hindFindsTeam, say, teamBurst, teamHuntable, teamRockets } from './team';
 import { armoured, hindTroopTarget, troopBurst, troopMissile, troopRockets } from './troops';
-import { raidHeading } from './raid';
+import { PRESS_DEFEND, raidHeading, raidSpeed } from './raid';
 import { HIND_SEES_WING, hurtWing, WING_CALLSIGN, wingBurst, wingFlying, wingPos } from './wingman';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
@@ -1078,7 +1078,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   if ((covered || groundDone) && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
     a.modeTime = 0;
-  } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid' || a.mode === 'search') && seen && !covered) {
+  } else if ((a.mode === 'wait' || a.mode === 'return' || a.mode === 'raid' || a.mode === 'search') && seen && !covered && !(a.mode === 'raid' && a.raidPress && preyDist > PRESS_DEFEND)) {
     if (a.mode === 'wait' && !other) {
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
@@ -1116,8 +1116,11 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
       wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
     }
+  } else if (a.mode === 'raid' && (a.raidHold ?? 0) > 0) {
+    // a raider waiting on the ground to lift off on time
+    a.raidHold = Math.max(0, a.raidHold! - dt);
   } else if (a.mode !== 'wait') {
-    speed = a.mode === 'attack' && tank && preyDist < HIND_ATGM_STANDOFF ? 0 : HIND_SPEED;
+    speed = a.mode === 'attack' && tank && preyDist < HIND_ATGM_STANDOFF ? 0 : a.mode === 'raid' ? raidSpeed(u) ?? HIND_SPEED : HIND_SPEED;
     if (a.mode === 'attack' || a.mode === 'return' || a.mode === 'raid') {
       const lead = add(prey, [preyV[0], 0, preyV[2]], preyDist / 400);
       const want = a.mode === 'raid' ? raidHeading(u, dt) : a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));

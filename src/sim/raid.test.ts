@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
+import { createCombat, killUnit, stepCombat, type Combat, type CombatInput } from './combat';
 import { createFlyingHeli, type Heli } from './flight';
 import { scoreMission } from './scoring';
 import { lossValue } from './front';
 import { FLASH_CHANCE, FLASH_DUE, FLASH_DUE_SPREAD, FLASH_GIVE_UP, FLASH_QUIET, flashKind, flashTimer } from './flash';
-import { createRaid, raidBase, raidClock, raidPass, RAID_MAX, RAID_MIN, RAID_REACH, routeClear, stepRaid, type Raid } from './raid';
+import { arrivalClock, ARRIVE_MAX, ARRIVE_MIN, createRaid, meetPoint, raidBase, raidClock, raidEta, raidPass, raidReports, RAID_HOLD, RAID_MAX, RAID_MIN, RAID_REACH, REPORT_GAP, routeClear, stepRaid, VULCAN_REACH, type Raid } from './raid';
 import { setRegion } from './region';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES } from './units';
@@ -142,7 +142,7 @@ describe('flash traffic: the Hind raid', () => {
     expect(r.state).toBe('dropped');
   });
 
-  it('sends two Hinds at the base, sets the INS and tells you on the radio', () => {
+  it('launches two Hinds far out on the enemy side, timed to arrive on the clock, and sets the INS where you can meet them', () => {
     const [[b, i]] = forward();
     const { c, h } = setup(i);
     const before = c.units.length;
@@ -150,19 +150,35 @@ describe('flash traffic: the Hind raid', () => {
     const n = start(r, c, h);
     expect(r.base).toBe(i);
     expect(c.units.length).toBe(before + 2);
-    expect(n.ins).toEqual([b.x, b.z]);
-    expect(n.radio[0]).toMatch(/^HQ: FLASH\. 2 HINDS INBOUND TO [A-Z]+\. \d+ O'CLOCK 4 KM\. INS SET$/);
+    expect(n.radio[0]).toMatch(/^HQ: FLASH\. 2 HINDS INBOUND TO [A-Z]+\. ETA \d+ MINUTES?\. INS SET$/);
+    expect(r.clock).toBeCloseTo(arrivalClock(4000));
+    expect(arrivalClock(100)).toBe(ARRIVE_MIN);
+    expect(arrivalClock(90000)).toBe(ARRIVE_MAX);
     for (const id of r.ids) {
       const u = c.units[id];
       expect(u.kind).toBe('hind');
       expect(u.air!.mode).toBe('raid');
-      expect(Math.hypot(u.x - b.x, u.z - b.z)).toBeGreaterThan(3000);
+      expect(u.air!.raidRoute!.length).toBe(1);
+      // far out, and from the north
+      expect(Math.hypot(u.x - b.x, u.z - b.z)).toBeGreaterThan(6000);
+      expect(u.z).toBeLessThan(b.z);
       expect(c.groups[u.group].label).toBe('HIND RAID');
     }
-    expect(r.clock).toBeCloseTo(raidClock(4000));
+    // their arrival: the clock, give or take the second one's spacing
+    expect(raidEta(r, c, world)).toBeGreaterThan(r.clock - 10);
+    expect(raidEta(r, c, world)).toBeLessThan(r.clock + 10);
+    // the INS: on their way in, north of the base, a point you reach before them
+    const [mx, mz] = n.ins as [number, number];
+    expect(mz).toBeLessThan(b.z - 300);
+    expect(meetPoint(r, c, world, h)).toEqual([mx, mz]);
+    // from right by the base you can't get out to them: the base itself
+    const late = createFlyingHeli(b.x, b.z + 60000, 0, 40);
+    expect(meetPoint(r, c, world, late)).toEqual([b.x, b.z]);
+    // HQ's first report is on the map
+    expect(raidReports(r)).toHaveLength(1);
   });
 
-  it('flies in and wears the base down only while the raiders are over it', () => {
+  it('flies the route in, arrives about when the clock runs out, and wears the base down only while over it', () => {
     const [[b, i]] = forward();
     const { c, h } = setup(i);
     // you, far off and low behind the home base: out of their sight
@@ -170,20 +186,93 @@ describe('flash traffic: the Hind raid', () => {
     const r = due();
     start(r, c, h);
     const idle: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
-    let t = 0;
-    while (t < 90) {
-      stepCombat(c, far, world, idle, STEP);
-      stepRaid(r, c, world, far, 1, STEP);
-      t += STEP;
+    const dt = 1 / 15;
+    let t = 0, arrived = -1;
+    const radio: string[] = [];
+    while (t < r.clock + 60) {
+      stepCombat(c, far, world, idle, dt);
+      radio.push(...stepRaid(r, c, world, far, 1, dt).radio);
+      t += dt;
+      if (arrived < 0 && r.ids.some((id) => Math.hypot(c.units[id].x - b.x, c.units[id].z - b.z) < RAID_REACH)) arrived = t;
+      // keep the Vulcan from settling it: this is about the flight in
+      for (const id of r.ids) c.units[id].hp = 8;
     }
-    const near = r.ids.filter((id) => Math.hypot(c.units[id].x - b.x, c.units[id].z - b.z) < RAID_REACH);
-    expect(near.length).toBe(2);
+    // RAID_REACH is 2 km short of the base: half a minute early at most
+    expect(arrived).toBeGreaterThan(r.clock - 60);
+    expect(arrived).toBeLessThan(r.clock + 20);
+    expect(r.reached).toBe(true);
+    expect(radio.some((l) => l.endsWith('HINDS ON US'))).toBe(true);
+    // HQ reported on the way in, about every 45 s
+    const reports = radio.filter((l) => l.startsWith('HQ: HINDS'));
+    expect(reports.length).toBeGreaterThanOrEqual(Math.floor(arrived / REPORT_GAP) - 1);
     expect(r.strength).toBeLessThan(100);
     // away from the base, no harm
     const s = r.strength;
     for (const id of r.ids) c.units[id].x += 50000;
     stepRaid(r, c, world, far, 1, 1);
     expect(r.strength).toBe(s);
+  });
+
+  it('reports where they are until you have them in sight; then the map shows them as they are', () => {
+    const [, i] = forward()[0];
+    const { c, h } = setup(i);
+    const r = due();
+    start(r, c, h);
+    const lead = c.units[r.ids[0]];
+    lead.air!.raidHold = 0;
+    lead.x += 300;
+    let line = '';
+    for (let t = 0; t <= REPORT_GAP + 1; t += 0.5) line = stepRaid(r, c, world, h, 1, 0.5).radio.find((l) => l.startsWith('HQ:')) ?? line;
+    expect(line).toMatch(/^HQ: HINDS (ON THE GROUND AT GRID \d\d-\d\d|GRID \d\d-\d\d, HEADING \d{3}), \d+ MINUTES? FROM [A-Z]+$|^HQ: HINDS ON THE GROUND AT GRID \d\d-\d\d\. \d+ MINUTES? FROM [A-Z]+$/);
+    const latest = r.reports.at(-1)!;
+    expect(Math.hypot(latest.x - lead.x, latest.z - lead.z)).toBeLessThan(500);
+    const map = raidReports(r);
+    expect(map).toHaveLength(2);
+    expect(map[1].fade).toBe(1);
+    expect(map[0].fade).toBeLessThan(1);
+    // in sight, close enough: no more reports, nothing from HQ on the map
+    c.los[lead.id] = true;
+    lead.x = h.x;
+    lead.z = h.z - 3000;
+    stepRaid(r, c, world, h, 1, 0.5);
+    expect(r.contact).toBe(true);
+    expect(raidReports(r)).toEqual([]);
+    let more = 0;
+    for (let t = 0; t < REPORT_GAP * 2; t += 0.5) more += stepRaid(r, c, world, h, 1, 0.5).radio.filter((l) => l.startsWith('HQ:')).length;
+    expect(more).toBe(0);
+  });
+
+  it('splits when one turns on you: the other presses on to the base', () => {
+    const [, i] = forward()[0];
+    const { c, h } = setup(i);
+    const r = due();
+    start(r, c, h);
+    c.units[r.ids[0]].air!.mode = 'attack';
+    stepRaid(r, c, world, h, 1, STEP);
+    expect(c.units[r.ids[1]].air!.raidPress).toBe(true);
+    expect(c.units[r.ids[0]].air!.raidPress).toBeFalsy();
+  });
+
+  it('the base Vulcan fires on a raider in its reach; downed by it alone, the base held, no bonus', () => {
+    const [[b, i]] = forward();
+    const { c, h } = setup(i);
+    const r = due();
+    start(r, c, h);
+    const gun = c.units.find((u) => u.base === i)!;
+    const u = c.units[r.ids[0]];
+    u.x = gun.x + VULCAN_REACH / 2;
+    u.z = gun.z;
+    u.y = gun.y + 40;
+    c.troops.shots = [];
+    stepRaid(r, c, world, h, 1, STEP);
+    expect(c.troops.shots.length).toBe(1);
+    expect(c.troops.shots[0].ours).toBe(true);
+    for (const id of r.ids) killUnit(c, c.units[id], 'troops');
+    const n = stepRaid(r, c, world, h, 1, STEP);
+    expect(r.state).toBe('held');
+    expect(r.clean).toBe(false);
+    expect(n.ins).toBe('restore');
+    expect(Math.hypot(b.x - gun.x, b.z - gun.z)).toBeLessThan(500);
   });
 
   it('is beaten when both raiders are down', () => {
@@ -194,8 +283,20 @@ describe('flash traffic: the Hind raid', () => {
     for (const id of r.ids) c.units[id].alive = false;
     const n = stepRaid(r, c, world, h, 1, STEP);
     expect(r.state).toBe('beaten');
+    // neither got near the base: a clean intercept too
+    expect(r.clean).toBe(true);
+    expect(n.radio[0]).toContain('WE NEVER SAW THEM');
     expect(n.ins).toBe('restore');
     expect(scoreMission({ primary: true, secondary: false, kills: [], elapsed: 60, ending: 'base', risk: 1, quick: true }).bonus).toBe(300);
+    expect(scoreMission({ primary: true, secondary: false, kills: [], elapsed: 60, ending: 'base', risk: 1, quick: true, clean: true }).bonus).toBe(500);
+    // over the base first: beaten, but not clean
+    const late = due();
+    start(late, c, h);
+    late.reached = true;
+    for (const id of late.ids) c.units[id].alive = false;
+    stepRaid(late, c, world, h, 1, STEP);
+    expect(late.state).toBe('beaten');
+    expect(late.clean).toBe(false);
   });
 
   it('loses the base at 0: the Vulcan goes, not as your friendly fire, and the raiders go home', () => {
@@ -217,7 +318,7 @@ describe('flash traffic: the Hind raid', () => {
     }
     expect(r.state).toBe('lost');
     // one raider left takes twice the time
-    expect(t).toBeGreaterThan(1.5 * (r.clock - 45));
+    expect(t).toBeGreaterThan(1.5 * RAID_HOLD);
     expect(lostLine).toContain('NO FUEL OR AMMO');
     expect(c.units.find((v) => v.base === i)!.alive).toBe(false);
     expect(c.friendlyKills).toBe(0);
@@ -231,8 +332,15 @@ describe('flash traffic: the Hind raid', () => {
     const { c, h } = setup(i);
     const r = due();
     start(r, c, h);
+    const [[b]] = forward();
+    const d0 = Math.hypot(c.units[r.ids[0]].x - b.x, c.units[r.ids[0]].z - b.z);
+    const eta = raidEta(r, c, world);
     raidPass(r, c, world, 60);
     expect(r.state).toBe('on');
+    expect(r.strength).toBe(100);
+    expect(raidEta(r, c, world)).toBeCloseTo(eta - 60, 0);
+    // still holding, or on its way in
+    expect(Math.hypot(c.units[r.ids[0]].x - b.x, c.units[r.ids[0]].z - b.z)).toBeLessThanOrEqual(d0);
     raidPass(r, c, world, 20 * 60);
     expect(r.state).toBe('lost');
   });
