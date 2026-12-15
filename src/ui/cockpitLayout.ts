@@ -122,6 +122,16 @@ export const CLASSIC_PICKS: { code: string; label: string; box: Rect }[] = [
   ['Slash', 'AHEAD'], ['Comma', 'L-R'], ['BracketLeft', 'ENEMY'], ['BracketRight', 'OURS'],
 ].map(([code, label], i) => ({ code, label, box: { x: 286, y: 128.5 + i * 7, w: 25, h: 6 } }));
 
+export type PickButton = (typeof CLASSIC_PICKS)[number];
+
+/**
+ * Kiowa panel: the same four buttons along the front of the glare shield, two each side of the
+ * damage lamps, each as wide as its name.
+ */
+export const KIOWA_PICKS: PickButton[] = ([
+  ['Slash', 'AHEAD', 53, 23], ['Comma', 'L-R', 78, 14], ['BracketLeft', 'ENEMY', 227, 23], ['BracketRight', 'OURS', 252, 18],
+] as const).map(([code, label, x, w]) => ({ code, label, box: { x, y: 117.5, w, h: 6 } }));
+
 /**
  * Where the window ends and the panel starts, at a given x: the modern coaming is level; the
  * Classic panel's top is lower in the middle and steps up to its shoulders at the sides.

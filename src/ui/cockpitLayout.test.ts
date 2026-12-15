@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BARS, CLASSIC_PICKS, CLOCK_BOX, COAMING, NAV_BOX, setCockpitStyle, THREAT_BOX, windowBottom, type Rect } from './cockpitLayout';
+import { BARS, CLASSIC_PICKS, CLOCK_BOX, COAMING, DAMAGE_STRIP, KIOWA_PICKS, NAV_BOX, setCockpitStyle, THREAT_BOX, windowBottom, type Rect } from './cockpitLayout';
 import { textWidth } from './font';
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -30,5 +30,20 @@ describe('the Classic panel\'s target pick buttons', () => {
       expect(textWidth(p.label, 'small')).toBeLessThan(p.box.w - 2);
     }
     expect(CLASSIC_PICKS.map((p) => p.code)).toEqual(['Slash', 'Comma', 'BracketLeft', 'BracketRight']);
+  });
+});
+
+describe('the Kiowa\'s target pick buttons', () => {
+  it('sit on the glare shield either side of the damage lamps, apart, each label inside its button', () => {
+    for (const p of KIOWA_PICKS) {
+      expect(p.box.y).toBeGreaterThanOrEqual(COAMING.y);
+      expect(p.box.y + p.box.h).toBeLessThanOrEqual(COAMING.y + COAMING.lip);
+      expect(p.box.x).toBeGreaterThanOrEqual(COAMING.inner);
+      expect(p.box.x + p.box.w).toBeLessThanOrEqual(320 - COAMING.inner);
+      expect(overlap(p.box, { x: DAMAGE_STRIP.x - 1, y: DAMAGE_STRIP.y - 1, w: DAMAGE_STRIP.w + 2, h: DAMAGE_STRIP.h + 2 }), p.label).toBe(false);
+      for (const q of KIOWA_PICKS) if (q !== p) expect(overlap(p.box, q.box)).toBe(false);
+      expect(textWidth(p.label, 'small')).toBeLessThan(p.box.w - 2);
+    }
+    expect(KIOWA_PICKS.map((p) => p.code)).toEqual(CLASSIC_PICKS.map((p) => p.code));
   });
 });

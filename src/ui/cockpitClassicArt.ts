@@ -5,7 +5,7 @@
 // draws into the same slots as the modern panel; cockpitLayout.ts moves the boxes for it.
 // The side views are in cockpitClassicSideArt.ts.
 
-import { AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLASSIC_PICKS, CLOCK_BOX, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, STORES, THREAT, THREAT_BOX, VSI, type Dial, type Rect } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLASSIC_PICKS, CLOCK_BOX, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, STORES, THREAT, THREAT_BOX, VSI, type Dial, type PickButton, type Rect } from './cockpitLayout';
 import { ellipse, fillPath, label, ticks } from './cockpitArt';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 
@@ -227,7 +227,7 @@ function paintBoxes(g: Gfx) {
 }
 
 /** A push-button's unlit face: a dark cap, lit along its top edge, its name in grey. */
-export function pickButton(g: Gfx, b: (typeof CLASSIC_PICKS)[number]) {
+export function pickButton(g: Gfx, b: PickButton) {
   const { x, y, w, h } = b.box;
   g.bevel(x, y, w, h, CL.well, CL.panelHi, CL.panelLo, true);
   g.text(b.label, x + w / 2, y + 0.5, CL.label, 'small', 'center');
