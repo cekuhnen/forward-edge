@@ -88,6 +88,11 @@ const left = (row: number, h = BH): Box => ({ x: 2, y: 20 + row * (BH + GAP), w:
 const right = (row: number, h = BH): Box => ({ x: 320 - 2 - COL, y: 20 + row * (BH + GAP), w: COL, h });
 /** A narrower second column beside the left one, between the canopy pillar and the HUD's airspeed box. */
 const leftInner = (row: number): Box => ({ x: 2 + COL + 2, y: 20 + row * (BH + GAP), w: 28, h: BH });
+/**
+ * The target picks, two by two left of WEAPON and TARGET: up in the window's top corner, clear of
+ * the HUD's climb scale and altitude box below them.
+ */
+const pick = (col: 0 | 1, row: number): Box => ({ x: 320 - 2 - COL - 2 - (2 - col) * 30, y: 20 + row * (BH + GAP), w: 28, h: BH });
 
 /**
  * X2, fast time, on the top row left of the look buttons (flight and map). The wingman's orders
@@ -139,6 +144,11 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'radarJam', label: 'RDR JAM', code: 'Digit8', box: left(5), lit: !!x.radarJam },
     { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
     { id: 'target', label: 'TARGET', code: 'Tab', box: right(1), long: 'KeyB' },
+    // as the keyboard's / , [ ]: nearest the crosshair, left to right, the enemy only, our own only
+    { id: 'pickAhead', label: 'AHEAD', code: 'Slash', box: pick(0, 0) },
+    { id: 'pickFront', label: 'L-R', code: 'Comma', box: pick(1, 0) },
+    { id: 'pickEnemy', label: 'ENEMY', code: 'BracketLeft', box: pick(0, 1) },
+    { id: 'pickFriend', label: 'OURS', code: 'BracketRight', box: pick(1, 1) },
     { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
     { id: 'fire', label: 'FIRE', code: 'Space', box: right(3, 2 * BH + GAP + 6), hold: true },
     ...helperButtons(x),

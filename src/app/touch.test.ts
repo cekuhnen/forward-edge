@@ -46,6 +46,18 @@ describe('touch controls', () => {
     expect(t.up(2)).toBeNull(); // no Tab after the hold
   });
 
+  it('the target picks send the keyboard\'s / , [ ], in flight only', () => {
+    const t = flying();
+    const codes = ['pickAhead', 'pickFront', 'pickEnemy', 'pickFriend'].map((id) => {
+      const b = t.buttons().find((b) => b.id === id)!;
+      const code = t.down(1, ...centre(b.box));
+      t.up(1);
+      return code;
+    });
+    expect(codes).toEqual(['Slash', 'Comma', 'BracketLeft', 'BracketRight']);
+    expect(touchButtons('map', EXTRAS).some((b) => b.id.startsWith('pick'))).toBe(false);
+  });
+
   it('the right pad is the cyclic, centred where the thumb lands, and springs back', () => {
     const t = flying();
     const [x, y] = centre(PAD_ZONES.right);
