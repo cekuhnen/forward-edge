@@ -6,7 +6,8 @@
 import type { Owner, WarMap } from '../sim/war';
 import type { XZ } from '../sim/terrain';
 import type { Gfx } from './gfx';
-import { toScreen, toWorld, type MapView } from './mapdraw';
+import { drawTroopSymbol, toScreen, toWorld, type MapView } from './mapdraw';
+import { zonePieces, type ZonePiece } from './zonepieces';
 
 const TINT: Record<Owner, [number, number, number]> = { us: [48, 96, 255], enemy: [255, 40, 40], contested: [140, 140, 140] };
 const ALPHA = 0.26;
@@ -78,7 +79,27 @@ function frontEdges(map: WarMap): [XZ, XZ][] {
   return out;
 }
 
-export function drawZones(g: Gfx, v: MapView, map: WarMap) {
+/** Piece colours: ours, theirs, and theirs not seen. */
+const PIECE: Record<'us' | 'enemy' | 'faded', string> = { us: '#8cc4ff', enemy: '#ff6a5a', faded: '#b8b0a8' };
+/** Pixels between pieces. */
+const PIECE_GAP = 7;
+
+/** Strength as troop symbols scattered in each zone (zonepieces.ts), dark-edged so they show on any ground. */
+function drawPieces(g: Gfx, v: MapView, pieces: ZonePiece[]) {
+  for (const p of pieces) {
+    const [x, y] = toScreen(v, p.x, p.z);
+    const colour = p.faded ? PIECE.faded : PIECE[p.side];
+    drawTroopSymbol(g, p.sym, x + 0.6, y + 0.6, 'rgba(0,0,0,0.75)');
+    drawTroopSymbol(g, p.sym, x, y, colour);
+  }
+}
+
+export interface ZoneDrawOptions {
+  /** Draw the strength as pieces; on a map this narrow or less, one piece per 2. */
+  pieces?: boolean;
+}
+
+export function drawZones(g: Gfx, v: MapView, map: WarMap, o: ZoneDrawOptions = {}) {
   const ctx = g.ctx;
   ctx.save();
   ctx.beginPath();
@@ -121,5 +142,6 @@ export function drawZones(g: Gfx, v: MapView, map: WarMap) {
     }
     ctx.stroke();
   }
+  if (o.pieces) drawPieces(g, v, zonePieces(map, { gap: PIECE_GAP * v.scale, per: v.w < 120 ? 2 : 1 }));
   ctx.restore();
 }

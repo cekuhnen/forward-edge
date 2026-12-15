@@ -186,7 +186,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   g.rect(0, 0, W, H, PAL.black);
   drawTerrainMap(g, p.world, v, PAL.grass, true);
   // the war's zones over the ground (war.ts), under the grid
-  if (p.world.war) drawZones(g, v, p.world.war);
+  if (p.world.war) drawZones(g, v, p.world.war, { pieces: true });
   // thin cell lines
   for (let i = 1; i < 12; i++) {
     const [gx] = toScreen(v, -HALF + i * CELL, 0);

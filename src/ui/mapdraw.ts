@@ -351,12 +351,12 @@ export interface MapTroop {
 export const TROOP_GOLD = '#f6c83c';
 export const TROOP_BLUE = '#6cb8ff';
 
-const SYMBOL_OF: Partial<Record<UnitKind, TroopSymbol>> = {
+export const SYMBOL_OF: Partial<Record<UnitKind, TroopSymbol>> = {
   infantry: 'infantry', tank: 'armor', bmp: 'armor', btr: 'armor', bunker: 'bunker',
   zsu: 'aa', s60: 'aa', vulcan: 'aa', sa9: 'sam', truck: 'supply',
   m1: 'armor', m551: 'armor', m2: 'armor', m113: 'armor', hmmwv: 'armor', gi: 'infantry', m35: 'supply', m109: 'guns',
 };
-const ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'guns', 'bunker', 'supply'];
+export const SYMBOL_ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'guns', 'bunker', 'supply'];
 
 /**
  * One map mark per enemy group, at the middle of its surviving ground units, showing each
@@ -382,7 +382,7 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
     out.push({
       x: list.reduce((a, u) => a + u.x, 0) / list.length,
       z: list.reduce((a, u) => a + u.z, 0) / list.length,
-      symbols: ORDER.filter((k) => have.has(k)),
+      symbols: SYMBOL_ORDER.filter((k) => have.has(k)),
       friendly: !list[0].enemy,
     });
   }

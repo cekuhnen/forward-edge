@@ -1,5 +1,5 @@
 // The war map (PLAN.md 17.5): the sector's zones at a glance, for the war turn and the choice of
-// missions. Who holds each zone (zonemap.ts), its strength in figures, the bases, arrows for the
+// missions. Who holds each zone (zonemap.ts), its strength as pieces (figures on the zones named), the bases, arrows for the
 // attacks and numbered marks for the missions offered.
 
 import { PAL } from '../render/palette';
@@ -54,7 +54,7 @@ const fig = (n: number) => (n > 0 ? String(Math.max(1, Math.round(n))) : '0');
 
 export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout, zones: ZoneState[], o: WarMapOptions) {
   drawTerrainMap(g, world, v, PAL.grass, true);
-  drawZones(g, v, { layout, zones });
+  drawZones(g, v, { layout, zones, orbat: world.war?.orbat }, { pieces: true });
   g.frame(v.x - 1, v.y - 1, v.w + 2, v.h + 2, PAL.black);
   const ctx = g.ctx;
   ctx.save();
@@ -71,7 +71,8 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
     ctx.stroke();
   }
   for (const a of o.arrows ?? []) drawArrow(g, v, layout, a);
-  // each zone's figures at its place: ours blue, theirs red, both where it is contested
+  // the strength is in the pieces (21.1); figures only on the zones named (the offers', the turn's) and their HQ:
+  // ours blue, theirs red, both where it is contested
   for (const zone of layout.zones) {
     const s = zones[zone.id];
     const [x, y] = toScreen(v, zone.x, zone.z).map(Math.round);
@@ -80,6 +81,7 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
       g.rect(x - 3, y - 2, 6, 5, PAL.black);
       g.rect(x - 2, y - 1, 4, 3, s.owner === 'us' ? PAL.white : WAR_RED);
     }
+    if (!o.names?.includes(zone.id) && zone.id !== layout.hq) continue;
     const ty = base ? y + 4 : y - 2;
     const parts: [string, string][] = s.owner === 'contested' ? [[fig(s.us), WAR_BLUE], [':', PAL.white], [fig(s.enemy), WAR_RED]]
       : s.owner === 'us' ? [[fig(s.us), WAR_BLUE]] : [[zone.id === layout.hq ? `HQ ${fig(s.enemy)}` : fig(s.enemy), WAR_RED]];
