@@ -121,8 +121,17 @@ export const EASY_TURN_RATE = 24 * DEG;
 export const EASY_PULL_TURN = 0.5;
 /** Realistic mode: sideways drag of the fuselage, so a sidestep from the hover settles at a modest speed (about 20 kt at 10 degrees of bank). */
 export const SIDE_DRAG = 140;
-/** Easy mode nose up / down limit. */
+/** Easy mode nose up limit, and the nose-down attitude for full speed: down to here the nose never changes the height. */
 export const EASY_PITCH_LIMIT = 25 * DEG;
+/** Easy mode: the nose can go on down to here, and past EASY_PITCH_LIMIT the craft dives. */
+export const EASY_DIVE_LIMIT = 60 * DEG;
+/**
+ * Easy mode dive: sink per radian-sine of nose past EASY_PITCH_LIMIT, from the forward speed
+ * plus this much (m/s), so a dive from the hover still drops. About 7,000 fpm at 100 kt and 60 degrees.
+ */
+export const EASY_DIVE_BASE = 10;
+/** Easy mode: extra lift, in multiples of the weight, to pull out of a dive's sink. */
+export const EASY_PULLOUT = 1.5;
 /** Tail rotor: turn rate per tap, most taps, and build-up / die-away speed in taps per second for hold mode. */
 export const PEDAL_STEP = 6 * DEG;
 export const PEDAL_MAX = 6;
@@ -394,6 +403,9 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   let pitchEff = h.coll;
   if (!h.rotorEngaged) pitchEff += clamp(inflow * 0.04, 0, 0.9); // windmilling rotor in autorotation
   let thrust = THRUST * pitchEff * h.rotor * h.rotor * stall;
+  // Easy: what tilt drives the horizontal motion; the nose past EASY_PITCH_LIMIT dives instead
+  let easyUp: [number, number, number] = [ux, uy, uz];
+  let easyHorizontal = Infinity;
   if (s.realisticFlight) {
     // the rotor's angle to the oncoming air, from the horizontal airflow (climb and sink act
     // through HEAVE_DAMPING): nose-up positive, the same as the pitch when level and wings level
@@ -402,12 +414,19 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     thrust = Math.min(thrust, MAX_LOAD * weight);
   } else if (h.rotorEngaged) {
     // Easy mode: the lever alone sets the climb rate around the hover point, reached within about
-    // a second. Pitch and bank never change the height; they only move the craft around.
+    // a second. Pitch and bank never change the height; they only move the craft around, until
+    // the nose goes past EASY_PITCH_LIMIT: then it dives, sinking more the steeper and faster.
     const available = THRUST * EASY_LIFT * h.rotor * h.rotor * stall;
     const hoverColl = weight / (THRUST * EASY_LIFT);
     const perLever = easyMaxClimb(h) / Math.max(0.05, 1 - hoverColl); // full lever = maximum climb
-    const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, easyMaxClimb(h));
-    thrust = clamp(mass * (G + (targetVy - h.vy) / EASY_CLIMB_TAU), 0, available);
+    const dive = Math.max(0, -h.pitch - EASY_PITCH_LIMIT);
+    const diveSink = Math.sin(dive) * (Math.max(0, uf) + EASY_DIVE_BASE);
+    const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, easyMaxClimb(h)) - diveSink;
+    // sinking faster than the lever alone could make it, the rotor pulls harder, so a dive can be pulled out of
+    const pullout = h.rotorEngaged ? EASY_PULLOUT * weight * smoothstep(EASY_MAX_SINK, 2 * EASY_MAX_SINK, -h.vy) : 0;
+    thrust = clamp(mass * (G + (targetVy - h.vy) / EASY_CLIMB_TAU), 0, available + pullout);
+    easyHorizontal = available;
+    if (dive > 0) easyUp = bodyUp({ ...h, pitch: -EASY_PITCH_LIMIT });
   } else {
     thrust *= EASY_LIFT;
   }
@@ -419,14 +438,24 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     fx = thrust * ux;
     fy = thrust * uy;
     fz = thrust * uz;
-    // inflow: climbing reduces lift, sinking adds; this is what settles the climb rate
-    if (h.rotorEngaged) fy -= HEAVE_DAMPING * Math.min(thrust, weight) * ay;
+    // inflow: climbing reduces lift, sinking adds; this is what settles the climb rate. Only the
+    // part of the climb or sink that passes through the disc counts, and the lift it adds acts
+    // along the rotor's axis: level, all of it; nose straight down, none, so a vertical dive falls
+    // freely instead of being held back as if the rotor were still flat
+    if (h.rotorEngaged) {
+      const heave = HEAVE_DAMPING * Math.min(thrust, weight) * ay * uy;
+      fx -= heave * ux;
+      fy -= heave * uy;
+      fz -= heave * uz;
+    }
   } else {
     // easy flight: lift is independent of attitude; tilt only drives horizontal motion, and with
-    // an engine out or damaged it drives less of it, so the craft flies slower
-    fx = thrust * ux * easyPush;
+    // an engine out or damaged it drives less of it, so the craft flies slower. A dive pushes no
+    // harder than full forward tilt, and pulling out of one does not fling the craft forward.
+    const push = Math.min(thrust, easyHorizontal) * easyPush;
+    fx = push * easyUp[0];
     fy = thrust;
-    fz = thrust * uz * easyPush;
+    fz = push * easyUp[2];
   }
   h.thrustRatio = fy / weight;
   fy -= weight;
@@ -455,7 +484,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     rotateBody(h, h.pitchRate * dt, h.rollRate * dt);
   } else if (canTilt) {
     // easy: safe limits, eased into rather than hit
-    h.pitch += softLimit(h.pitch, h.pitchRate, EASY_PITCH_LIMIT, EASY_PITCH_LIMIT) * dt;
+    h.pitch += softLimit(h.pitch, h.pitchRate, EASY_DIVE_LIMIT, EASY_PITCH_LIMIT) * dt;
     h.roll = lag(h.roll, c.stickX * frame.easyBank, 0.6, dt); // holding the stick holds a steady bank
   } else {
     h.pitch = lag(h.pitch, 0, 0.3, dt);
@@ -510,7 +539,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     const turnRate = (frame.easyTurn * bankTurn * pull * Math.max(0, Math.cos(h.pitch))) / Math.tan(frame.easyBank);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
-      const side = Math.max(0, Math.cos(h.pitch)) * thrust * easyPush * (ux * rhx + uz * rhz);
+      const side = Math.max(0, Math.cos(h.pitch)) * Math.min(thrust, easyHorizontal) * easyPush * (easyUp[0] * rhx + easyUp[2] * rhz);
       fx -= side * rhx;
       fz -= side * rhz;
       // the track over the ground comes round with the nose, ignoring the wind: turning downwind

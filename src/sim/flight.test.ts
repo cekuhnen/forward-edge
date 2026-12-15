@@ -471,17 +471,58 @@ describe('realistic push-over', () => {
   });
 });
 
+describe('easy dive', () => {
+  const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'hold' };
+  /** Level at 100 kt with the lever at the hover, then the nose held at pitchDeg. */
+  function dive(pitchDeg: number, seconds: number) {
+    const h = createFlyingHeli(0, 0, 0, 5000 * FT, 100);
+    h.lever = h.coll = 0.8;
+    run(h, 3, hold(0, 0, 0.8), env(), EASY);
+    const y0 = h.y;
+    run(h, seconds, hold(pitchDeg, 0, 0.8), env(), EASY);
+    return { h, fpm: h.vy / FPM, kt: Math.hypot(h.vx, h.vz) / KT, lost: (y0 - h.y) / FT };
+  }
+
+  it('down to 25 degrees the nose still never changes the height', () => {
+    const d = dive(-25, 10);
+    expect(Math.abs(d.fpm)).toBeLessThan(250);
+    expect(d.kt).toBeGreaterThan(120);
+  });
+
+  it('past 25 degrees the craft dives, the steeper the faster', () => {
+    const shallow = dive(-35, 8);
+    const steep = dive(-60, 8);
+    expect(shallow.fpm).toBeLessThan(-1500);
+    expect(steep.fpm).toBeLessThan(-6000);
+    expect(steep.fpm).toBeLessThan(shallow.fpm - 3000);
+    // a dive pushes no harder forward than full tilt does
+    expect(steep.kt).toBeLessThan(dive(-25, 8).kt + 5);
+  });
+
+  it('a dive can be pulled out of within a few hundred feet', () => {
+    const { h } = dive(-60, 6);
+    const y0 = h.y;
+    let t = 0;
+    while (h.vy < -500 * FPM && t < 15) {
+      run(h, 0.1, hold(0, 0, 0.8), env(), EASY);
+      t += 0.1;
+    }
+    expect(t).toBeLessThan(6);
+    expect((y0 - h.y) / FT).toBeLessThan(900);
+  });
+});
+
 describe('attitude limits', () => {
   const EASY: FlightSettings = { realisticFlight: false, realisticLanding: false, pedalMode: 'hold' };
 
-  it('easy: the nose eases into a 25 degree limit both ways', () => {
-    const down = createFlyingHeli(0, 0, 0, 3000 * FT);
+  it('easy: the nose eases into a 25 degree limit up and a 60 degree dive limit down', () => {
+    const down = createFlyingHeli(0, 0, 0, 9000 * FT);
     down.lever = down.coll = 0.8;
     run(down, 0.5, () => ({ stickY: 1 }), env(), EASY);
     expect(down.pitch / DEG).toBeLessThan(-3); // it does move
-    run(down, 4, () => ({ stickY: 1 }), env(), EASY);
-    expect(down.pitch / DEG).toBeGreaterThan(-25.01);
-    expect(down.pitch / DEG).toBeLessThan(-23);
+    run(down, 6, () => ({ stickY: 1 }), env(), EASY);
+    expect(down.pitch / DEG).toBeGreaterThan(-60.01);
+    expect(down.pitch / DEG).toBeLessThan(-58);
     const up = createFlyingHeli(0, 0, 0, 3000 * FT);
     up.lever = up.coll = 0.8;
     run(up, 4, () => ({ stickY: -1 }), env(), EASY);
