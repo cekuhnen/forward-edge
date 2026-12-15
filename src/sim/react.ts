@@ -34,7 +34,7 @@ import { lineOfSight, type Combat } from './combat';
 import { stepSmoke, type SmokeCloud } from './smoke';
 import { onLowland, terrainHeight, type World } from './terrain';
 import type { EnemyLine } from './mission';
-import type { Unit, UnitKind } from './units';
+import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import type { Vec3 } from './vec';
 
 export interface GroupReaction {
@@ -61,6 +61,14 @@ export interface UnitMove {
   homeHeading: number;
   /** Seconds left waiting in cover. */
   wait: number;
+  /** Backing into a hull-down spot, facing where they think you are (20.7). */
+  hull?: { faceX: number; faceZ: number };
+}
+
+/** A spot a group's guns are laid on: show yourself near it and they need no time to track (20.7). */
+export interface LaidOn {
+  at: Vec3;
+  until: number;
 }
 
 /** A burst this close to a unit alarms its group, metres. */
@@ -106,6 +114,31 @@ export const SPOT_SEARCH = 90;
 /** A post that still sees you sends a fresh grid this often, seconds. */
 export const POST_UPDATE = 10;
 
+// 20.7: a group fights back as a group, by enemy line
+/** Lines whose tanks and BMPs go hull-down when one of them is killed. */
+export const HULL_LINES: ReadonlySet<EnemyLine> = new Set([1, 2]);
+const HULL_KINDS: ReadonlySet<UnitKind> = new Set(['tank', 'bmp']);
+/** How far they back up looking for a hull-down spot, metres; and how fast, m/s. */
+const HULL_NEAR = 30;
+const HULL_FAR = 150;
+const HULL_SPEED = 4;
+/** Hit hull-down, a tank or BMP takes this much of the harm (troops.ts HULL_DOWN). */
+export const HULL_DOWN_HIT = 0.6;
+/** Their hull hides below this height, their turret shows above it, metres. */
+const HULL_LOW = 1.0;
+/** Seconds they stay hull-down before going back. */
+const HULL_WAIT = 120;
+/** Lines whose air defence lies in wait on a spot it took rockets or Hellfires from. */
+export const LAID_LINES: ReadonlySet<EnemyLine> = new Set([1, 2]);
+/** How long the guns stay laid on that spot, seconds. */
+export const LAID_TIME = 180;
+/** Show yourself this near the spot and they are already on you, metres. */
+export const LAID_RADIUS = 250;
+/** Firing positions: in Realistic, against the 1st line, a shot this near one they searched is seen at once, metres. */
+export const FIRING_RADIUS = 200;
+/** How long a group remembers where it searched for you, seconds. */
+export const FIRING_MEMORY = 300;
+
 /** Per-flight state for reactions, made with the combat. */
 export function createReactions() {
   return {
@@ -133,6 +166,12 @@ export function createReactions() {
     /** The helicopter's eye, kept up to date each step: what the enemy guesses from. */
     shooter: [0, 0, 0] as Vec3,
     wind: [0, 0] as [number, number],
+    /** Groups that lost a tank or BMP this step: their armour goes hull-down (20.7). */
+    hullPending: new Set<number>(),
+    /** Groups whose guns are laid on a spot, by group id (20.7). */
+    laid: new Map<number, LaidOn>(),
+    /** Where each group last searched for you after a shot: the true spot, by group id (20.7). */
+    searched: new Map<number, LaidOn>(),
     /** Last "smoke" and "moving" radio calls. */
     calledAt: -99,
     /** The clouds on the world, for the drawing (the same list as world.smoke, as of the last step). */
@@ -141,15 +180,53 @@ export function createReactions() {
 }
 export type Reactions = ReturnType<typeof createReactions>;
 
-/** A burst at `at`: every enemy group with a ground unit within ALARM_RANGE reacts. */
-export function alarmAt(c: Combat, world: World, at: Vec3) {
+/**
+ * A burst at `at`: every enemy group with a ground unit within ALARM_RANGE reacts. A rocket or
+ * Hellfire of ours (`from`, where it was fired) has their air defence lie in wait there (20.7).
+ */
+export function alarmAt(c: Combat, world: World, at: Vec3, from?: Vec3) {
   if (!c.react.on) return;
   const hit = new Set<number>();
   for (const u of c.units) {
     if (!u.alive || !u.enemy || u.air || u.post) continue;
     if (Math.hypot(u.x - at[0], u.z - at[2]) < ALARM_RANGE) hit.add(u.group);
   }
-  for (const g of hit) alarmGroup(c, world, g, at);
+  for (const g of hit) {
+    alarmGroup(c, world, g, at);
+    if (from && LAID_LINES.has(c.line)) c.react.laid.set(g, { at: [...from] as Vec3, until: c.time + LAID_TIME });
+  }
+}
+
+/** A tank or BMP of this group was killed: the rest go hull-down at the next step (20.7). */
+export function armourLost(c: Combat, u: Unit) {
+  if (c.react.on && u.enemy && HULL_KINDS.has(u.kind) && HULL_LINES.has(c.line)) c.react.hullPending.add(u.group);
+}
+
+/**
+ * We fired from `at` (gun, rockets, Hellfire). In Realistic against the 1st line, every group that
+ * searched within FIRING_RADIUS of it sees the second shot at once: the guns are laid on you (20.7).
+ */
+export function shotFrom(c: Combat, at: Vec3, realistic: boolean) {
+  const r = c.react;
+  if (!r.on || !realistic || c.line !== 1) return;
+  for (const [g, s] of r.searched) {
+    if (s.until <= c.time || Math.hypot(at[0] - s.at[0], at[2] - s.at[2]) > FIRING_RADIUS) continue;
+    r.laid.set(g, { at: [...at] as Vec3, until: c.time + SEARCH_TIME });
+    r.groups.set(g, { until: c.time + SEARCH_TIME, from: [...at] as Vec3 });
+    c.alerted[g] = Math.max(c.alerted[g] ?? -99, c.time + SEARCH_TIME);
+  }
+}
+
+/** Is the helicopter at (hx, hz) where this unit's group has its guns laid? Then it is tracked at once. */
+export function laidOn(c: Combat, u: Unit, hx: number, hz: number): boolean {
+  const l = c.react.laid.get(u.group);
+  return !!l && l.until > c.time && Math.hypot(hx - l.at[0], hz - l.at[2]) < LAID_RADIUS;
+}
+
+/** Is this unit sitting hull-down: only its turret shows (20.7)? */
+export function hullDown(c: Combat, u: Unit): boolean {
+  const mv = c.react.moves.get(u.id);
+  return !!mv?.hull && mv.phase === 'wait';
 }
 
 /** A unit of this group was hit, or a burst near it at `at`: smoke (sometimes), scatter, search. */
@@ -167,6 +244,8 @@ export function alarmGroup(c: Combat, world: World, group: number, at?: Vec3) {
   const from: Vec3 = [r.shooter[0] + e(), r.shooter[1], r.shooter[2] + e()];
   r.groups.set(group, { until: now + SEARCH_TIME, from });
   c.alerted[group] = Math.max(c.alerted[group] ?? -99, now + SEARCH_TIME);
+  // they will know this spot again (firing positions, 20.7)
+  r.searched.set(group, { at: [...r.shooter] as Vec3, until: now + FIRING_MEMORY });
 
   // smoke, sometimes: the one or two launcher vehicles nearest the hit, after the crew reacts
   const members = c.units.filter((u) => u.group === group && u.alive && u.enemy && !u.air && !u.post);
@@ -265,9 +344,72 @@ export function pickCover(c: Combat, world: World, u: Unit, from: Vec3): [number
   return best;
 }
 
+/**
+ * A hull-down spot for a tank or BMP: behind it (away from where it thinks you are), where its
+ * hull is hidden from there and its turret is not; failing that, one where it is hidden. Null if
+ * there is none within HULL_FAR.
+ */
+export function pickHullDown(world: World, u: Unit, from: Vec3): [number, number] | null {
+  const smoke = world.smoke;
+  world.smoke = undefined;
+  const back = Math.atan2(u.x - from[0], -(u.z - from[2]));
+  let best: [number, number] | null = null;
+  let bestScore = -Infinity;
+  for (let i = -3; i <= 3; i++) {
+    const a = back + i * (Math.PI / 10);
+    // where it stands counts too, if the hull is already hidden there
+    for (let dist = i === 0 ? 0 : HULL_NEAR; dist <= HULL_FAR; dist += dist === 0 ? HULL_NEAR : 30) {
+      const x = u.x + Math.sin(a) * dist, z = u.z - Math.cos(a) * dist;
+      if (!onLowland(world, x, z)) continue;
+      const y = terrainHeight(world, x, z);
+      if (!Number.isFinite(y)) continue;
+      const hull = !lineOfSight(world, from, [x, y + HULL_LOW, z]);
+      if (!hull) continue;
+      const turret = lineOfSight(world, from, [x, y + UNIT_TYPES[u.kind].height + 0.5, z]);
+      const score = (turret ? 1000 : 0) - dist - Math.abs(i) * 10;
+      if (score > bestScore) {
+        bestScore = score;
+        best = [x, z];
+      }
+    }
+  }
+  world.smoke = smoke;
+  return best;
+}
+
+/** The armour of groups that lost a tank or BMP backs into hull-down, in place of scattering. */
+function goHullDown(c: Combat, world: World) {
+  const r = c.react;
+  if (!r.hullPending.size) return;
+  let moved = false;
+  for (const g of r.hullPending) {
+    const from = r.groups.get(g)?.from ?? r.shooter;
+    for (const u of c.units) {
+      if (u.group !== g || !u.alive || !u.enemy || !HULL_KINDS.has(u.kind)) continue;
+      const was = r.moves.get(u.id);
+      if (was?.hull) continue;
+      const to = pickHullDown(world, u, from);
+      if (!to) continue;
+      r.moves.set(u.id, {
+        phase: 'out', tx: to[0], tz: to[1], homeX: was?.homeX ?? u.x, homeZ: was?.homeZ ?? u.z, homeHeading: was?.homeHeading ?? u.heading,
+        wait: HULL_WAIT, hull: { faceX: from[0], faceZ: from[2] },
+      });
+      moved = true;
+    }
+  }
+  r.hullPending.clear();
+  if (moved) {
+    r.calledAt = -99;
+    call(c, "THEY'RE GOING HULL-DOWN");
+  }
+}
+
 /** Smoke drifts and thins; units drive to cover, wait, and drive back; alarms run out. */
 export function stepReactions(c: Combat, world: World, dt: number) {
   const r = c.react;
+  goHullDown(c, world);
+  for (const [g, l] of r.laid) if (l.until <= c.time) r.laid.delete(g);
+  for (const [g, l] of r.searched) if (l.until <= c.time) r.searched.delete(g);
   fireSmoke(c, world);
   if (world.smoke?.length) world.smoke = stepSmoke(world.smoke, r.wind[0], r.wind[1], dt);
   r.smoke = world.smoke ?? [];
@@ -290,11 +432,14 @@ export function stepReactions(c: Combat, world: World, dt: number) {
     }
     const dx = mv.tx - u.x, dz = mv.tz - u.z;
     const d = Math.hypot(dx, dz);
-    const step = (MOVES[u.kind]?.speed ?? 5) * dt;
+    const step = (mv.hull && mv.phase === 'out' ? HULL_SPEED : (MOVES[u.kind]?.speed ?? 5)) * dt;
     if (d <= step) {
       u.x = mv.tx;
       u.z = mv.tz;
-      if (mv.phase === 'out') mv.phase = 'wait';
+      if (mv.phase === 'out') {
+        mv.phase = 'wait';
+        if (mv.hull) u.heading = Math.atan2(mv.hull.faceX - u.x, -(mv.hull.faceZ - u.z));
+      }
       else {
         u.heading = mv.homeHeading;
         r.moves.delete(id);
@@ -302,7 +447,8 @@ export function stepReactions(c: Combat, world: World, dt: number) {
     } else {
       u.x += (dx / d) * step;
       u.z += (dz / d) * step;
-      u.heading = Math.atan2(dx, -dz);
+      // backing into hull-down, the gun and the front armour stay toward you
+      u.heading = mv.hull && mv.phase === 'out' ? Math.atan2(mv.hull.faceX - u.x, -(mv.hull.faceZ - u.z)) : Math.atan2(dx, -dz);
     }
     u.y = terrainHeight(world, u.x, u.z);
   }

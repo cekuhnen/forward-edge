@@ -38,7 +38,7 @@
 // seconds while it keeps you in sight; when the battery can't, a Hind goes to look (scramble.ts). You are MASKED when no enemy within 6 km has a line of
 // sight to you (or ground clutter hides you from it).
 
-import { inSearch, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
+import { inSearch, laidOn, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
 import { callShell, shellBurst } from './artillery';
 import { fixPost } from './postfix';
 import { suppressedNow } from './redleg';
@@ -493,6 +493,8 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     st.seen = v.seen;
     const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1) * (cone ? SEARCH_TRACK : 1) * (suppressedNow(c, u) ? SUPPRESSED : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
+    // guns already laid where you fired from (react.ts): no time to track you there
+    if (st.seen && laidOn(c, u, m.h.x, m.h.z)) st.track = Math.max(st.track, t.trackTime * c.skill.track);
     st.cool -= dt;
     // the base's Stinger team, on its own pace beside the gun
     if (u.base !== undefined && st.sam > 0 && st.seen && st.track >= STINGER_TONE && dist > STINGER_MIN && dist < STINGER_RANGE && c.time - (st.samAt ?? -99) >= STINGER_GAP) {

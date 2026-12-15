@@ -58,7 +58,7 @@ import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './
 import { sendScout } from './scout';
 import { armorOf, placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
-import { alarmAt, alarmGroup, createReactions, stepReactions, type Reactions } from './react';
+import { alarmAt, alarmGroup, armourLost, createReactions, hullDown, HULL_DOWN_HIT, shotFrom, stepReactions, type Reactions } from './react';
 import { stepConvoy, type Convoy } from './onpad';
 import { createArtillery, stepArtillery, type Artillery } from './artillery';
 import { MATE_TIMEOUT, type Body, type Coop } from './coop';
@@ -132,6 +132,8 @@ export interface Missile {
   by?: 'wing';
   /** Fired at a stale stored target: it flies to where that was last seen, not to the unit. */
   blind?: boolean;
+  /** Ours: where it was fired from, for the enemy's guns to lie in wait on (react.ts). */
+  from?: Vec3;
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
@@ -1068,6 +1070,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         return;
       }
       c.firedAt = c.time;
+      shotFrom(c, eyePos(h), realistic);
       // auto fire is fed 20 rounds at a time, so one runs straight into the next
       c.gunQueue = Math.min(ROUNDS_PER_BURST, s.cannon);
       c.gunCooldown = c.gunQueue / GUN_RATE;
@@ -1082,6 +1085,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         return;
       }
       c.firedAt = c.time;
+      shotFrom(c, eye, realistic);
       for (const side of [-1, 1]) {
         if (s.rockets <= 0) break;
         s.rockets--;
@@ -1092,7 +1096,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         // the pods are harmonised on the aim point, drop allowed for
         const aim = realistic ? pylonSolution(c, h, world) : { at: sightPoint(c, h, world), v: [h.vx, h.vy, h.vz] as Vec3 };
         const dir = scatter(c.rand, aimFrom(p, aim.at, aim.v, ROCKET_SPEED, G * 0.3), nose, wing ? 0.025 : ROCKET_SPREAD);
-        c.missiles.push({ kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0 });
+        c.missiles.push({ kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0, from: eye });
       }
       c.events.push({ sound: 'rocket', p: eye });
       return;
@@ -1176,12 +1180,13 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   c.stores.hellfire--;
   c.spent.hellfire++;
   c.firedAt = c.time;
+  shotFrom(c, eye, realistic);
   c.hellfireAt = c.time;
   c.nextSide = -c.nextSide;
   const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
   const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
   c.missiles.push({
-    kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0,
+    kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0, from: eye,
     target, aim: knownPos(c, target), laser: realistic, spotAt: target === c.lock ? c.time : -99, blind,
     // at the team's target, or the other player's, and not our own lock: their laser code
     code: target === c.lock ? 'own' : teamOn(c, target) ? 'team' : mateSpot(c)?.id === target ? 'mate' : 'own',
@@ -1416,7 +1421,7 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
       explode(c, m, at, hit?.u ?? null);
-      alarmAt(c, world, at);
+      alarmAt(c, world, at, m.from);
       laserDone(c, m);
       continue;
     }
@@ -1544,6 +1549,8 @@ export function mateSpot(c: Combat): Unit | null {
 export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | 'mate') {
   // a co-op guest's hits go to the host, which runs the battle; here they count at once
   if (c.coop?.role === 'guest' && by !== 'mate' && u.alive) c.coop.hits.push([u.id, kind, f]);
+  // sitting hull-down, only the turret shows (react.ts)
+  if (u.enemy && hullDown(c, u)) f *= HULL_DOWN_HIT;
   u.hp -= DAMAGE[kind][armorOf(u.kind)] * f;
   if (u.hp > 0 || !u.alive) return;
   // your own kills: with what, and from how far (the enemy learns from it, learn.ts)
@@ -1556,6 +1563,8 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
 
 /** A unit is destroyed: by you, the wingman, the other player in co-op, or in the ground fight (troops.ts). */
 export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops' | 'arty') {
+  // its group's other armour backs into hull-down (react.ts)
+  if (u.alive) armourLost(c, u);
   u.alive = false;
   u.hp = Math.min(u.hp, 0);
   if (by) u.killer = by;
