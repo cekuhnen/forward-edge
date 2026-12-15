@@ -220,9 +220,10 @@ const rnd = (n: number) => {
   return x - Math.floor(x);
 };
 const carriesAmmo = (u: Unit) => u.kind === 'truck' && u.enemy && u.id % 3 === 2;
+/** A wreck's smoke column: seconds a puff takes to climb, how high it goes and how wide it spreads, metres. */
 const PLUME_RISE = 100;
-const PLUME_HEIGHT = 320;
-const PLUME_WIDTH = 55;
+const PLUME_HEIGHT = 220;
+const PLUME_WIDTH = 35;
 const PLUME_DRIFT = 28;
 /** Shell holes smoulder: puffs each, seconds a puff climbs, how high, and how long the hole smokes. */
 const SMOULDER_PUFFS = 4;
