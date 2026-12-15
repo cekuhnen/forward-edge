@@ -1689,7 +1689,7 @@ export class Game {
     if (!this.settings.hud && y >= COAMING.y) return null;
     let best: number | null = null, bestD = Infinity;
     for (const b of this.boxes) {
-      const { w, h } = markBox(b);
+      const { w, h } = markBox(b, this.settings.classicSight);
       const dx = Math.abs(x - b.x), dy = Math.abs(y - b.y);
       if (dx > w + 3 || dy > h + 3) continue;
       const d = Math.hypot(dx, dy * 1.2);

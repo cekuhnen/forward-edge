@@ -260,7 +260,7 @@ function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {
   const t = s.targeting;
   if (s.look === 0) drawClassicCross(g, W / 2, cy);
   drawHellfireMarks(g, s, cy, CLASSIC_WHITE);
-  drawMarks(g, s);
+  drawMarks(g, s, true);
   if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, CLASSIC_WHITE, 'small', 'center');
   if (t.lock) classicBox(g, t.lock, CLASSIC_SHADES[t.accuracy]);
   else if (t.prompt) {
@@ -353,16 +353,26 @@ function drawLadder(g: Gfx, s: CockpitState, f: HudFrame) {
 }
 
 /** The small box round a unit in sight, half width and height: also what a click or tap must land in. */
-export function markBox(m: TargetMark): { w: number; h: number } {
+export function markBox(m: TargetMark, classic = false): { w: number; h: number } {
+  if (classic) {
+    // the 1989 sight's shape: wide and flat as its lock box, smaller than it
+    const w = Math.max(5, Math.min(16, m.r * 1.6));
+    return { w, h: w * 0.6 };
+  }
   const w = Math.max(3, Math.min(12, m.r));
   return { w, h: Math.max(2.5, w / 1.2) };
 }
 
+/** The classic sight's boxes: white-grey on the enemy, pale blue on ours, below its white lock box. */
+const CLASSIC_MARK = 'rgba(220,220,220,0.6)';
+const CLASSIC_FRIEND = 'rgba(160,200,255,0.8)';
+
 /** A box round every unit in sight that is not the lock or the prompt. */
-function drawMarks(g: Gfx, s: CockpitState) {
+function drawMarks(g: Gfx, s: CockpitState, classic = false) {
   for (const m of s.targeting.marks) {
-    const { w, h } = markBox(m);
-    g.frame(m.x - w, m.y - h, w * 2, h * 2, m.friendly ? FRIEND_MARK : MARK, 0.6);
+    const { w, h } = markBox(m, classic);
+    const color = classic ? (m.friendly ? CLASSIC_FRIEND : CLASSIC_MARK) : m.friendly ? FRIEND_MARK : MARK;
+    g.frame(m.x - w, m.y - h, w * 2, h * 2, color, 0.6);
   }
 }
 
