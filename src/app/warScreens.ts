@@ -20,7 +20,7 @@ const P = PAPER;
 function planLines(layout: ZoneLayout, plan: WarPlan): string[] {
   const out: string[] = [];
   const name = (i: number) => shortName(layout.zones[i].name);
-  if (plan.enemy) out.push(plan.enemy.from === plan.enemy.to ? `{red:ENEMY MASSING IN ${name(plan.enemy.to)}}` : `{red:ENEMY MASSING NEAR ${name(plan.enemy.to)}}`);
+  for (const t of [plan.enemy, plan.second]) if (t) out.push(t.from === t.to ? `{red:ENEMY MASSING IN ${name(t.to)}}` : `{red:ENEMY MASSING NEAR ${name(t.to)}}`);
   if (plan.ours) out.push(`{blue:HQ PLANS TO TAKE ${name(plan.ours.to)}}`);
   return out;
 }
@@ -28,7 +28,7 @@ function planLines(layout: ZoneLayout, plan: WarPlan): string[] {
 /** Next turn's plans as dashed arrows. */
 function planArrows(plan: WarPlan | undefined): WarArrow[] {
   const out: WarArrow[] = [];
-  if (plan?.enemy) out.push({ ...plan.enemy, side: 'enemy', planned: true });
+  for (const t of [plan?.enemy, plan?.second]) if (t) out.push({ ...t, side: 'enemy', planned: true });
   if (plan?.ours) out.push({ ...plan.ours, side: 'us', planned: true });
   return out;
 }
@@ -82,6 +82,7 @@ export class ChoiceScreen extends Menu {
     const zones = new Set<number>([...offers.map((o) => o.zone)]);
     const plan = this.war.plan;
     if (plan?.enemy) zones.add(plan.enemy.to);
+    if (plan?.second) zones.add(plan.second.to);
     drawWarMap(g, world, v, layout, this.war.zones, {
       clock: this.clock, arrows: planArrows(plan), names: [...zones], ring: chosen.zone,
       marks: offers.map((o, i) => ({ label: String(i + 1), x: o.x, z: o.z, on: i === this.pick })),
@@ -294,6 +295,7 @@ export class WarScreen extends Menu {
     if (t >= nextTurn) {
       names.clear();
       if (s.plan.enemy) names.add(s.plan.enemy.to);
+      if (s.plan.second) names.add(s.plan.second.to);
       if (s.plan.ours) names.add(s.plan.ours.to);
     }
     drawWarMap(g, world, v, layout, this.zonesNow(), { clock: t, arrows: t >= this.arrowsAt ? arrows : [], names: [...names] });

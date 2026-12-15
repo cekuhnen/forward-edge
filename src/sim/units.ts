@@ -290,7 +290,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const inZone = war ? war.zones.map(() => 0) : [];
   const fight = new Set(war ? frontZones(war) : []);
   // the war's plans (war.ts): the first group masses where the enemy will attack, the second holds the zone HQ means to take
-  const aimed = war?.plan ? [war.plan.enemy?.from ?? null, war.plan.ours?.to ?? null] : [];
+  const aimed = war?.plan ? [war.plan.enemy?.from ?? null, war.plan.ours?.to ?? null, war.plan.second?.from ?? null] : [];
   /** The zone the next group is sent to, while there is time to find room in it. */
   const aim = () => (war && tries < 300 * k * k ? aimed[groups.length] ?? null : null);
   const fits = (x: number, z: number, near: boolean) => {

@@ -15,7 +15,7 @@ import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
-import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
@@ -109,6 +109,8 @@ export interface CockpitState {
   classicSight: boolean;
   /** The Apache's panel: modern, or the flat 16-colour Classic one (the Kiowa always has its own). */
   cockpitStyle?: CockpitStyle;
+  /** A target pick just used (its key's code): its Classic push-button lights for a moment. */
+  pickLit?: string | null;
   /** Full-screen HUD view rather than the panel. */
   hudView?: boolean;
   /** A night flight: the panel is dark, only the instruments glow. */
@@ -194,6 +196,7 @@ export function drawCockpit(g: Gfx, s: CockpitState) {
   drawStores(g, s);
   drawNav(g, s);
   drawClock(g, s);
+  if (cockpitStyle() === 'classic' && s.heli.frame !== 'kiowa') drawPickButtons(g, s.pickLit ?? null);
   for (const d of [AIRSPEED, ATTITUDE, ALTIMETER, VSI, COMPASS, THREAT]) glass(g, d);
   art.drawTemplate(g);
   drawFlash(g, s);
@@ -427,6 +430,15 @@ function drawThreat(g: Gfx, blips: Blip[], clock: number) {
 const MESSAGE_SECONDS = 10;
 
 /** The latest radio message, along the foot of the window, whatever the centre screen shows. */
+/** The Classic panel's target pick buttons: the one just used lights amber. */
+function drawPickButtons(g: Gfx, lit: string | null) {
+  const b = CLASSIC_PICKS.find((p) => p.code === lit);
+  if (!b) return;
+  const { x, y, w, h } = b.box;
+  g.rect(x + 0.5, y + 0.5, w - 1, h - 1, '#e0a020');
+  g.text(b.label, x + w / 2, y + 0.5, '#000000', 'small', 'center');
+}
+
 function drawRadioLine(g: Gfx, s: CockpitState) {
   if (!s.message || s.messageAge >= MESSAGE_SECONDS) return;
   const lines = wrapText(s.message, 40).slice(0, 3);

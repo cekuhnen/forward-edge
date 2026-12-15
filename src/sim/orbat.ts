@@ -365,8 +365,9 @@ export function evolveOrbat(world: World, war: War, strength: number, rand: () =
     return true;
   };
   // where they mass there is always a group: armour
-  const massing = war.plan?.enemy?.from;
-  if (massing !== undefined && theirs(massing) && inZone(massing) === 0) form(massing, armour);
+  for (const massing of [war.plan?.enemy?.from, war.plan?.second?.from]) {
+    if (massing !== undefined && theirs(massing) && inZone(massing) === 0) form(massing, armour);
+  }
   const front = frontZones(map);
   const wanted = [war.plan?.ours?.to, ...front, ...layout.zones.map((z) => z.id)]
     .filter((zi, i, all): zi is number => zi !== undefined && all.indexOf(zi) === i)

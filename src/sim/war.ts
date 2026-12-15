@@ -75,6 +75,8 @@ export interface Thrust {
 export interface WarPlan {
   enemy: Thrust | null;
   ours: Thrust | null;
+  /** A 1st line enemy's second attack, from another zone (PLAN.md 20.3). Missing in older saves: none. */
+  second?: Thrust | null;
 }
 
 /** A pilot's war in a region, as saved. */
@@ -92,6 +94,8 @@ export interface War {
   habits?: Habits;
   /** War turns settled (for the waves); missing in older saves: 0. */
   turn?: number;
+  /** Zones the enemy lost last turn: a better enemy counter-attacks them (PLAN.md 20.3). */
+  retake?: number[];
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
@@ -167,6 +171,16 @@ export const UNFLOWN_DEEP = 1;
 export const TAKE_SHAKEN = 1.3;
 /** Collapses in one region that lose it: the sector is given up (PLAN.md 20.5). */
 export const COLLAPSES_TO_LOSE = 2;
+/**
+ * How the enemy line fights the war (PLAN.md 20.3), by line. Attacks it plans a turn; the odds
+ * (with its massing) it needs to attack at all; the odds it needs to counter-attack a zone it lost
+ * last turn (null: it doesn't); what a dug-in column adds to its zone; what a quiet zone regrows.
+ */
+export const ATTACKS: Record<1 | 2 | 3, number> = { 1: 2, 2: 1, 3: 1 };
+export const ATTACK_ODDS: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 1.5 };
+export const COUNTER_ODDS: Record<1 | 2 | 3, number | null> = { 1: 1, 2: 1.3, 3: null };
+export const DUG_IN_BY: Record<1 | 2 | 3, number> = { 1: 3, 2: 2, 3: 1 };
+export const REGROW_BY: Record<1 | 2 | 3, number> = { 1: 1.5, 2: 1, 3: 1 };
 /** Their HQ, the last of their ground, loses this much a turn. */
 export const SIEGE = 1;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
@@ -619,7 +633,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // a column that dug in holds its zone harder; in one of ours it makes a fight of it
   for (const [x, z] of b.dugIn ?? []) {
     const s = zs[at(x, z)];
-    s.enemy = Math.min(ZONE_MAX, s.enemy + DUG_IN);
+    s.enemy = Math.min(ZONE_MAX, s.enemy + (b.line ? DUG_IN_BY[b.line] : DUG_IN));
     if (s.owner === 'us') s.owner = 'contested';
   }
 
@@ -632,10 +646,11 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
 
   // hit hard enough, the zone the enemy massed in calls its attack off: the massing goes as well
   let spoiled: string | null = null;
-  if (plan.enemy && hitEnemy[plan.enemy.from] >= SPOIL_HIT && zs[plan.enemy.from].owner !== 'us') {
-    const s = zs[plan.enemy.from];
+  for (const t of [plan.enemy, plan.second]) {
+    if (!t || hitEnemy[t.from] < SPOIL_HIT || zs[t.from].owner === 'us') continue;
+    const s = zs[t.from];
     s.enemy = tenth(Math.max(0, s.enemy - MASS));
-    spoiled = layout.zones[plan.enemy.to].name;
+    spoiled ??= layout.zones[t.to].name;
   }
 
   const before = zs.map((s) => ({ ...s }));
@@ -660,10 +675,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     const n = strongestZone(i, side);
     return n === null ? 0 : Math.max(0, power(before[n], side));
   };
-  const planned = (side: 'us' | 'enemy', from: number, to: number) => {
-    const t = side === 'us' ? plan.ours : plan.enemy;
-    return !!t && t.to === to && (t.from === from || t.from === to);
-  };
+  const planned = (side: 'us' | 'enemy', from: number, to: number) =>
+    (side === 'us' ? [plan.ours] : [plan.enemy, plan.second]).some((t) => !!t && t.to === to && (t.from === from || t.from === to));
   const move = (side: 'us' | 'enemy', from: number | null, to: number, result: Move['result']) =>
     out.moves.push({ side, from: from ?? to, to, result, planned: planned(side, from ?? to, to) });
   zs.forEach((s, i) => {
@@ -705,8 +718,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     }
   });
   // the planned attacks that got nowhere: held (or broken up before they went in)
-  for (const side of ['us', 'enemy'] as const) {
-    const t = side === 'us' ? plan.ours : plan.enemy;
+  for (const [side, t] of [['us', plan.ours], ['enemy', plan.enemy], ['enemy', plan.second]] as const) {
     if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true });
   }
   out.frames.attacks = snapshot(zs);
@@ -781,7 +793,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
         if (s.enemy < cap && trucks > 0) {
           trucks--;
           out.interdicted++;
-        } else s.enemy = s.enemy < cap ? Math.min(cap, s.enemy + 1) : Math.max(cap, s.enemy - 1);
+        } else s.enemy = s.enemy < cap ? tenth(Math.min(cap, s.enemy + (b.line ? REGROW_BY[b.line] : 1))) : Math.max(cap, s.enemy - 1);
       }
     }
   }
@@ -837,9 +849,11 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       war.collapsed = 0;
     }
   }
+  // the zones the enemy lost this turn, for a counter-attack
+  war.retake = out.won || out.collapsed ? [] : zs.map((z, i) => (start[i].owner !== 'us' && z.owner === 'us' && i !== layout.hq ? i : -1)).filter((i) => i >= 0);
   // and both sides plan the next turn
   war.plan = undefined;
-  out.plan = ensurePlan(world, war);
+  out.plan = ensurePlan(world, war, b.line);
   out.frames.plans = snapshot(war.zones);
   return out;
 }
@@ -887,7 +901,7 @@ export function supplied(layout: ZoneLayout, zs: ZoneState[], side: 'us' | 'enem
  * Massing takes supply: never from a zone cut off from its side's rear, nor in their HQ under
  * siege. Ties go to a forward base for the enemy, and the zone nearest home for both.
  */
-export function planWar(layout: ZoneLayout, zs: ZoneState[]): WarPlan {
+export function planWar(layout: ZoneLayout, zs: ZoneState[], line?: 1 | 2 | 3, retake: number[] = []): WarPlan {
   const fedUs = supplied(layout, zs, 'us'), fedThem = supplied(layout, zs, 'enemy');
   const siege = zs.every((z, j) => j === layout.hq || z.owner === 'us');
   const fedEnemy = (i: number) => fedThem[i] && !siege;
@@ -914,17 +928,25 @@ export function planWar(layout: ZoneLayout, zs: ZoneState[]): WarPlan {
       if (s.owner === 'us' && fedUs[z.id] && t.owner === 'enemy') ours.push({ from: z.id, to: n, odds: (s.us + MASS) / Math.max(0.5, t.enemy), base: false });
     }
   }
-  const enemy = best(theirs);
+  // by line (PLAN.md 20.3): a poor enemy only attacks at good odds; a better one first retakes
+  // what it lost last turn; the best attacks twice, from two zones at two targets
+  const willing = line ? theirs.filter((t) => t.odds >= ATTACK_ODDS[line]) : theirs;
+  const counterOdds = line ? COUNTER_ODDS[line] : null;
+  const counter = counterOdds === null ? [] : willing.filter((t) => retake.includes(t.to) && t.odds >= counterOdds);
+  const enemy = best(counter.length ? counter : willing);
+  const rest = enemy ? willing.filter((t) => t.from !== enemy.from && t.to !== enemy.to && t.from !== enemy.to && t.to !== enemy.from) : [];
+  const second = line && ATTACKS[line] > 1 ? best(rest) : null;
   const away = enemy ? ours.filter((t) => t.to !== enemy.to && t.to !== enemy.from && t.from !== enemy.to) : ours;
-  return { enemy, ours: best(away.length ? away : ours) };
+  return { enemy, ours: best(away.length ? away : ours), ...(second ? { second } : {}) };
 }
 
 /** The war's plans for next turn, made (and their massing added) if it has none yet. */
-export function ensurePlan(world: World, war: War): WarPlan {
+export function ensurePlan(world: World, war: War, line?: 1 | 2 | 3): WarPlan {
   if (war.plan) return war.plan;
-  const plan = planWar(zoneLayout(world), war.zones);
-  if (plan.enemy) {
-    const s = war.zones[plan.enemy.from];
+  const plan = planWar(zoneLayout(world), war.zones, line, war.retake);
+  for (const t of [plan.enemy, plan.second]) {
+    if (!t) continue;
+    const s = war.zones[t.from];
     s.enemy = Math.min(ZONE_MAX, s.enemy + MASS);
   }
   if (plan.ours) {

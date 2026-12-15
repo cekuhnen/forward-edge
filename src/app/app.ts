@@ -202,7 +202,7 @@ export class App {
         w = wars[id] = { ...newWar(this.ctx.world, f.km), habits: old?.habits, collapsed: old?.collapsed };
       }
     }
-    ensurePlan(this.ctx.world, w);
+    ensurePlan(this.ctx.world, w, this.roster.line);
     return w;
   }
 

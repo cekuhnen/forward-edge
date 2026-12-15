@@ -5,7 +5,7 @@
 // draws into the same slots as the modern panel; cockpitLayout.ts moves the boxes for it.
 // The side views are in cockpitClassicSideArt.ts.
 
-import { AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLOCK_BOX, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, STORES, THREAT, THREAT_BOX, VSI, type Dial, type Rect } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLASSIC_PICKS, CLOCK_BOX, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, STORES, THREAT, THREAT_BOX, VSI, type Dial, type Rect } from './cockpitLayout';
 import { ellipse, fillPath, label, ticks } from './cockpitArt';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 
@@ -226,15 +226,18 @@ function paintBoxes(g: Gfx) {
   g.text('GRID', CLOCK_BOX.x + CLOCK_BOX.w / 2, CLOCK_BOX.y + 23, CL.label, 'small', 'center');
 }
 
-/** The free corners of the wings: an air vent on the right, a row of switches on the left. */
+/** A push-button's unlit face: a dark cap, lit along its top edge, its name in grey. */
+export function pickButton(g: Gfx, b: (typeof CLASSIC_PICKS)[number]) {
+  const { x, y, w, h } = b.box;
+  g.bevel(x, y, w, h, CL.well, CL.panelHi, CL.panelLo, true);
+  g.text(b.label, x + w / 2, y + 0.5, CL.label, 'small', 'center');
+}
+
+/** The free corners of the wings: the target pick buttons on the right, a row of switches on the left. */
 function paintDecor(g: Gfx) {
-  // vent grille, right wing above the clock
-  raised(g, 284, 128, 29, 28);
-  for (let i = 0; i < 6; i++) {
-    const y = 131 + i * 4;
-    g.rect(287, y, 23, 2, CL.black);
-    g.rect(287, y + 2, 23, 1, CL.panelHi);
-  }
+  // target pick buttons, right wing above the clock
+  raised(g, 284, 127, 29, 30);
+  for (const b of CLASSIC_PICKS) pickButton(g, b);
   // two toggle switches, left wing under the lamps
   raised(g, 5, 162, 33, 34);
   ['ARM', 'IFF'].forEach((s, i) => {

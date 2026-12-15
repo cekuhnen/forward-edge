@@ -5,7 +5,7 @@ import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
-  supplied, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
+  supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
 } from './war';
 
 let world: World;
@@ -405,12 +405,15 @@ describe('fresh enemy formations', () => {
     expect(WAVE_SIZE[1]).toBeGreaterThan(WAVE_SIZE[3]);
     const a = fresh(), b = fresh();
     const s1 = settleWar(world, a, quiet({ line: 1 }));
-    settleWar(world, b, quiet());
     expect(s1.wave.strength).toBe(0);
     expect(s1.nextWave).toBe(1);
     expect(warNews(s1).join(' ')).toMatch(/more of them/);
+    // the same war a turn on, with the wave due and without it
+    Object.assign(b, structuredClone(a));
+    b.turn = 2;
     const s2 = settleWar(world, a, quiet({ line: 1 }));
-    const t2 = settleWar(world, b, quiet());
+    const t2 = settleWar(world, b, quiet({ line: 1 }));
+    expect(t2.wave.strength).toBe(0);
     expect(s2.wave.strength).toBe(WAVE_SIZE[1]);
     // (compared before next turn's massing, which a zone at the most can't take)
     const sum = (zs: ZoneState[]) => zs.reduce((n, z) => n + z.enemy, 0);
@@ -513,6 +516,78 @@ describe('missions not flown, troops on their own, a sector lost', () => {
     expect(s2.regionLost).toBe(true);
     expect(second.collapsed).toBe(0);
     expect(warNews(s2).join(' ')).toMatch(/sector is lost/);
+  });
+});
+
+describe('the enemy line runs the enemy war', () => {
+  const L = () => zoneLayout(world);
+
+  it('1st line plans a second attack from another zone; 2nd line one; 3rd only at good odds', () => {
+    const zs = newWar(world, 0).zones;
+    const one = planWar(L(), zs, 1);
+    expect(one.enemy).not.toBeNull();
+    expect(one.second).toBeTruthy();
+    expect(one.second!.from).not.toBe(one.enemy!.from);
+    expect(one.second!.to).not.toBe(one.enemy!.to);
+    expect(planWar(L(), zs, 2).second).toBeUndefined();
+    expect(planWar(L(), zs, 2).enemy).toEqual(planWar(L(), zs).enemy);
+    // a beaten-down enemy: the 3rd line won't attack at all, the 2nd still does
+    const weak = zs.map((z) => (z.owner === 'enemy' ? { ...z, enemy: 3 } : z.owner === 'contested' ? { ...z, enemy: 1 } : z));
+    expect(ATTACK_ODDS[3]).toBeGreaterThan(1);
+    expect(planWar(L(), weak, 3).enemy).toBeNull();
+    expect(planWar(L(), weak, 2).enemy).not.toBeNull();
+  });
+
+  it('both attacks mass, and the war map names both', () => {
+    const w = newWar(world, 0);
+    const before = w.zones.map((z) => z.enemy);
+    const plan = ensurePlan(world, w, 1);
+    for (const t of [plan.enemy!, plan.second!]) expect(w.zones[t.from].enemy).toBe(Math.min(ZONE_MAX, before[t.from] + MASS));
+  });
+
+  it('a zone lost last turn is counter-attacked by the 1st and 2nd lines, not the 3rd', () => {
+    const zs = newWar(world, 0).zones;
+    const plain = planWar(L(), zs, 2);
+    // another zone of ours next to the enemy, attackable at odds of 8 to 6 (1.33): not the best target
+    const other = L().zones.find((z) => zs[z.id].owner === 'us' && z.id !== L().home && z.id !== plain.enemy!.to
+      && z.neighbours.some((n) => zs[n].owner === 'enemy' && n !== L().hq))!;
+    const from = other.neighbours.find((n) => zs[n].owner === 'enemy' && n !== L().hq)!;
+    zs[other.id].us = 6;
+    for (const n of other.neighbours) if (zs[n].owner === 'enemy') zs[n].enemy = Math.min(zs[n].enemy, 6);
+    zs[from].enemy = 6;
+    expect(planWar(L(), zs, 2).enemy!.to).not.toBe(other.id);
+    expect(planWar(L(), zs, 2, [other.id]).enemy!.to).toBe(other.id);
+    expect(planWar(L(), zs, 1, [other.id]).enemy!.to).toBe(other.id);
+    expect(planWar(L(), zs, 3, [other.id]).enemy?.to).not.toBe(other.id);
+  });
+
+  it('remembers what the enemy lost this turn', () => {
+    const war = newWar(world, 0);
+    const fight = war.zones.findIndex((z) => z.owner === 'contested');
+    settleWar(world, war, quiet({ kills: tanksAt(fight, 6), line: 2 }));
+    expect(war.zones[fight].owner).toBe('us');
+    expect(war.retake).toContain(fight);
+  });
+
+  it('a dug-in column holds harder, and quiet zones regrow faster, for a better line', () => {
+    expect(DUG_IN_BY[1]).toBeGreaterThan(DUG_IN_BY[3]);
+    const Lz = L();
+    const target = Lz.zones.find((z) => newWar(world, 0).zones[z.id].owner === 'enemy' && z.id !== Lz.hq)!;
+    const dug = (line: 1 | 3) => {
+      const w = newWar(world, 0);
+      w.plan = { enemy: null, ours: null };
+      w.zones[target.id].enemy = 3;
+      return settleWar(world, w, quiet({ line, dugIn: [[target.x, target.z]] })).frames.mission[target.id].enemy;
+    };
+    expect(dug(1) - dug(3)).toBe(DUG_IN_BY[1] - DUG_IN_BY[3]);
+    const grow = (line: 1 | 2) => {
+      const w = newWar(world, 0);
+      w.plan = { enemy: null, ours: null };
+      w.zones[target.id].enemy = 3;
+      const s = settleWar(world, w, quiet({ line, strength: 90 }));
+      return s.frames.supply[target.id].enemy - s.frames.attacks[target.id].enemy;
+    };
+    expect(grow(1)).toBeGreaterThan(grow(2));
   });
 });
 
