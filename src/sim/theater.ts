@@ -15,7 +15,9 @@
 //
 // Pure: no three.js, no DOM.
 
-import { FRONT_MIN, FRONT_WIN, MAX_STRENGTH, START_STRENGTH } from './front';
+import { FRONT_MIN, FRONT_WIN, MAX_STRENGTH, START_STRENGTH, type Front } from './front';
+import type { World } from './terrain';
+import { zoneLayout } from './war';
 
 export interface Neighbour {
   /** As on the theater map: 1ST BDE. */
@@ -73,6 +75,8 @@ export function ensureTheater(f: { km: number; theater?: Neighbour[] }): Neighbo
 export interface OurTurn {
   taken: { x: number }[];
   lost: { x: number }[];
+  /** A flank mission (21.4): flown and its target hit (FLANK_HIT), or offered and not flown (−FLANK_MISS), on that side. */
+  flank?: { side: -1 | 1; km: number }[];
 }
 
 export interface NeighbourChange {
@@ -104,6 +108,7 @@ export function rollTheater(theater: Neighbour[], line: 1 | 2 | 3, ours: OurTurn
     if (Math.abs(side) === 1) {
       if (tookGround) move += HELP_TAKEN;
       if (ours.lost.some((z) => Math.sign(z.x) === Math.sign(side))) move -= COST_LOST;
+      for (const f of ours.flank ?? []) if (f.side === side) move += f.km;
     }
     n.strength = tenth(Math.max(STRENGTH_MIN, Math.min(MAX_STRENGTH, n.strength - (gained ? WEAR_GAIN : WEAR_LOSE) + REGROW_LINE[line])));
     const before = n.km;
@@ -130,4 +135,68 @@ export function theaterNews(changes: NeighbourChange[]): string[] {
     else out.push(`${where}, ${c.name} HELD`);
   }
   return out;
+}
+
+// ------------------------------------------------------------------------------ flanks (PLAN.md 21.4)
+
+export type FlankState = 'open' | 'covered' | 'even';
+export type Side = 'west' | 'east';
+
+export interface Flank {
+  state: FlankState;
+  /** The brigade on that side. */
+  name: string;
+  /** How far it is ahead of us (behind: negative), km. */
+  gap: number;
+}
+
+export type Flanks = Record<Side, Flank>;
+
+/** A brigade this far behind us leaves that flank open; this far ahead, covers it, km. */
+export const FLANK_GAP = 3;
+/** A flank mission flown with its target hit: the brigade there gains this much more on its next roll; offered and not flown, loses this much more, km. */
+export const FLANK_HIT = 2;
+export const FLANK_MISS = 1;
+
+/** Where a front stands in the theater: whole sectors won and km into the current one. */
+const depth = (sector: number, km: number) => sector * FRONT_WIN + km;
+
+/** Our flanks: the brigades next door against our front. */
+export function flanksOf(theater: Neighbour[], sector: number, km: number): Flanks {
+  const ours = depth(sector, km);
+  const flank = (n: Neighbour): Flank => {
+    const gap = Math.round((depth(n.sector, n.km) - ours) * 10) / 10;
+    return { state: gap <= -FLANK_GAP ? 'open' : gap >= FLANK_GAP ? 'covered' : 'even', name: n.name, gap };
+  };
+  return { west: flank(theater[1]), east: flank(theater[2]) };
+}
+
+/** Put the flanks on the world's war, for the offers and the war map. Nothing without a war. */
+export function markFlanks(world: World, front: Front) {
+  if (world.war) world.war.flanks = flanksOf(ensureTheater(front), front.sector ?? 0, front.km);
+}
+
+/** The side a point is on: west of the middle, or east. */
+export const sideOf = (x: number): Side => (x < 0 ? 'west' : 'east');
+
+/** What a war turn did, for the brigades either side: from the settlement, and the flank mission. */
+export interface TheaterTurn {
+  taken: string[];
+  lost: string[];
+  basesLost: string[];
+  /** The side of a flank mission flown, and whether its target was hit. */
+  flown?: { side: Side; hit: boolean } | null;
+  /** Flank missions offered and not flown, by the zone they were about. */
+  unflown?: number[];
+}
+
+/** The brigades either side fight their war turn after ours. Changes the front's theater. */
+export function theaterTurn(world: World, front: Front, t: TheaterTurn, line: 1 | 2 | 3, rand: () => number): NeighbourChange[] {
+  const layout = zoneLayout(world);
+  const at = (name: string) => layout.zones.find((z) => z.name === name) ?? { x: 0 };
+  const sign = (side: Side): -1 | 1 => (side === 'west' ? -1 : 1);
+  const flank: { side: -1 | 1; km: number }[] = [];
+  if (t.flown?.hit) flank.push({ side: sign(t.flown.side), km: FLANK_HIT });
+  for (const zone of t.unflown ?? []) if (layout.zones[zone]) flank.push({ side: sign(sideOf(layout.zones[zone].x)), km: -FLANK_MISS });
+  return rollTheater(ensureTheater(front), line, { taken: t.taken.map(at), lost: [...t.lost, ...t.basesLost].map(at), flank }, rand);
 }

@@ -8,6 +8,7 @@ import { frontStrength, MAX_STRENGTH, START_STRENGTH, wearDown } from '../sim/fr
 import { rng } from '../sim/math';
 import { evolveOrbat } from '../sim/orbat';
 import { applyWar, settleWar, WAVE_FRONT, warKm } from '../sim/war';
+import { markFlanks, theaterTurn } from '../sim/theater';
 import { Gfx, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperPage } from '../ui/theme';
 import { button } from '../ui/widgets';
@@ -63,7 +64,11 @@ export class StandDownScreen extends Menu {
     const world = app.ctx.world;
     // (as the debrief's war turn, with no flight: careerScreens.ts DebriefScreen)
     wearDown(front, { destroyed: [], losses: [] });
-    const zones = settleWar(world, war, { kills: [], losses: [], objectives: [], strength: frontStrength(front), line: app.roster.line, unflown: app.unflown });
+    const zones = settleWar(world, war, { kills: [], losses: [], objectives: [], strength: frontStrength(front), line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks });
+    // the brigades either side fight on (theater.ts); a flank mission offered goes unflown
+    const theater = app.onOwnSector
+      ? theaterTurn(world, front, { ...zones, unflown: app.unflown.filter((u) => u.kind === 'flank').map((u) => u.zone) }, app.roster.line, rng(this.seed * 53 + 11))
+      : [];
     app.unflown = [];
     if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);
     if (zones.won || zones.regionLost) {
@@ -79,11 +84,12 @@ export class StandDownScreen extends Menu {
     }
     front.km = warKm(world, war);
     applyWar(world, war);
+    markFlanks(world, front);
     evolveOrbat(world, war, frontStrength(front), rng(this.seed * 31 + 7));
     if (c) nextTurn(c, { easy: easy(app) });
     app.mission = null;
     app.saveRoster();
-    app.go(new WarScreen(app, zones, () => app.summary()));
+    app.go(new WarScreen(app, zones, () => app.summary(), theater));
   }
 
   protected key(code: string) {

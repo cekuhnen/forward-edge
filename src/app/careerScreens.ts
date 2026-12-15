@@ -24,8 +24,8 @@ import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, MAX_STRENGTH, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
-import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, zoneLayout, type Settlement } from '../sim/war';
-import { ensureTheater, rollTheater, type NeighbourChange } from '../sim/theater';
+import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
+import { markFlanks, theaterTurn, type NeighbourChange } from '../sim/theater';
 import { evolveOrbat } from '../sim/orbat';
 import { learn } from '../sim/learn';
 import { rng } from '../sim/math';
@@ -401,20 +401,22 @@ export class DebriefScreen extends Menu {
       const own = app.coop?.role !== 'guest';
       if (own && r.orbat) war.orbat = structuredClone(r.orbat);
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown,
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
       // fresh formations add to the enemy's overall strength too
       if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);
-      app.unflown = [];
-      // the brigades either side fight their own war turn (theater.ts); not over a co-op lead's sector
+      // the brigades either side fight their own war turn (theater.ts); not over a co-op lead's sector.
+      // A flank mission (21.4) flown and hit helps the brigade on that side; one not flown costs it
       let theater: NeighbourChange[] = [];
       if (own && ownSector) {
-        const at = (name: string) => zoneLayout(world).zones.find((z) => z.name === name) ?? { x: 0 };
-        theater = rollTheater(ensureTheater(front), app.roster.line, {
-          taken: zones.taken.map(at), lost: [...zones.lost, ...zones.basesLost].map(at),
-        }, rng((m?.seed ?? 1) * 53 + 11));
+        theater = theaterTurn(world, front, {
+          ...zones, flown: app.flankFlown ? { side: app.flankFlown, hit: r.primary } : null,
+          unflown: app.unflown.filter((u) => u.kind === 'flank').map((u) => u.zone),
+        }, app.roster.line, rng((m?.seed ?? 1) * 53 + 11));
       }
+      app.unflown = [];
+      app.flankFlown = null;
       if (zones.won) {
         front.won++;
         front.strength = START_STRENGTH;
@@ -433,6 +435,7 @@ export class DebriefScreen extends Menu {
       // the enemy learns how you fight (learn.ts), and its groups follow the war till the next mission
       if (own && r.style) war.habits = learn(war.habits, r.style);
       applyWar(world, war);
+      markFlanks(world, front);
       evolveOrbat(world, war, frontStrength(front), rng((m?.seed ?? 1) * 31 + 7));
       // what the flight cost the company: aircraft, crews, the depot (company.ts)
       this.companyNews = chargeCompany(app, r);

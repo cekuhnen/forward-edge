@@ -14,6 +14,7 @@ import { KiowaArmingScreen } from './kiowaArming';
 import type { Mission, MissionOptions } from '../sim/mission';
 import type { UnitGroup } from '../sim/units';
 import { warOffers, type OfferKind } from '../sim/offers';
+import { markFlanks, type Side } from '../sim/theater';
 import { grounded, newCompany, type Company } from '../sim/company';
 import { StandDownScreen } from './companyScreens';
 import { ChoiceScreen } from './warScreens';
@@ -117,6 +118,8 @@ export class App {
   private visiting: War | null = null;
   /** The missions offered on the war map and not chosen: fought without you at the war turn (PLAN.md 20.2). */
   unflown: { kind: OfferKind; zone: number }[] = [];
+  /** The side of the flank mission chosen on the war map (PLAN.md 21.4), or null. */
+  flankFlown: Side | null = null;
 
   constructor(root: HTMLElement) {
     const settings = loadSettings();
@@ -265,6 +268,8 @@ export class App {
     const war = this.war;
     applyFront(this.ctx.world, frontKm, strength);
     applyWar(this.ctx.world, war);
+    // the brigades either side: an open flank changes the war turn and the offers (theater.ts)
+    if (this.front) markFlanks(this.ctx.world, this.front);
     // the enemy line lays out its groups' air defence (units.ts layered)
     this.ctx.world.enemyLine = this.roster.line;
     // the enemy's groups are placed once and remembered from then on (orbat.ts)
@@ -275,6 +280,7 @@ export class App {
     const groups = createCombat(this.ctx.world, seed).groups;
     const offers = war ? warOffers(this.ctx.world, seed, groups) : [];
     this.unflown = [];
+    this.flankFlown = null;
     // nothing ready to fly, or you are wounded: the war turns without you (company.ts)
     const down = !co && this.company ? grounded(this.company) : null;
     if (war && down) {

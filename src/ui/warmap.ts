@@ -55,6 +55,7 @@ const fig = (n: number) => (n > 0 ? String(Math.max(1, Math.round(n))) : '0');
 export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout, zones: ZoneState[], o: WarMapOptions) {
   drawTerrainMap(g, world, v, PAL.grass, true);
   drawZones(g, v, { layout, zones, orbat: world.war?.orbat }, { pieces: true });
+  drawOpenFlanks(g, v, world);
   g.frame(v.x - 1, v.y - 1, v.w + 2, v.h + 2, PAL.black);
   const ctx = g.ctx;
   ctx.save();
@@ -116,6 +117,34 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
   g.rect(v.x + 2, v.y + v.h - 10, sheet.length * 4 + 3, 8, 'rgba(0,0,0,0.65)');
   g.text(sheet, v.x + 4, v.y + v.h - 9, PAL.white, 'small');
   ctx.restore();
+}
+
+/** Pixels of red hatching along an open flank's edge (PLAN.md 21.4). */
+const FLANK_BAND = 5;
+
+/** An open flank: its edge of the map hatched red, where the enemy can come round. */
+export function drawOpenFlanks(g: Gfx, v: MapView, world: World) {
+  const f = world.war?.flanks;
+  if (!f) return;
+  const ctx = g.ctx;
+  for (const side of ['west', 'east'] as const) {
+    if (f[side].state !== 'open') continue;
+    const x = side === 'west' ? v.x : v.x + v.w - FLANK_BAND;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, v.y, FLANK_BAND, v.h);
+    ctx.clip();
+    g.rect(x, v.y, FLANK_BAND, v.h, 'rgba(255,40,40,0.25)');
+    ctx.strokeStyle = WAR_RED;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -FLANK_BAND; d < v.h; d += 4) {
+      ctx.moveTo(x, v.y + d + FLANK_BAND);
+      ctx.lineTo(x + FLANK_BAND, v.y + d);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 /** Where a mark goes: on its point, or lifted clear when a zone's figures are there. */

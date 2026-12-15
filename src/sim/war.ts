@@ -28,6 +28,7 @@ import type { UnitKind } from './units';
 import { lessons, type Habits, type Lessons } from './learn';
 import type { Orbat } from './orbat';
 import type { OfferKind } from './offers';
+import type { Flanks, Side } from './theater';
 import type { Company } from './company';
 
 export type ZoneKind = 'base' | 'town' | 'village' | 'crossroads' | 'crossing' | 'hill' | 'point';
@@ -113,6 +114,8 @@ export interface WarMap {
   orbat?: Orbat;
   /** What the enemy has learnt of the pilot (learn.ts): one more Hind for a pilot who kills from cover. */
   lessons?: Lessons;
+  /** The brigades either side against us (theater.ts, PLAN.md 21.4): an open flank lets the enemy in from that edge. */
+  flanks?: Flanks;
 }
 
 export const MIN_ZONES = 12;
@@ -189,6 +192,8 @@ export const REGROW_BY: Record<1 | 2 | 3, number> = { 1: 1.5, 2: 1, 3: 1 };
 /** Kill points in one zone in one flight that bring the enemy's air defence up there and next door, at most AD_MAX extra a zone (PLAN.md 20.6). */
 export const AD_GROW = 10;
 export const AD_MAX = 3;
+/** A covered flank: our zones on that edge regrow this much more a turn (PLAN.md 21.4). */
+export const COVER_REGROW = 1;
 /** Their HQ, the last of their ground, loses this much a turn. */
 export const SIEGE = 1;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
@@ -493,7 +498,8 @@ export function applyWar(world: World, war: War | null) {
     world.war = undefined;
     return;
   }
-  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits) };
+  // the flanks come from the theater (theater.ts markFlanks), not the war: kept across a re-apply
+  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks };
   world.front = undefined;
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
@@ -542,6 +548,8 @@ export interface Battle {
   line?: 1 | 2 | 3;
   /** The missions offered and not flown (offers.ts): fought without you. */
   unflown?: { kind: OfferKind; zone: number }[];
+  /** Our flanks (theater.ts): open, the enemy supplies and reinforces from that edge; covered, our zones there regrow faster. */
+  flanks?: Flanks;
 }
 
 /** A mission offered and not flown, and how it went without you. */
@@ -586,6 +594,9 @@ export interface Settlement {
   shaken: string[];
   /** A second collapse: the sector is given up, and the war moves to a new one (PLAN.md 20.5). */
   regionLost: boolean;
+  /** Our flanks this turn (21.4): open ones let the enemy in from that edge, covered ones help our zones there. */
+  openFlanks: Side[];
+  coveredFlanks: Side[];
   /** Zones where you killed enough that the enemy brings up more air defence there and next door. */
   thickened: string[];
   /** The zones at each step of the turn, for the war map: before, after the mission, after the attacks, after supply, with next turn's massing. */
@@ -667,7 +678,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const out: Settlement = {
     taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
     moves: [], spoiled, surrendered: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
-    elsewhere: [], shaken: [...shaken].map((i) => layout.zones[i].name), regionLost: false, thickened: [],
+    elsewhere: [], shaken: [...shaken].map((i) => layout.zones[i].name), regionLost: false, thickened: [], openFlanks: [], coveredFlanks: [],
     frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
   };
   // the bases' zones are told as the bases, below
@@ -741,7 +752,13 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // enemy's towards what it can hold (and down to it), less what the trucks destroyed would have
   // brought; a pocket cut off loses 1, and at 0 gives up
   const cap = Math.min(ZONE_MAX, Math.ceil(b.strength / 10));
-  const fed = { us: supplied(layout, zs, 'us'), enemy: supplied(layout, zs, 'enemy') };
+  const open = flankSides(b.flanks, 'open'), covered = flankSides(b.flanks, 'covered');
+  out.openFlanks = open;
+  out.coveredFlanks = covered;
+  const fed = { us: supplied(layout, zs, 'us'), enemy: supplied(layout, zs, 'enemy', open) };
+  // a covered flank: our zones on that edge regrow faster
+  const coveredEdge = new Set(covered.flatMap((side) => edgeZones(layout, side)));
+  const regrowUs = (i: number) => 1 + (coveredEdge.has(i) ? COVER_REGROW : 0);
   let trucks = Math.floor(b.kills.filter((k) => k.kind === 'truck' && zs[at(k.x, k.z)].owner !== 'us').length * INTERDICT);
   // the enemy feeds its front first
   const order = layout.zones.map((z) => z.id).sort((a, c) => frontRank(layout, zs, a) - frontRank(layout, zs, c));
@@ -759,8 +776,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
           out.surrendered.push({ name: layout.zones[i].name, side: 'us' });
           note(out.lost, i);
         }
-      } else if (quiet) s.us = Math.min(GARRISON, s.us + 1);
-    } else if (s.owner === 'us' && quiet) s.us = Math.min(GARRISON, s.us + 1);
+      } else if (quiet) s.us = Math.min(GARRISON, s.us + regrowUs(i));
+    } else if (s.owner === 'us' && quiet) s.us = Math.min(GARRISON, s.us + regrowUs(i));
     else if (s.owner === 'contested') {
       // a fight cut off from one side's rear: that side withers in it (their HQ, alone, is under siege)
       const name = layout.zones[i].name;
@@ -836,15 +853,23 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   if (b.line) {
     const every = WAVE_EVERY[b.line];
     if (turn % every === 0) {
-      const reach = supplied(layout, zs, 'enemy');
-      const room = (i: number) => reach[i] && zs[i].owner !== 'us' && zs[i].enemy < ZONE_MAX;
+      const reach = supplied(layout, zs, 'enemy', open);
+      // an open flank: they come in from that edge, into our zones there too
+      const openEdge = new Set(open.flatMap((side) => edgeZones(layout, side)));
+      const room = (i: number) => ((reach[i] && zs[i].owner !== 'us') || openEdge.has(i)) && zs[i].enemy < ZONE_MAX;
+      // round an open flank first: its edge zones at the front
+      const flankFirst = (i: number) => (openEdge.has(i) && frontRank(layout, zs, i) === 0 ? 0 : 1);
       const targets = layout.zones.map((z) => z.id).filter(room)
-        .sort((a, c) => frontRank(layout, zs, a) - frontRank(layout, zs, c) || zs[a].enemy - zs[c].enemy);
+        .sort((a, c) => flankFirst(a) - flankFirst(c) || frontRank(layout, zs, a) - frontRank(layout, zs, c) || zs[a].enemy - zs[c].enemy);
       let left = WAVE_SIZE[b.line];
       for (const i of targets) {
         if (left <= 0) break;
         const add = Math.min(WAVE_EACH, left, ZONE_MAX - zs[i].enemy);
         zs[i].enemy = tenth(zs[i].enemy + add);
+        if (zs[i].owner === 'us') {
+          zs[i].owner = 'contested';
+          note(out.contested, i);
+        }
         left -= add;
         if (layout.zones[i].kind !== 'base') out.wave.zones.push(layout.zones[i].name);
       }
@@ -895,6 +920,17 @@ function frontRank(layout: ZoneLayout, zs: ZoneState[], i: number): number {
   return layout.zones[i].neighbours.some((n) => zs[n].owner !== zs[i].owner) ? 0 : 1;
 }
 
+/** The zones on the sector's west or east edge (not the home base's). */
+export function edgeZones(layout: ZoneLayout, side: Side): number[] {
+  const edge = side === 'west' ? -HALF : HALF;
+  return layout.zones.filter((z) => z.id !== layout.home && z.poly.some(([px]) => Math.abs(px - edge) <= 1)).map((z) => z.id);
+}
+
+/** The sides whose flank is in this state. */
+export function flankSides(flanks: Flanks | undefined, state: 'open' | 'covered'): Side[] {
+  return flanks ? (['west', 'east'] as const).filter((f) => flanks[f].state === state) : [];
+}
+
 /** The zones on the sector's north edge: the enemy's rear. */
 export function enemyRear(layout: ZoneLayout): number[] {
   return layout.zones.filter((z) => z.poly.some(([, pz]) => pz <= -HALF + 1)).map((z) => z.id);
@@ -904,10 +940,12 @@ export function enemyRear(layout: ZoneLayout): number[] {
  * Which zones a side can supply: those linked to its rear (ours the home base, the enemy's the
  * north edge) through zones it holds or is fighting for.
  */
-export function supplied(layout: ZoneLayout, zs: ZoneState[], side: 'us' | 'enemy'): boolean[] {
+export function supplied(layout: ZoneLayout, zs: ZoneState[], side: 'us' | 'enemy', openFlanks: Side[] = []): boolean[] {
   const pass = (i: number) => zs[i].owner === side || zs[i].owner === 'contested';
   const out = zs.map(() => false);
-  const queue = (side === 'us' ? [layout.home] : enemyRear(layout)).filter(pass);
+  // the enemy's rear is its north edge, and the side edge of an open flank (PLAN.md 21.4)
+  const rear = side === 'us' ? [layout.home] : [...enemyRear(layout), ...openFlanks.flatMap((f) => edgeZones(layout, f))];
+  const queue = [...new Set(rear)].filter(pass);
   for (const i of queue) out[i] = true;
   while (queue.length) {
     const i = queue.shift()!;

@@ -5,6 +5,8 @@
 //           fits; otherwise a strike on what holds the zone)
 //   spoil   hit the enemy massing for its attack: hit hard enough, the attack is called off
 //   deep    cut their supply (trucks destroyed starve their zones) or strike deep behind the line
+//   flank   with a flank open (PLAN.md 21.4), in place of deep: hit them on that edge, and the
+//           brigade there gains ground; not flown, it loses more
 //
 // The plans come from the war (war.ts planWar); the first groups were placed where they point
 // (units.ts). A side with no plan, or a zone with nothing in it, gives its place to a strike at
@@ -12,10 +14,10 @@
 
 import { planGround, type GroundWant } from './troops';
 import { targetable, type UnitGroup } from './units';
-import { CONTEST, frontZones, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
+import { CONTEST, edgeZones, flankSides, frontZones, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
 import type { World } from './terrain';
 
-export type OfferKind = 'attack' | 'spoil' | 'deep' | 'strike';
+export type OfferKind = 'attack' | 'spoil' | 'deep' | 'strike' | 'flank';
 
 export interface Offer {
   kind: OfferKind;
@@ -114,15 +116,30 @@ export function warOffers(world: World, seed: number, all: UnitGroup[]): Offer[]
     if (g) out.push(strike('spoil', g, `BREAK UP THE ${g.label} MASSING AT ${shortName(layout.zones[from].name)}`, theirStake(map, from, to)));
   }
 
-  // deep: their supply in their own zones, the deepest first; else the deepest group behind the front
   const front = new Set(frontZones(map));
   const home = world.home;
   const depth = (g: UnitGroup) => -Math.hypot(g.x - home.x, g.z - home.z);
+
+  // an open flank, in place of deep: the group nearest that edge in their ground there, the southernmost first
+  for (const side of flankSides(map.flanks, 'open')) {
+    if (out.length >= 3 || out.some((o) => o.kind === 'flank')) break;
+    const edge = new Set(edgeZones(layout, side));
+    const there = groups.filter((g) => !used.has(g.id) && edge.has(zoneAt(layout, g.x, g.z)) && map.zones[zoneAt(layout, g.x, g.z)].owner !== 'us');
+    there.sort((a, b) => b.z - a.z);
+    const g = there[0];
+    if (!g) continue;
+    const brigade = map.flanks![side].name;
+    const left = side === 'west' ? 'LEFT' : 'RIGHT';
+    out.push(strike('flank', g, `${left} FLANK: ${g.label} AT ${shortName(layout.zones[zoneAt(layout, g.x, g.z)].name)}`, `HIT THEM HERE AND {blue:${brigade}} GAINS GROUND. LEAVE IT AND {red:IT FALLS BACK}`));
+  }
+
+  // deep (unless an open flank took its place): their supply in their own zones, the deepest first; else the deepest group behind the front
   const theirs = groups.filter((g) => !used.has(g.id) && map.zones[zoneAt(layout, g.x, g.z)].owner !== 'us').sort((a, b) => depth(a) - depth(b));
   const supply = theirs.find((g) => g.label === 'SUPPLY');
   const deep = theirs.find((g) => !front.has(zoneAt(layout, g.x, g.z)));
-  if (supply) out.push(strike('deep', supply, `CUT THEIR SUPPLY AT ${shortName(layout.zones[zoneAt(layout, supply.x, supply.z)].name)}`, 'EVERY TRUCK DESTROYED STARVES {green:ONE OF THEIR ZONES}'));
-  else if (deep) out.push(strike('deep', deep, `DEEP STRIKE: ${deep.label} AT ${shortName(layout.zones[zoneAt(layout, deep.x, deep.z)].name)}`, 'BEHIND THE LINE: EVERY KILL WEAKENS {green:THE WHOLE FRONT}'));
+  const flanked = out.some((o) => o.kind === 'flank');
+  if (!flanked && supply) out.push(strike('deep', supply, `CUT THEIR SUPPLY AT ${shortName(layout.zones[zoneAt(layout, supply.x, supply.z)].name)}`, 'EVERY TRUCK DESTROYED STARVES {green:ONE OF THEIR ZONES}'));
+  else if (!flanked && deep) out.push(strike('deep', deep, `DEEP STRIKE: ${deep.label} AT ${shortName(layout.zones[zoneAt(layout, deep.x, deep.z)].name)}`, 'BEHIND THE LINE: EVERY KILL WEAKENS {green:THE WHOLE FRONT}'));
 
   // short of three: strikes at the front, the nearest first
   const near = groups.filter((g) => !used.has(g.id)).sort((a, b) => depth(b) - depth(a));

@@ -5,23 +5,29 @@
 import { shortName, type Offer, type OfferKind } from '../sim/offers';
 import type { UnitGroup } from '../sim/units';
 import { warTag, zoneLayout, type Elsewhere, type Move, type Settlement, type War, type WarPlan, type ZoneLayout, type ZoneState } from '../sim/war';
-import { parseRich, wrapRich } from '../ui/font';
+import { parseRich, textWidth, wrapRich } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperBar, paperPage } from '../ui/theme';
 import { toScreen } from '../ui/mapdraw';
 import { drawWarMap, markAt, warView, type WarArrow } from '../ui/warmap';
 import { button, buttonWidth } from '../ui/widgets';
 import { frontStrength } from '../sim/front';
-import { ensureTheater, theaterNews, type NeighbourChange } from '../sim/theater';
+import { ensureTheater, sideOf, theaterNews, type Flanks, type NeighbourChange } from '../sim/theater';
 import { drawTheater, theaterColumns } from '../ui/theatermap';
 import type { App, Screen } from './app';
 import { Menu } from './menu';
 
 const P = PAPER;
 
-/** The intel on next turn's plans: where the enemy masses, what HQ means to take. */
-function planLines(layout: ZoneLayout, plan: WarPlan): string[] {
+const FLANK_WORD = { west: 'LEFT', east: 'RIGHT' } as const;
+
+/** The intel on next turn's plans: where the enemy masses, what HQ means to take; and an open flank (21.4). */
+function planLines(layout: ZoneLayout, plan: WarPlan, flanks?: Flanks): string[] {
   const out: string[] = [];
+  for (const side of ['west', 'east'] as const) {
+    const f = flanks?.[side];
+    if (f?.state === 'open') out.push(`{red:${FLANK_WORD[side]} FLANK OPEN: ${f.name} ${Math.abs(f.gap)} KM BEHIND}`);
+  }
   const name = (i: number) => shortName(layout.zones[i].name);
   for (const t of [plan.enemy, plan.second]) if (t) out.push(t.from === t.to ? `{red:ENEMY MASSING IN ${name(t.to)}}` : `{red:ENEMY MASSING NEAR ${name(t.to)}}`);
   if (plan.ours) out.push(`{blue:HQ PLANS TO TAKE ${name(plan.ours.to)}}`);
@@ -45,7 +51,7 @@ export interface Choice {
   offers: Offer[];
 }
 
-const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT' };
+const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT', flank: 'OUR FLANK' };
 
 export class ChoiceScreen extends Menu {
   private pick = 0;
@@ -56,6 +62,8 @@ export class ChoiceScreen extends Menu {
 
   private fly() {
     this.app.unflown = this.c.offers.filter((_, i) => i !== this.pick).map((o) => ({ kind: o.kind, zone: o.zone }));
+    const chosen = this.c.offers[this.pick];
+    this.app.flankFlown = chosen.kind === 'flank' ? sideOf(chosen.x) : null;
     this.app.orders(this.c.seed, this.c.groups, this.c.offers[this.pick].aim);
   }
 
@@ -100,13 +108,15 @@ export class ChoiceScreen extends Menu {
 
     // under the map: the intel, and how the war stands
     let y = v.y + v.h + 5;
-    for (const line of planLines(layout, plan ?? { enemy: null, ours: null })) {
+    for (const line of planLines(layout, plan ?? { enemy: null, ours: null }, world.war?.flanks).slice(0, 4)) {
       g.rich(line, 6, y, 154, P.text, PAPER_COLORS, 'small');
       y += 8;
     }
-    g.text(warTag(this.war), 6, y, P.text, 'small');
-    y += 9;
-    if (this.app.front) button(g, this.hits, { x: 6, y, w: buttonWidth('T THEATER', 'small', 4), h: 10 }, 'T THEATER', () => openTheater(this.app, this), { style: 'grey', font: 'small' });
+    const tag = warTag(this.war);
+    g.text(tag, 6, y, P.text, 'small');
+    // the theater just after it
+    const bw = buttonWidth('T THEATER', 'small', 4);
+    if (this.app.front) button(g, this.hits, { x: 6 + textWidth(tag, 'small') + 6, y: y - 2, w: bw, h: 10 }, 'T THEATER', () => openTheater(this.app, this), { style: 'grey', font: 'small' });
 
     // the missions, one card each
     const x = 174, w = W - x - 4;
@@ -236,6 +246,8 @@ export class WarScreen extends Menu {
     if (s.wave.strength) supply.push(`{red:FRESH ENEMY FORMATIONS COME UP}`);
     else if (s.nextWave === 1) supply.push(`{red:MORE OF THEM EXPECTED NEXT TURN}`);
     if (s.thickened.length) supply.push(`{red:MORE AIR DEFENCE AT ${shortName(s.thickened[0])}}`);
+    for (const side of s.openFlanks) supply.push(`{red:${FLANK_WORD[side]} FLANK OPEN}: THEY COME ROUND IT`);
+    for (const side of s.coveredFlanks) supply.push(`{blue:${FLANK_WORD[side]} FLANK COVERED}: OUR ZONES THERE RECOVER FASTER`);
     if (!supply.length) supply.push('BOTH SIDES BRING UP MORE');
     this.beats.push({ at: t, title: 'SUPPLY', lines: supply.slice(0, 4) });
     this.steps.push({ at: t + 0.3, zones: f.supply });
@@ -260,7 +272,7 @@ export class WarScreen extends Menu {
     }
 
     // next turn: both sides mass
-    this.beats.push({ at: t, title: 'NEXT TURN', lines: planLines(layout, s.plan) });
+    this.beats.push({ at: t, title: 'NEXT TURN', lines: planLines(layout, s.plan, app.ctx.world.war?.flanks) });
     this.steps.push({ at: t + 0.2, zones: f.plans });
     this.nextTurn = t + 0.2;
     this.end = t + 0.2 + TICK;
