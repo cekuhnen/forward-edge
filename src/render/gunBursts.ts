@@ -16,7 +16,13 @@ import type { Look } from './world';
 /** At most this many bursts drawn at once (the oldest go first). */
 const MAX_BURSTS = 90;
 /** Fragments thrown out by each burst, by look. */
-const FRAGS = { day: 6, night: 10, flir: 10 } as const;
+const FRAGS = { day: 12, night: 18, flir: 16 } as const;
+/**
+ * A round striking a vehicle throws more off the steel: a fan of hot metal, faster, flatter and
+ * brighter than what the earth throws, and lasting a little longer. Extra sparks per hit, by look.
+ */
+const METAL_FRAGS = { day: 14, night: 18, flir: 14 } as const;
+const METAL_LIFE = 0.65;
 /** Seconds the flash lasts, the fragments fly, and the hot cloud hangs on the infrared camera. */
 const FLASH_LIFE = 0.24;
 const FRAG_LIFE = 0.5;
@@ -59,6 +65,8 @@ interface Burst {
   z: number;
   at: number;
   seed: number;
+  /** Struck a vehicle, not the ground. */
+  metal: boolean;
 }
 
 export class GunBursts {
@@ -69,10 +77,10 @@ export class GunBursts {
   private fragGeo = new THREE.BoxGeometry(0.25, 0.25, 1);
   readonly group = new THREE.Group();
 
-  /** A round bursting at (x, y, z) at combat time `now`. */
-  add(x: number, y: number, z: number, now: number) {
+  /** A round bursting at (x, y, z) at combat time `now`; `metal` when it struck a vehicle. */
+  add(x: number, y: number, z: number, now: number, metal = false) {
     if (this.list.length >= MAX_BURSTS) this.list.shift();
-    this.list.push({ x, y, z, at: now, seed: Math.random() });
+    this.list.push({ x, y, z, at: now, seed: Math.random(), metal });
   }
 
   clear() {
@@ -80,7 +88,7 @@ export class GunBursts {
   }
 
   update(look: Look, now: number, eye: THREE.Vector3) {
-    const last = look === 'flir' ? CLOUD_LIFE : FRAG_LIFE;
+    const last = look === 'flir' ? CLOUD_LIFE : Math.max(FRAG_LIFE, METAL_LIFE);
     this.list = this.list.filter((b) => now - b.at < last && now >= b.at - 0.05);
     const col = COLOURS[look];
     let n = 0;
@@ -140,14 +148,56 @@ export class GunBursts {
           const vx = Math.cos(a) * vh, vz = Math.sin(a) * vh;
           const y = b.y + 0.3 + vy * age - 0.5 * G * age * age;
           if (y < b.y - 0.5) continue;
+          // some bigger, some smaller, so the shower is not all one size
+          const size = 0.65 + 0.7 * ((Math.sin(i * 5.7 + b.seed * 63) + 1) / 2);
           const m = next(true);
           m.position.set(b.x + vx * age, y, b.z + vz * age);
           // a streak along its flight, as the eye sees a fast spark
           dir.set(vx, vy - G * age, vz);
           m.lookAt(m.position.x + dir.x, m.position.y + dir.y, m.position.z + dir.z);
-          m.scale.set(w, w, Math.max(w * 2, dir.length() * FRAG_STREAK[look]));
+          m.scale.set(w * size, w * size, Math.max(w * size * 2, dir.length() * FRAG_STREAK[look]));
           const mat = m.material as THREE.MeshBasicMaterial;
-          mat.color.copy(col.frag).multiplyScalar((1 - t) ** 1.3 * (look === 'day' ? 0.7 : 1));
+          mat.color.copy(col.frag).multiplyScalar((1 - t) ** 1.3 * (look === 'day' ? 0.7 : 1) * (0.75 + 0.25 * size));
+          mat.opacity = 1;
+        }
+      }
+      // off a vehicle: a fan of bright sparks off the steel, fast and flat, bouncing off the ground
+      if (b.metal && age < METAL_LIFE) {
+        const t = age / METAL_LIFE;
+        const k = METAL_FRAGS[look];
+        const w = Math.max(FRAG_WIDTH[look] * 0.8, farLeast(dist, FRAG_MIN[look]));
+        for (let i = 0; i < k; i++) {
+          const r1 = (Math.sin(i * 9.1 + b.seed * 77) + 1) / 2;
+          const r2 = (Math.sin(i * 4.7 + b.seed * 29) + 1) / 2;
+          const r3 = (Math.sin(i * 2.3 + b.seed * 53) + 1) / 2;
+          const a = b.seed * 11 + (i / k) * Math.PI * 2 + (r1 - 0.5) * 0.8;
+          const speed = 35 + 40 * r2;
+          const lift = 0.1 + 0.55 * r3;
+          const vh = speed * Math.sqrt(1 - lift * lift);
+          let vy = speed * lift;
+          const vx = Math.cos(a) * vh, vz = Math.sin(a) * vh;
+          // each spark lives its own span, so they wink out one by one
+          const own = METAL_LIFE * (0.45 + 0.55 * r1);
+          if (age > own) continue;
+          let y = b.y + vy * age - 0.5 * G * age * age;
+          // once down, it skips off the ground once, low
+          const floor = b.y - 1;
+          if (y < floor) {
+            const tDown = (vy + Math.sqrt(vy * vy + 2 * G * (b.y - floor))) / G;
+            const after = age - tDown;
+            vy = (vy - G * tDown) * -0.35;
+            y = floor + vy * after - 0.5 * G * after * after;
+            if (y < floor) continue;
+            vy -= G * after;
+          } else vy -= G * age;
+          const m = next(true);
+          m.position.set(b.x + vx * age, y, b.z + vz * age);
+          dir.set(vx, vy, vz);
+          m.lookAt(m.position.x + dir.x, m.position.y + dir.y, m.position.z + dir.z);
+          const ws = w * (0.6 + 0.6 * r2);
+          m.scale.set(ws, ws, Math.max(ws * 2, dir.length() * FRAG_STREAK[look] * 1.2));
+          const mat = m.material as THREE.MeshBasicMaterial;
+          mat.color.copy(col.flash).lerp(col.frag, t).multiplyScalar((1 - age / own) ** 1.1 * (look === 'day' ? 0.85 : 1.1));
           mat.opacity = 1;
         }
       }

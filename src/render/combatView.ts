@@ -952,8 +952,10 @@ export class CombatView {
       if (b.kind === 'hedp') {
         m.visible = false;
         if (isNew) {
-          this.gunBursts.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
-          this.gunBurstsIr.add(b.p[0], b.p[1], b.p[2], c.time - b.age);
+          // a round that struck a vehicle leaves a spark blast at the very same point
+          const metal = c.blasts.some((o) => o.kind === 'spark' && o.p[0] === b.p[0] && o.p[1] === b.p[1] && o.p[2] === b.p[2]);
+          this.gunBursts.add(b.p[0], b.p[1], b.p[2], c.time - b.age, metal);
+          this.gunBurstsIr.add(b.p[0], b.p[1], b.p[2], c.time - b.age, metal);
         }
       }
       if (light && isNew && night) gf.flash(b.p[0], b.p[1], b.p[2], light[0], light[1], c.time, light[2]);
