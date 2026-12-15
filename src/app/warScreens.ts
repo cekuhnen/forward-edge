@@ -4,7 +4,8 @@
 
 import { shortName, type Offer, type OfferKind } from '../sim/offers';
 import type { UnitGroup } from '../sim/units';
-import { warTag, zoneLayout, type Move, type Settlement, type War, type WarPlan, type ZoneLayout, type ZoneState } from '../sim/war';
+import { warTag, zoneLayout, type Elsewhere, type Move, type Settlement, type War, type WarPlan, type ZoneLayout, type ZoneState } from '../sim/war';
+import { parseRich, wrapRich } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperBar, paperPage } from '../ui/theme';
 import { toScreen } from '../ui/mapdraw';
@@ -51,6 +52,7 @@ export class ChoiceScreen extends Menu {
   }
 
   private fly() {
+    this.app.unflown = this.c.offers.filter((_, i) => i !== this.pick).map((o) => ({ kind: o.kind, zone: o.zone }));
     this.app.orders(this.c.seed, this.c.groups, this.c.offers[this.pick].aim);
   }
 
@@ -194,6 +196,14 @@ export class WarScreen extends Menu {
     this.steps.push({ at: t + 0.5, zones: f.mission });
     t += 0.5 + TICK + 0.8;
 
+    // the missions not flown, fought without you; our troops left on their own
+    const elsewhere = s.elsewhere.map((e) => elsewhereShort(e));
+    for (const n of s.shaken) elsewhere.push(`{red:${shortName(n)}}: OUR TROOPS SHAKEN`);
+    if (elsewhere.length) {
+      this.beats.push({ at: t, title: 'ELSEWHERE', lines: elsewhere.slice(0, 4) });
+      t += 1.4;
+    }
+
     // the attacks across the borders, one arrow after another
     this.arrowsAt = t;
     // (an attack broken up is told under the mission)
@@ -222,9 +232,15 @@ export class WarScreen extends Menu {
       this.end = t + 1.2;
       return;
     }
+    // collapsed a second time: the sector is given up, and the war moves to a new one (App.ensureWorld)
+    if (s.regionLost) {
+      this.beats.push({ at: t, title: 'THE SECTOR IS LOST', lines: ['{red:THE FRONT HAS COLLAPSED AGAIN}', 'HQ GIVES THE SECTOR UP. THE WAR GOES ON ON NEW GROUND'] });
+      this.end = t + 1.2;
+      return;
+    }
     // the front collapsed: the war starts again here
     if (s.collapsed) {
-      this.beats.push({ at: t, title: 'THE FRONT COLLAPSED', lines: ['{red:BACK TO THE START LINE}'] });
+      this.beats.push({ at: t, title: 'THE FRONT COLLAPSED', lines: ['{red:BACK TO THE START LINE}', '{red:ONCE MORE AND THE SECTOR IS LOST}'] });
       t += 1.2;
     }
 
@@ -285,8 +301,12 @@ export class WarScreen extends Menu {
     // the story so far, on the right
     const x = 198, w = W - x - 4;
     let y = 21;
-    for (const b of this.beats) {
-      if (t < b.at) break;
+    // the newest steps stay in view: the oldest go when the column is full
+    const lineH = (line: string) => wrapRich(parseRich(line, P.text, PAPER_COLORS), w - 10, 'small').length * 7 + 1;
+    const shown = this.beats.filter((b) => t >= b.at);
+    const height = (b: Beat) => 14 + b.lines.reduce((n, line) => n + lineH(line), 0);
+    while (shown.length > 1 && shown.reduce((n, b) => n + height(b), y) > H - 20) shown.shift();
+    for (const b of shown) {
       if (y > H - 20) break;
       g.text(b.title, x, y, P.ink, 'bold');
       y += 10;
@@ -299,4 +319,12 @@ export class WarScreen extends Menu {
     g.text(this.done ? 'ENTER CONTINUE' : 'ANY KEY SKIPS', W - 6, H - 9, P.text, 'small', 'right');
     g.text(warTag({ key: '', zones: this.zonesNow() }), 6, v.y + v.h + 5, P.text, 'small');
   }
+}
+
+/** A mission not flown, as it went, for the war map. */
+function elsewhereShort(e: Elsewhere): string {
+  const n = shortName(e.name);
+  if (e.kind === 'attack') return e.result === 'held' ? `{red:OUR ATTACK ON ${n} FAILED} WITHOUT YOU` : `OUR ATTACK ON {blue:${n}} WENT IN WITHOUT YOU`;
+  if (e.kind === 'spoil') return e.result === 'held' ? `THEIR ATTACK ON {blue:${n}} WENT IN UNOPPOSED` : `{red:THEIR ATTACK ON ${n} WENT IN UNOPPOSED}`;
+  return `{red:THEIR SUPPLY REACHED ${n}}`;
 }

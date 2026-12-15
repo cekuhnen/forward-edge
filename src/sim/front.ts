@@ -35,9 +35,9 @@ export const KILL_VALUE: Partial<Record<UnitKind, number>> = {
   sa9: 4, hind: 5, hip: 2, tank: 3, zsu: 3, bmp: 2, bunker: 2, s60: 2, btr: 1.5, truck: 1, infantry: 1, vulcan: 0,
 };
 /** Our losses, and what each is worth. */
-export type OurLoss = 'team' | 'scout' | 'wingman' | 'own' | 'base';
-/** base: a forward base a Hind raid put out of action (raid.ts). */
-export const LOSS_VALUE: Record<OurLoss, number> = { team: 3, scout: 4, wingman: 6, own: 2, base: 5 };
+export type OurLoss = 'team' | 'scout' | 'wingman' | 'own' | 'base' | 'apache';
+/** base: a forward base a Hind raid put out of action (raid.ts); own: our units hit by our fire; apache: yours, lost (PLAN.md 20.5). */
+export const LOSS_VALUE: Record<OurLoss, number> = { team: 3, scout: 4, wingman: 6, own: 2, base: 5, apache: 8 };
 /** Every this many points destroyed pushes the line 0.5 km north; every LOSS_STEP of our losses, 0.5 km south. */
 export const KILL_STEP = 10;
 export const LOSS_STEP = 5;

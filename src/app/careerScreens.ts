@@ -397,15 +397,25 @@ export class DebriefScreen extends Menu {
       const own = app.coop?.role !== 'guest';
       if (own && r.orbat) war.orbat = structuredClone(r.orbat);
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line,
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
       // fresh formations add to the enemy's overall strength too
       if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);
+      app.unflown = [];
       if (zones.won) {
         front.won++;
         front.strength = START_STRENGTH;
         airMedal();
+      }
+      // the sector given up: the war moves on to new ground, with no medal, and the tour under way is lost
+      if (zones.regionLost) {
+        front.strength = START_STRENGTH;
+        if (ownSector) front.sector = (front.sector ?? 0) + 1;
+        p.sectorsLost = (p.sectorsLost ?? 0) + 1;
+        const region = regionFor(app.ctx.settings);
+        const done = p.tours?.[region];
+        if (p.tours && done) p.tours[region] = done - (done % TOUR);
       }
       front.km = warKm(world, war);
       // the enemy learns how you fight (learn.ts), and its groups follow the war till the next mission
@@ -652,7 +662,7 @@ export class RecordScreen extends Menu {
       if (p.status !== 'active') g.text(p.status === 'kia' ? 'KILLED IN ACTION' : 'MISSING IN ACTION', W - 14, 89, P.red, 'small', 'right');
       g.text(`${num(p.score)} PTS.`, W - 14, 80, P.blue, 'bold', 'right');
       const tours = Object.values(p.tours ?? {}).reduce((a, n) => a + Math.floor((n ?? 0) / TOUR), 0);
-      g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   TOURS ${tours}   REPRIMANDS ${p.reprimands}`, 14, 89, P.text, 'small');
+      g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   TOURS ${tours}   REPRIMANDS ${p.reprimands}${p.sectorsLost ? `   SECTORS LOST ${p.sectorsLost}` : ''}`, 14, 89, P.text, 'small');
       // the medal case
       g.rect(14, 99, W - 24, 82, '#707078');
       g.rect(12, 97, W - 24, 82, P.ink);

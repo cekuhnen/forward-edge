@@ -29,6 +29,8 @@ export interface Pilot {
   fronts?: Partial<Record<RegionId, Front>>;
   /** The war's zones in each region (war.ts). Missing in saves before zones: made from the front. */
   wars?: Partial<Record<RegionId, War>>;
+  /** Sectors given up after a second collapse (PLAN.md 20.5). Missing in older saves: none. */
+  sectorsLost?: number;
   status: PilotStatus;
 }
 

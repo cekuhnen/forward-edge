@@ -5,7 +5,7 @@ import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
-  supplied, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
+  supplied, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
 } from './war';
 
 let world: World;
@@ -437,6 +437,82 @@ describe('fresh enemy formations', () => {
     if (rear.has(L.hq)) Object.assign(cut.zones[L.hq], { owner: 'us', us: GARRISON, enemy: 0 });
     cut.turn = WAVE_EVERY[1] - 1;
     expect(settleWar(world, cut, quiet({ line: 1 })).wave.strength).toBe(0);
+  });
+});
+
+describe('missions not flown, troops on their own, a sector lost', () => {
+  it('our attack not flown goes in without air cover: its zone loses strength, and it is told', () => {
+    const a = fresh(), b = fresh();
+    const plan = a.plan!.ours!;
+    const flown = settleWar(world, b, quiet());
+    const s = settleWar(world, a, quiet({ unflown: [{ kind: 'attack', zone: plan.to }] }));
+    expect(s.frames.mission[plan.from].us).toBeCloseTo(flown.frames.mission[plan.from].us - UNFLOWN_ATTACK);
+    expect(s.elsewhere.map((e) => e.kind)).toEqual(['attack']);
+    expect(s.elsewhere[0].name).toBe(zoneLayout(world).zones[plan.to].name);
+    expect(warNews(s).join(' ')).toMatch(/Without air cover/);
+  });
+
+  it('their attack not spoiled is told; their supply not cut grows its zone', () => {
+    const L = zoneLayout(world);
+    const a = fresh(), b = fresh();
+    expect(settleWar(world, fresh(), quiet({ unflown: [{ kind: 'spoil', zone: 0 }] })).elsewhere.map((e) => e.kind)).toEqual(['spoil']);
+    // a fed enemy zone behind the front, quiet this turn
+    const fed = supplied(L, a.zones, 'enemy');
+    const deep = L.zones.find((z) => a.zones[z.id].owner === 'enemy' && fed[z.id] && a.zones[z.id].enemy < ZONE_MAX - 1 && z.id !== a.plan?.enemy?.from)!;
+    const with_ = settleWar(world, a, quiet({ unflown: [{ kind: 'deep', zone: deep.id }] }));
+    const without = settleWar(world, b, quiet());
+    expect(with_.frames.supply[deep.id].enemy).toBeCloseTo(without.frames.supply[deep.id].enemy + UNFLOWN_DEEP);
+    expect(with_.elsewhere).toEqual([{ kind: 'deep', name: deep.name, result: 'supplied' }]);
+    // kills there this flight: no supply bonus (they were hit, not left alone)
+    const c = fresh();
+    expect(settleWar(world, c, quiet({ unflown: [{ kind: 'deep', zone: deep.id }], kills: tanksAt(deep.id, 1) })).elsewhere).toEqual([]);
+  });
+
+  it('troops who lost men with no help from the air give way sooner', () => {
+    expect(TAKE_SHAKEN).toBeLessThan(1.5);
+    const L = zoneLayout(world);
+    const setUp = () => {
+      const w = fresh();
+      w.plan = { enemy: null, ours: null };
+      // a zone of ours (not home, not a base) with an enemy zone next door, its other neighbours quiet
+      const ours = L.zones.find((z) => z.id !== L.home && !L.forward.includes(z.id) && z.id !== L.hq && z.neighbours.some((n) => n !== L.hq && n !== L.home && !L.forward.includes(n)))!;
+      const them = ours.neighbours.find((n) => n !== L.hq && n !== L.home && !L.forward.includes(n))!;
+      for (const n of ours.neighbours) if (n !== L.home) Object.assign(w.zones[n], { owner: 'us', us: 1, enemy: 0 });
+      Object.assign(w.zones[them], { owner: 'enemy', us: 0, enemy: 7 });
+      Object.assign(w.zones[ours.id], { owner: 'us', us: 5.5, enemy: 0 });
+      return { w, ours };
+    };
+    // they lose half a strength: 5 left against 7, 1.4 times: shaken, they give it up
+    const a = setUp();
+    const s = settleWar(world, a.w, quiet({ troops: [{ zone: a.ours.id, change: -0.5 }] }));
+    expect(s.shaken).toEqual([a.ours.name]);
+    expect(s.lost).toContain(a.ours.name);
+    // the same with a truck of theirs destroyed in the zone: not alone, only contested
+    const b = setUp();
+    const t = settleWar(world, b.w, quiet({ troops: [{ zone: b.ours.id, change: -0.5 }], kills: [{ kind: 'truck', x: b.ours.x, z: b.ours.z }] }));
+    expect(t.shaken).toEqual([]);
+    expect(t.contested).toContain(b.ours.name);
+  });
+
+  it('a second collapse loses the sector', () => {
+    const L = zoneLayout(world);
+    const lost = () => {
+      const w = fresh();
+      w.zones.forEach((z, i) => i !== L.home && Object.assign(z, { owner: 'enemy', us: 0, enemy: 7 }));
+      return w;
+    };
+    const first = lost();
+    const s1 = settleWar(world, first, quiet());
+    expect(s1.collapsed).toBe(true);
+    expect(s1.regionLost).toBe(false);
+    expect(first.collapsed).toBe(1);
+    expect(warNews(s1).join(' ')).toMatch(/Once more/);
+    const second = lost();
+    second.collapsed = 1;
+    const s2 = settleWar(world, second, quiet());
+    expect(s2.regionLost).toBe(true);
+    expect(second.collapsed).toBe(0);
+    expect(warNews(s2).join(' ')).toMatch(/sector is lost/);
   });
 });
 

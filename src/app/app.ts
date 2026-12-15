@@ -13,7 +13,7 @@ import { DEFAULT_KIOWA, DEFAULT_LOADOUT, type KiowaLoadout, type Loadout } from 
 import { KiowaArmingScreen } from './kiowaArming';
 import type { Mission, MissionOptions } from '../sim/mission';
 import type { UnitGroup } from '../sim/units';
-import { warOffers } from '../sim/offers';
+import { warOffers, type OfferKind } from '../sim/offers';
 import { ChoiceScreen } from './warScreens';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
@@ -113,6 +113,8 @@ export class App {
   private built: Built;
   /** A war on a sector that is not the pilot's own (a co-op wingman over the lead's): flown, never saved. */
   private visiting: War | null = null;
+  /** The missions offered on the war map and not chosen: fought without you at the war turn (PLAN.md 20.2). */
+  unflown: { kind: OfferKind; zone: number }[] = [];
 
   constructor(root: HTMLElement) {
     const settings = loadSettings();
@@ -257,6 +259,7 @@ export class App {
     }
     const groups = createCombat(this.ctx.world, seed).groups;
     const offers = war ? warOffers(this.ctx.world, seed, groups) : [];
+    this.unflown = [];
     if (war && offers.length) return this.go(new ChoiceScreen(this, { seed, groups, offers }, war));
     this.orders(seed, groups);
   }

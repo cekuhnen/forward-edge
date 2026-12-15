@@ -448,6 +448,8 @@ export class Game {
       const b = this.world.bases[this.raid.base] ?? home;
       out.push({ loss: 'base', x: b.x, z: b.z });
     }
+    // your own aircraft, shot down or crashed: where it fell (PLAN.md 20.5)
+    if (this.ending === 'crash') out.push({ loss: 'apache', x: this.heli.x, z: this.heli.z });
     return out;
   }
 

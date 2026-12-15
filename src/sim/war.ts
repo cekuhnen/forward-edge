@@ -27,6 +27,7 @@ import { HALF, terrainHeight, type World, type XZ } from './terrain';
 import type { UnitKind } from './units';
 import { lessons, type Habits, type Lessons } from './learn';
 import type { Orbat } from './orbat';
+import type { OfferKind } from './offers';
 
 export type ZoneKind = 'base' | 'town' | 'village' | 'crossroads' | 'crossing' | 'hill' | 'point';
 
@@ -155,6 +156,17 @@ export const WAVE_SIZE: Record<1 | 2 | 3, number> = { 1: 6, 2: 4, 3: 3 };
 export const WAVE_EACH = 2;
 /** A wave adds this many points of the enemy's overall strength (front.ts) per strength it brings. */
 export const WAVE_FRONT = 2;
+/**
+ * The missions offered but not flown (PLAN.md 20.2) are fought without you. Our attack without
+ * air cover: the zone it came from loses this much (half its massing wasted, and the losses).
+ * Their supply run not cut: the zone it was going to grows this much more.
+ */
+export const UNFLOWN_ATTACK = 2;
+export const UNFLOWN_DEEP = 1;
+/** Our troops who lost men in a zone where nothing of the enemy was hit: they give it up to this much more strength (TAKE otherwise). */
+export const TAKE_SHAKEN = 1.3;
+/** Collapses in one region that lose it: the sector is given up (PLAN.md 20.5). */
+export const COLLAPSES_TO_LOSE = 2;
 /** Their HQ, the last of their ground, loses this much a turn. */
 export const SIEGE = 1;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
@@ -506,6 +518,17 @@ export interface Battle {
   troops?: { zone: number; change: number }[];
   /** The enemy's line: how often fresh formations come up, and how strong. None given: none come. */
   line?: 1 | 2 | 3;
+  /** The missions offered and not flown (offers.ts): fought without you. */
+  unflown?: { kind: OfferKind; zone: number }[];
+}
+
+/** A mission offered and not flown, and how it went without you. */
+export interface Elsewhere {
+  kind: 'attack' | 'spoil' | 'deep';
+  /** The zone it was about. */
+  name: string;
+  /** attack and spoil: what came of the attack; deep: their supply got through. */
+  result: Move['result'] | 'supplied';
 }
 
 export interface Settlement {
@@ -535,6 +558,12 @@ export interface Settlement {
   wave: { zones: string[]; strength: number };
   /** War turns until the next wave, by the line given (null: no line given). */
   nextWave: number | null;
+  /** The missions not flown, as they went without you. */
+  elsewhere: Elsewhere[];
+  /** Zones of ours whose troops lost men with no help from the air: they give way sooner (TAKE_SHAKEN). */
+  shaken: string[];
+  /** A second collapse: the sector is given up, and the war moves to a new one (PLAN.md 20.5). */
+  regionLost: boolean;
   /** The zones at each step of the turn, for the war map: before, after the mission, after the attacks, after supply, with next turn's massing. */
   frames: { start: ZoneState[]; mission: ZoneState[]; attacks: ZoneState[]; supply: ZoneState[]; plans: ZoneState[] };
   /** The plans for next turn (also on the war). */
@@ -575,6 +604,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     s.enemy = tenth(Math.max(0, s.enemy - hitEnemy[i]));
     if (i !== layout.home) s.us = tenth(Math.max(0, s.us - hitUs[i]));
   });
+  // our troops who lost men where nothing of the enemy was hit were left on their own: shaken
+  const shaken = new Set((b.troops ?? []).filter((t) => t.change < 0 && hitEnemy[t.zone] === 0 && t.zone !== layout.home && zs[t.zone]?.owner !== 'enemy').map((t) => t.zone));
   for (const t of b.troops ?? []) {
     const s = zs[t.zone];
     if (!s || t.zone === layout.home) continue;
@@ -592,6 +623,13 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     if (s.owner === 'us') s.owner = 'contested';
   }
 
+  // the missions not flown: our attack goes in without air cover
+  const unflown = new Set((b.unflown ?? []).map((u) => u.kind));
+  if (unflown.has('attack') && plan.ours && zs[plan.ours.from].owner !== 'enemy' && plan.ours.from !== layout.home) {
+    const s = zs[plan.ours.from];
+    s.us = tenth(Math.max(0, s.us - UNFLOWN_ATTACK));
+  }
+
   // hit hard enough, the zone the enemy massed in calls its attack off: the massing goes as well
   let spoiled: string | null = null;
   if (plan.enemy && hitEnemy[plan.enemy.from] >= SPOIL_HIT && zs[plan.enemy.from].owner !== 'us') {
@@ -604,6 +642,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const out: Settlement = {
     taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
     moves: [], spoiled, surrendered: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
+    elsewhere: [], shaken: [...shaken].map((i) => layout.zones[i].name), regionLost: false,
     frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
   };
   // the bases' zones are told as the bases, below
@@ -645,7 +684,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     } else if (was.owner === 'us') {
       const e = strongest(i, 'enemy');
       if (e <= 0) return;
-      if (e >= TAKE * was.us) {
+      if (e >= (shaken.has(i) ? TAKE_SHAKEN : TAKE) * was.us) {
         Object.assign(s, { owner: 'enemy', us: 0, enemy: e });
         note(out.lost, i);
         move('enemy', strongestZone(i, 'enemy'), i, 'taken');
@@ -659,7 +698,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       Object.assign(s, { owner: 'us', us: Math.max(was.us, strongest(i, 'us')), enemy: 0 });
       note(out.taken, i);
       move('us', i, i, 'taken');
-    } else if (was.enemy > 0 && was.enemy >= TAKE * was.us) {
+    } else if (was.enemy > 0 && was.enemy >= (shaken.has(i) ? TAKE_SHAKEN : TAKE) * was.us) {
       Object.assign(s, { owner: 'enemy', us: 0, enemy: Math.max(was.enemy, strongest(i, 'enemy')) });
       note(out.lost, i);
       move('enemy', i, i, 'taken');
@@ -671,6 +710,10 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true });
   }
   out.frames.attacks = snapshot(zs);
+  // how the missions not flown went
+  const went = (side: 'us' | 'enemy', to: number) => out.moves.find((m) => m.side === side && m.to === to)?.result ?? 'held';
+  if (unflown.has('attack') && plan.ours) out.elsewhere.push({ kind: 'attack', name: layout.zones[plan.ours.to].name, result: went('us', plan.ours.to) });
+  if (unflown.has('spoil') && plan.enemy && !spoiled) out.elsewhere.push({ kind: 'spoil', name: layout.zones[plan.enemy.to].name, result: went('enemy', plan.enemy.to) });
 
   // between missions, supply: zones linked to their side's rear and not fought over regrow, the
   // enemy's towards what it can hold (and down to it), less what the trucks destroyed would have
@@ -742,6 +785,15 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       }
     }
   }
+  // their supply run not cut gets through: its zone grows a little more
+  for (const u of b.unflown ?? []) {
+    if (u.kind !== 'deep') continue;
+    const s = zs[u.zone];
+    if (!s || s.owner !== 'enemy' || !fed.enemy[u.zone] || hitEnemy[u.zone] > 0) continue;
+    s.enemy = tenth(Math.min(ZONE_MAX, s.enemy + UNFLOWN_DEEP));
+    out.elsewhere.push({ kind: 'deep', name: layout.zones[u.zone].name, result: 'supplied' });
+  }
+
   // the second echelon, on its clock: to the zones it can reach, the front's weakest first
   const turn = (war.turn = (war.turn ?? 0) + 1);
   if (b.line) {
@@ -779,6 +831,11 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     // a new enemy line: its groups are placed afresh (what it learnt of you it keeps)
     war.orbat = undefined;
     if (out.collapsed) war.collapsed = (war.collapsed ?? 0) + 1;
+    // collapsed once too often: the sector is given up, and the count starts again on the next
+    if (out.collapsed && war.collapsed! >= COLLAPSES_TO_LOSE) {
+      out.regionLost = true;
+      war.collapsed = 0;
+    }
   }
   // and both sides plan the next turn
   war.plan = undefined;
@@ -885,7 +942,14 @@ export function warCount(war: War): { ours: number; contested: number; all: numb
 
 /** What the debrief says about the turn: the lists, and the war turn's news where there is any. */
 export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'basesLost' | 'basesAttacked' | 'basesRetaken' | 'won' | 'collapsed'>
-  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave'>>;
+  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave' | 'elsewhere' | 'shaken' | 'regionLost'>>;
+
+/** One mission not flown, as it went: for the debrief (sentence case) and the war map (upper case). */
+export function elsewhereLine(e: Elsewhere, name = e.name): string {
+  if (e.kind === 'attack') return e.result === 'held' ? `Without air cover, {red:our attack on ${name} failed}.` : `Without air cover, our attack on {blue:${name}} still went in.`;
+  if (e.kind === 'spoil') return e.result === 'held' ? `Their attack on {blue:${name}} went in unopposed, and was held.` : `Their attack on {red:${name}} went in unopposed.`;
+  return `Their supply got through to {red:${name}}.`;
+}
 
 /** The debrief's lines on the zones. */
 export function warNews(s: WarNewsOf): string[] {
@@ -893,6 +957,8 @@ export function warNews(s: WarNewsOf): string[] {
   const out: string[] = [];
   if (s.won) return ['The enemy HQ has {green:fallen}. The region is won: we push on into {green:a new sector}.'];
   if (s.spoiled) out.push(`Their attack on {blue:${s.spoiled}} was {green:broken up}.`);
+  for (const e of s.elsewhere ?? []) out.push(elsewhereLine(e));
+  for (const n of s.shaken ?? []) out.push(`Left without cover, our troops at {red:${n}} are shaken.`);
   for (const p of s.surrendered ?? []) out.push(p.side === 'enemy' ? `Cut off, {green:${p.name}} has given up.` : `Cut off, {red:${p.name}} has given up.`);
   if (s.taken.length) out.push(`We have taken {green:${list(s.taken)}}.`);
   if (s.contested.length) out.push(`{blue:${list(s.contested)}} ${s.contested.length > 1 ? 'are' : 'is'} contested.`);
@@ -904,7 +970,8 @@ export function warNews(s: WarNewsOf): string[] {
   for (const b of s.basesLost) out.push(`{red:${b}} is overrun.`);
   for (const b of s.basesAttacked) out.push(`{red:${b}} is under attack: no landing there.`);
   for (const b of s.basesRetaken) out.push(`{green:${b}} is ours again.`);
-  if (s.collapsed) out.push('{red:The front has collapsed.} HQ has pulled the line back to the start.');
+  if (s.regionLost) out.push('{red:The front has collapsed again. The sector is lost:} HQ gives it up and moves the war to a new one.');
+  else if (s.collapsed) out.push('{red:The front has collapsed.} HQ has pulled the line back to the start. {red:Once more and the sector is lost.}');
   return out;
 }
 
