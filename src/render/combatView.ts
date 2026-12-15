@@ -1227,7 +1227,7 @@ export class CombatView {
         if (age > 1.6 || (this.world && y < terrainHeight(this.world, x, z))) continue;
         const m = this.cookSparks.next();
         m.position.set(x, y, z);
-        m.scale.setScalar(Math.min(1.2, Math.max(0.35, eye.distanceTo(m.position) * COOK_SPARKS)) * (1 - age / 1.8));
+        m.scale.setScalar(Math.min(1.2, Math.max(0.35, farLeast(eye.distanceTo(m.position), COOK_SPARKS))) * (1 - age / 1.8));
       }
     }
     this.cookFire.end();
