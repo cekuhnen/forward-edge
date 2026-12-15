@@ -5,8 +5,8 @@
 // Each side has its own console below the sill: the collective lever and a switch panel on
 // the left, the keyboard unit, a clock and a knob panel on the right.
 
-import { ART, bezel, fillPath, housing, linear, plate, screw, strut, ticks, type ArtView } from './cockpitArt';
-import { KEYPAD_DISPLAY, SIDE, sillY, type Dial, type Rect } from './cockpitLayout';
+import { ART, bezel, fillPath, housing, linear, paintShieldPicks, plate, screw, strut, ticks, type ArtView } from './cockpitArt';
+import { KEYPAD_DISPLAY, SIDE, SIDE_PICKS, sillY, type Dial, type PickButton, type Rect } from './cockpitLayout';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 
 /** Right console clock (live hands). */
@@ -23,6 +23,14 @@ export function paintSideArt(g: Gfx, view: Exclude<ArtView, 'front'>) {
   c.restore();
   if (view === 'left') paintLeftConsole(g);
   else paintRightConsole(g);
+  sidePicks(g, SIDE_PICKS.modern[view], '#262b31', ART.light, ART.shadow, ART.label);
+}
+
+/** A side view's stack of target pick buttons, in a recessed housing (modern Apache and Kiowa). */
+export function sidePicks(g: Gfx, picks: PickButton[], fill: string, hi: string, lo: string, text: string) {
+  const a = picks[0].box, b = picks[picks.length - 1].box;
+  housing(g, { x: a.x - 2, y: a.y - 2, w: a.w + 4, h: b.y + b.h - a.y + 4 }, false);
+  paintShieldPicks(g, fill, hi, lo, text, picks);
 }
 
 /** Canopy frame, sill and side wall, left-view coordinates. */

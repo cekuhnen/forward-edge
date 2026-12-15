@@ -2,7 +2,7 @@
 // screws, and dial faces with their markings. Painted by code once per screen size and
 // cached; or, when ART_IMAGE is set, a painted image is used instead.
 
-import { ART_IMAGES, AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLOCK_BOX, COAMING, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, PILLARS, PLATE_MARGIN, SHIELD_PICKS, STORES, THREAT, THREAT_BOX, TOP_BAR, VSI, type Dial, type Rect } from './cockpitLayout';
+import { ART_IMAGES, AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLOCK_BOX, COAMING, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, PILLARS, PLATE_MARGIN, SHIELD_PICKS, STORES, type PickButton, THREAT, THREAT_BOX, TOP_BAR, VSI, type Dial, type Rect } from './cockpitLayout';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { artUrl } from './art/images';
 
@@ -151,9 +151,9 @@ export function coamingPath(g: Gfx, dy = 0) {
   c.closePath();
 }
 
-/** The target pick buttons along the hood's front (modern Apache and Kiowa), unlit, in the given colours. */
-export function paintShieldPicks(g: Gfx, fill: string, hi: string, lo: string, text: string) {
-  for (const { label, box: { x, y, w, h } } of SHIELD_PICKS) {
+/** Target pick buttons, unlit, in the given colours: along the hood (modern Apache, Kiowa) unless others are given. */
+export function paintShieldPicks(g: Gfx, fill: string, hi: string, lo: string, text: string, picks: PickButton[] = SHIELD_PICKS) {
+  for (const { label, box: { x, y, w, h } } of picks) {
     g.rect(x - 0.5, y - 0.5, w + 1, h + 1, '#000000');
     g.bevel(x, y, w, h, fill, hi, lo);
     g.text(label, x + w / 2, y + 0.5, text, 'small', 'center');

@@ -15,7 +15,7 @@ import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
-import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
+import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, SIDE_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
@@ -261,6 +261,7 @@ function drawSideView(g: Gfx, s: CockpitState) {
     needle(g, SIDE_CLOCK, (t % 60) * 6, SIDE_CLOCK.r - 2);
     glass(g, SIDE_CLOCK);
   }
+  drawPickButtons(g, SIDE_PICKS[s.heli.frame === 'kiowa' ? 'kiowa' : cockpitStyle()][left ? 'left' : 'right'], s.pickLit ?? null);
   drawFlash(g, s);
 }
 

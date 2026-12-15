@@ -132,6 +132,20 @@ export const SHIELD_PICKS: PickButton[] = ([
   ['Slash', 'AHEAD', 53, 23], ['Comma', 'L-R', 78, 14], ['BracketLeft', 'ENEMY', 227, 23], ['BracketRight', 'OURS', 252, 18],
 ] as const).map(([code, label, x, w]) => ({ code, label, box: { x, y: 117.5, w, h: 6 } }));
 
+/** The four buttons stacked as on the Classic panel, the stack's top-left corner at x, y. */
+const pickStack = (x: number, y: number): PickButton[] => CLASSIC_PICKS.map((p, i) => ({ ...p, box: { x, y: y + i * 7, w: 25, h: 6 } }));
+
+/**
+ * Side views: the same four buttons, stacked on a free bit of console in each cabin and side.
+ * Apache (both panels): the outboard end of the left console, and past the switch panel on the
+ * right one. Kiowa: under the instruments on the door pillar (left), and at the door's rear (right).
+ */
+export const SIDE_PICKS: Record<'modern' | 'classic' | 'kiowa', Record<'left' | 'right', PickButton[]>> = {
+  modern: { left: pickStack(12, 130), right: pickStack(288, 146) },
+  classic: { left: pickStack(12, 132), right: pickStack(288, 146) },
+  kiowa: { left: pickStack(287, 165), right: pickStack(287, 156) },
+};
+
 /**
  * Where the window ends and the panel starts, at a given x: the modern coaming is level; the
  * Classic panel's top is lower in the middle and steps up to its shoulders at the sides.

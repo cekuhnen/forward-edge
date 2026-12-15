@@ -5,8 +5,8 @@
 
 import type { ArtView } from './cockpitArt';
 import { ticks } from './cockpitArt';
-import { CL, dial, raised, rivet, well } from './cockpitClassicArt';
-import { KEYPAD_DISPLAY, type Rect } from './cockpitLayout';
+import { CL, dial, pickButton, raised, rivet, well } from './cockpitClassicArt';
+import { KEYPAD_DISPLAY, SIDE_PICKS, type Rect } from './cockpitLayout';
 import { SIDE_CLOCK } from './cockpitSideArt';
 import { Gfx, W, H } from './gfx';
 
@@ -27,6 +27,10 @@ export function paintClassicSideArt(g: Gfx, view: Exclude<ArtView, 'front'>) {
   c.restore();
   if (view === 'left') paintLeftConsole(g);
   else paintRightConsole(g);
+  // the target pick buttons, stacked on a plate as on the front panel
+  const picks = SIDE_PICKS.classic[view];
+  raised(g, picks[0].box.x - 2, picks[0].box.y - 1.5, 29, 30);
+  for (const b of picks) pickButton(g, b);
 }
 
 /** A straight frame member of even width, flat, lit along one edge. */

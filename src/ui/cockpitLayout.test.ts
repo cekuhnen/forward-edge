@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { BARS, CLASSIC_PICKS, CLOCK_BOX, COAMING, DAMAGE_STRIP, SHIELD_PICKS, NAV_BOX, setCockpitStyle, THREAT_BOX, windowBottom, type Rect } from './cockpitLayout';
+import { BARS, CLASSIC_PICKS, CLOCK_BOX, COAMING, DAMAGE_STRIP, KEYPAD_DISPLAY, NAV_BOX, setCockpitStyle, SHIELD_PICKS, SIDE, SIDE_PICKS, sillY, THREAT_BOX, windowBottom, type Rect } from './cockpitLayout';
 import { textWidth } from './font';
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -45,5 +45,25 @@ describe('the hood\'s target pick buttons (modern Apache and Kiowa)', () => {
       expect(textWidth(p.label, 'small')).toBeLessThan(p.box.w - 2);
     }
     expect(SHIELD_PICKS.map((p) => p.code)).toEqual(CLASSIC_PICKS.map((p) => p.code));
+  });
+});
+
+describe('the side views\' target pick buttons', () => {
+  it('sit on the console below the sill, on screen, clear of the keyboard display, in key order', () => {
+    for (const [cabin, sides] of Object.entries(SIDE_PICKS)) {
+      for (const [side, picks] of Object.entries(sides)) {
+        expect(picks.map((p) => p.code), `${cabin} ${side}`).toEqual(CLASSIC_PICKS.map((p) => p.code));
+        for (const p of picks) {
+          const { x, y, w, h } = p.box;
+          expect(x >= 2 && x + w <= 318 && y + h <= 198, `${cabin} ${side} ${p.label}`).toBe(true);
+          expect(overlap(p.box, KEYPAD_DISPLAY)).toBe(false);
+          if (cabin !== 'kiowa') {
+            // the Apache's sill falls towards the nose: left in the left view, right in the right one
+            const sx = side === 'left' ? x + w : 320 - x;
+            expect(y, `${cabin} ${side} ${p.label}`).toBeGreaterThan(sillY(sx) + SIDE.rail);
+          }
+        }
+      }
+    }
   });
 });

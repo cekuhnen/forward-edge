@@ -10,8 +10,8 @@
 //              KEYPAD_DISPLAY and SIDE_CLOCK, drawn by cockpit.ts in the Kiowa's left view).
 
 import { ART, bezel, fillPath, housing, linear, plate, screw, strut, ticks, type ArtView } from './cockpitArt';
-import type { Dial, Rect } from './cockpitLayout';
-import { knob, paintKeyboardAndClock, toggle } from './cockpitSideArt';
+import { SIDE_PICKS, type Dial, type Rect } from './cockpitLayout';
+import { knob, paintKeyboardAndClock, sidePicks, toggle } from './cockpitSideArt';
 import { Gfx, W, H } from './gfx';
 
 const CABIN = {
@@ -25,6 +25,7 @@ const CABIN = {
 export function paintKiowaSideArt(g: Gfx, view: Exclude<ArtView, 'front'>) {
   if (view === 'right') paintDoor(g);
   else paintAcross(g);
+  sidePicks(g, SIDE_PICKS.kiowa[view], '#24282c', '#4e565e', '#101214', '#8c949c');
 }
 
 // ---------------------------------------------------------------- right: the pilot's door
