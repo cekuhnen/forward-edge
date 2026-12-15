@@ -9,10 +9,11 @@
 import { PAL } from '../render/palette';
 import { frontZ, type Front } from '../sim/front';
 import { HALF, SECTOR, type World } from '../sim/terrain';
-import type { Neighbour } from '../sim/theater';
+import type { Flanks, Neighbour } from '../sim/theater';
 import { zoneAt, type WarMap } from '../sim/war';
 import { PIXEL_ASPECT, type Gfx } from './gfx';
 import { drawTerrainMap, drawTroopSymbol, type MapView } from './mapdraw';
+import { FLANK_BAND, hatchFlank } from './warmap';
 import { drawZones } from './zonemap';
 
 export interface TheaterColumn {
@@ -71,7 +72,10 @@ const AHEAD = '#c8c8c8';
 const FRONT = '#ff4040';
 
 /** Draw the theater: the squares, the line, and arrows for brigades off the rows shown. */
-export function drawTheater(g: Gfx, world: World, war: WarMap | undefined, cols: TheaterColumn[], v: TheaterView, labelColor: string) {
+/** A covered flank's edge. */
+const COVERED = '#3060ff';
+
+export function drawTheater(g: Gfx, world: World, war: WarMap | undefined, cols: TheaterColumn[], v: TheaterView, labelColor: string, flanks?: Flanks) {
   const sh = Math.round(v.size / PIXEL_ASPECT);
   const bottom = bottomRow(cols);
   const top = v.y;
@@ -143,6 +147,18 @@ export function drawTheater(g: Gfx, world: World, war: WarMap | undefined, cols:
     }
     ctx.restore();
   });
+  // our flanks (21.4), on our square's edges: open hatched red, covered a blue edge
+  const oursAt = cols.findIndex((c) => c.ours);
+  const ours = cols[oursAt];
+  const row = ours.sector - bottom;
+  if (flanks && row >= 0 && row < ROWS) {
+    const y = top + mapH - (row + 1) * sh;
+    for (const side of ['west', 'east'] as const) {
+      const x = v.x + oursAt * v.size;
+      if (flanks[side].state === 'open') hatchFlank(g, side === 'west' ? x : x + v.size - FLANK_BAND, y, FLANK_BAND, sh);
+      else if (flanks[side].state === 'covered') g.rect(side === 'west' ? x : x + v.size - 2, y, 2, sh, COVERED);
+    }
+  }
   g.frame(v.x - 1, top - 1, v.size * cols.length + 2, mapH + 2, PAL.black);
 
   // the rows' sector numbers on the left, the brigades over their columns

@@ -12,7 +12,7 @@ import { toScreen } from '../ui/mapdraw';
 import { drawWarMap, markAt, warView, type WarArrow } from '../ui/warmap';
 import { button, buttonWidth } from '../ui/widgets';
 import { frontStrength } from '../sim/front';
-import { ensureTheater, sideOf, theaterNews, type Flanks, type NeighbourChange } from '../sim/theater';
+import { ensureTheater, flanksOf, sideOf, theaterNews, type Flanks, type NeighbourChange } from '../sim/theater';
 import { drawTheater, theaterColumns } from '../ui/theatermap';
 import type { App, Screen } from './app';
 import { Menu } from './menu';
@@ -383,14 +383,19 @@ export class TheaterScreen extends Menu {
     paperBar(g, 16);
     button(g, this.hits, { x: 3, y: 2, w: 44, h: 12 }, 'BACK', () => this.app.go(this.back), { style: 'grey' });
     g.text('THE THEATER', W / 2, 5, P.ink, 'bold', 'center');
-    const cols = theaterColumns(front, ensureTheater(front), front.km, frontStrength(front));
-    drawTheater(g, world, world.war, cols, { x: 20, y: 29, size: 56 }, P.text);
+    const theater = ensureTheater(front);
+    const cols = theaterColumns(front, theater, front.km, frontStrength(front));
+    const flanks = flanksOf(theater, front.sector ?? 0, front.km);
+    drawTheater(g, world, world.war, cols, { x: 20, y: 29, size: 56 }, P.text, flanks);
     // under the map: how far each stands, west to east
     const by = 29 + Math.round(56 / 1.2) * 3 + 4;
     cols.forEach((c, i) => {
       const cx = 20 + (i + 0.5) * 56;
       const km = c.km > 0 ? `+${c.km}` : String(c.km);
-      g.text(`${km} KM`, cx, by, c.ours ? P.blue : P.text, 'small', 'center');
+      // the brigades next door: red when they leave our flank open, blue when they cover it
+      const flank = i === 1 ? flanks.west : i === 3 ? flanks.east : null;
+      const colour = c.ours ? P.blue : flank?.state === 'open' ? P.red : flank?.state === 'covered' ? P.blue : P.text;
+      g.text(`${km} KM`, cx, by, colour, 'small', 'center');
       g.text(`ENEMY ${Math.round(c.strength)}`, cx, by + 8, c.strength >= 80 ? P.red : P.text, 'small', 'center');
     });
     g.text('ANY KEY BACK', W - 6, H - 9, P.text, 'small', 'right');

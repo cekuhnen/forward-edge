@@ -120,31 +120,35 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
 }
 
 /** Pixels of red hatching along an open flank's edge (PLAN.md 21.4). */
-const FLANK_BAND = 5;
+export const FLANK_BAND = 5;
 
 /** An open flank: its edge of the map hatched red, where the enemy can come round. */
 export function drawOpenFlanks(g: Gfx, v: MapView, world: World) {
   const f = world.war?.flanks;
   if (!f) return;
-  const ctx = g.ctx;
   for (const side of ['west', 'east'] as const) {
     if (f[side].state !== 'open') continue;
-    const x = side === 'west' ? v.x : v.x + v.w - FLANK_BAND;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, v.y, FLANK_BAND, v.h);
-    ctx.clip();
-    g.rect(x, v.y, FLANK_BAND, v.h, 'rgba(255,40,40,0.25)');
-    ctx.strokeStyle = WAR_RED;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let d = -FLANK_BAND; d < v.h; d += 4) {
-      ctx.moveTo(x, v.y + d + FLANK_BAND);
-      ctx.lineTo(x + FLANK_BAND, v.y + d);
-    }
-    ctx.stroke();
-    ctx.restore();
+    hatchFlank(g, side === 'west' ? v.x : v.x + v.w - FLANK_BAND, v.y, FLANK_BAND, v.h);
   }
+}
+
+/** A band hatched red: an open flank's edge (the war map, the theater map). */
+export function hatchFlank(g: Gfx, x: number, y: number, w: number, h: number) {
+  const ctx = g.ctx;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  g.rect(x, y, w, h, 'rgba(255,40,40,0.25)');
+  ctx.strokeStyle = WAR_RED;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let d = -w; d < h; d += 4) {
+    ctx.moveTo(x, y + d + w);
+    ctx.lineTo(x + w, y + d);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Where a mark goes: on its point, or lifted clear when a zone's figures are there. */
