@@ -43,8 +43,13 @@ export const KILL_STEP = 10;
 export const LOSS_STEP = 5;
 /** One mission moves the line at most this far either way, km. */
 export const MAX_STEP = 3;
-/** The enemy regrows this much between missions, less 1 for every TRUCKS_PER_POINT trucks destroyed. */
-export const REGROW = 6;
+/**
+ * The enemy regrows this much between missions, less 1 for every TRUCKS_PER_POINT trucks destroyed.
+ * Its overall strength loses WEAR for each point destroyed: a sector's army is far more than one
+ * sortie sees.
+ */
+export const REGROW = 4;
+export const WEAR = 0.4;
 export const TRUCKS_PER_POINT = 3;
 /** Above this the enemy fields an extra air defence group and an extra Hind. */
 export const STRONG = 80;
@@ -147,7 +152,7 @@ export function wearDown(f: Front, war: Attrition): number {
   const s0 = frontStrength(f);
   const trucks = war.destroyed.filter((k) => k === 'truck').length;
   const regrow = Math.max(0, REGROW - Math.floor(trucks / TRUCKS_PER_POINT));
-  const s1 = Math.max(0, Math.min(MAX_STRENGTH, s0 - destroyedValue(war.destroyed) + regrow));
+  const s1 = Math.max(0, Math.min(MAX_STRENGTH, s0 - WEAR * destroyedValue(war.destroyed) + regrow));
   f.strength = Math.round(s1 * 10) / 10;
   return s0;
 }

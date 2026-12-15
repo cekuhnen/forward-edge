@@ -209,6 +209,8 @@ export class WarScreen extends Menu {
     for (const p of s.surrendered) supply.push(p.side === 'enemy' ? `{green:${shortName(p.name)} GIVES UP}` : `{red:${shortName(p.name)} GIVES UP}`);
     for (const c of s.cut) supply.push(c.side === 'enemy' ? `{green:${shortName(c.name)}} IS CUT OFF` : `{red:${shortName(c.name)}} IS CUT OFF`);
     if (s.interdicted) supply.push(`{green:${s.interdicted} OF THEIR ZONES} SHORT OF TRUCKS`);
+    if (s.wave.strength) supply.push(`{red:FRESH ENEMY FORMATIONS COME UP}`);
+    else if (s.nextWave === 1) supply.push(`{red:MORE OF THEM EXPECTED NEXT TURN}`);
     if (!supply.length) supply.push('BOTH SIDES BRING UP MORE');
     this.beats.push({ at: t, title: 'SUPPLY', lines: supply.slice(0, 4) });
     this.steps.push({ at: t + 0.3, zones: f.supply });

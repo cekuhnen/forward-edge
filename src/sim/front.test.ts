@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   applyFront, attritionKm, destroyedValue, frontNews, frontStrength, frontTag, frontZ, FRONT_MIN, FRONT_WIN, groupShare, MAX_STEP, moveFront, moveNews,
-  newFront, NO_MANS_LAND, REGROW, START_STRENGTH, STRONG,
+  newFront, NO_MANS_LAND, REGROW, START_STRENGTH, STRONG, WEAR,
 } from './front';
 import { generateWorld, type World } from './terrain';
 import { placeUnits } from './units';
@@ -102,11 +102,11 @@ describe('enemy strength and attrition', () => {
   it('takes what was destroyed off the enemy, then regrows it, less for trucks destroyed', () => {
     const f = newFront();
     const m = moveFront(f, world, true, false, { destroyed: tanks(5), losses: [] });
-    expect(f.strength).toBe(START_STRENGTH - 15 + REGROW);
-    expect(m.strengthChange).toBe(-15 + REGROW);
+    expect(f.strength).toBe(START_STRENGTH - 15 * WEAR + REGROW);
+    expect(m.strengthChange).toBe(-15 * WEAR + REGROW);
     const g = newFront();
     moveFront(g, world, false, false, { destroyed: ['truck', 'truck', 'truck', 'truck', 'truck', 'truck'], losses: [] });
-    expect(g.strength).toBe(START_STRENGTH - 6 + REGROW - 2);
+    expect(g.strength).toBeCloseTo(START_STRENGTH - 6 * WEAR + REGROW - 2);
     // nothing destroyed: it grows, but not past 100
     const h = { km: 0, won: 0, strength: 98 };
     moveFront(h, world, false, false);
@@ -129,7 +129,8 @@ describe('enemy strength and attrition', () => {
     const g = newFront();
     const both = moveNews(moveFront(g, world, true, false, { destroyed: tanks(4), losses: ['wingman'] })).join(' ');
     expect(both).toMatch(/enemy losses \{green:\+0.5 km\}, our losses \{red:-0.5 km\}/);
-    expect(news).toMatch(/Enemy strength is \{green:55\} \(down 15\)/);
+    // 7 tanks: 70 - 8.4 + 4
+    expect(news).toMatch(/Enemy strength is \{green:66\} \(down 4\)/);
   });
 
   it('a weak enemy fields fewer groups; a strong one an extra air defence group and Hind', () => {

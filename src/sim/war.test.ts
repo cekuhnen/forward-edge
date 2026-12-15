@@ -5,7 +5,7 @@ import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
-  supplied, warFits, warKm, warNews, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
+  supplied, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
 } from './war';
 
 let world: World;
@@ -123,8 +123,8 @@ describe('the war on the zones', () => {
     const war = newWar(world, 0);
     const fight = war.zones.findIndex((z) => z.owner === 'contested');
     const name = zoneLayout(world).zones[fight].name;
-    // two tanks: 6 points, 2 strength off 4; our 4 is 1.5 times their 2
-    const s = settleWar(world, war, quiet({ kills: tanksAt(fight, 2) }));
+    // six tanks: 18 points, 2.25 strength off 4; our 4 is more than 1.5 times their 1.75
+    const s = settleWar(world, war, quiet({ kills: tanksAt(fight, 6) }));
     expect(war.zones[fight].owner).toBe('us');
     expect(s.taken).toContain(name);
     // the zones next door move up to hold it: a 7 next door keeps the enemy's 7 from taking it straight back
@@ -142,15 +142,15 @@ describe('the war on the zones', () => {
     const L = zoneLayout(world);
     const war = newWar(world, 0);
     const target = L.zones.find((z) => war.zones[z.id].owner === 'enemy' && z.id !== L.hq && z.neighbours.some((n) => war.zones[n].owner === 'us'))!;
-    // one tank: 7 - 1 = 6 against our 7: not enough to move
+    // one tank: 3 of the 8 points a strength is: nowhere near enough to move
     const calm = newWar(world, 0);
     settleWar(world, calm, quiet({ kills: tanksAt(target.id, 1) }));
     expect(calm.zones[target.id].owner).toBe('enemy');
-    // two: 7 - 2 = 5, our 7 is 1.4 times that: contested
-    const a = settleWar(world, war, quiet({ kills: tanksAt(target.id, 2) }));
+    // four: 12 points, 7 - 1.5 = 5.5, our 7 is 1.27 times that: contested
+    const a = settleWar(world, war, quiet({ kills: tanksAt(target.id, 4) }));
     expect(war.zones[target.id].owner).toBe('contested');
     expect(a.contested).toContain(target.name);
-    // the primary destroyed there as well: 7 - 1 - 2 = 4, and 7 is more than 1.5 times 4
+    // one tank and the primary destroyed there: 7 - 0.4 - 3 = 3.6, and 7 is more than 1.5 times that
     const b = newWar(world, 0);
     settleWar(world, b, quiet({ kills: tanksAt(target.id, 1), objectives: [{ x: target.x, z: target.z, done: true, primary: true }] }));
     expect(b.zones[target.id].owner).toBe('us');
@@ -398,3 +398,45 @@ describe('the war turn', () => {
     if (p.enemy) expect(old.zones[p.enemy.from].enemy).toBe(Math.min(ZONE_MAX, newWar(world, 0).zones[p.enemy.from].enemy + MASS));
   });
 });
+
+describe('fresh enemy formations', () => {
+  it('come up on a clock by line: 1st line soonest and strongest', () => {
+    expect(WAVE_EVERY[1]).toBeLessThan(WAVE_EVERY[3]);
+    expect(WAVE_SIZE[1]).toBeGreaterThan(WAVE_SIZE[3]);
+    const a = fresh(), b = fresh();
+    const s1 = settleWar(world, a, quiet({ line: 1 }));
+    settleWar(world, b, quiet());
+    expect(s1.wave.strength).toBe(0);
+    expect(s1.nextWave).toBe(1);
+    expect(warNews(s1).join(' ')).toMatch(/more of them/);
+    const s2 = settleWar(world, a, quiet({ line: 1 }));
+    const t2 = settleWar(world, b, quiet());
+    expect(s2.wave.strength).toBe(WAVE_SIZE[1]);
+    // (compared before next turn's massing, which a zone at the most can't take)
+    const sum = (zs: ZoneState[]) => zs.reduce((n, z) => n + z.enemy, 0);
+    expect(sum(s2.frames.supply) - sum(t2.frames.supply)).toBeCloseTo(WAVE_SIZE[1]);
+    expect(s2.nextWave).toBe(WAVE_EVERY[1]);
+    expect(warNews(s2).join(' ')).toMatch(/Fresh enemy formations/);
+    // 3rd line: nothing yet after two turns
+    const c = fresh();
+    settleWar(world, c, quiet({ line: 3 }));
+    expect(settleWar(world, c, quiet({ line: 3 })).wave.strength).toBe(0);
+  });
+
+  it('go to the front first, and none come up when we hold their whole rear edge', () => {
+    const L = zoneLayout(world);
+    const a = fresh();
+    a.turn = WAVE_EVERY[1] - 1;
+    const s = settleWar(world, a, quiet({ line: 1 }));
+    const rear = new Set(enemyRear(L));
+    const reached = L.zones.filter((z) => s.wave.zones.includes(z.name));
+    expect(reached.length).toBeGreaterThan(0);
+    expect(reached.every((z) => !rear.has(z.id) || z.neighbours.some((n) => a.zones[n].owner !== 'enemy'))).toBe(true);
+    const cut = fresh();
+    for (const i of rear) if (i !== L.hq) Object.assign(cut.zones[i], { owner: 'us', us: GARRISON, enemy: 0 });
+    if (rear.has(L.hq)) Object.assign(cut.zones[L.hq], { owner: 'us', us: GARRISON, enemy: 0 });
+    cut.turn = WAVE_EVERY[1] - 1;
+    expect(settleWar(world, cut, quiet({ line: 1 })).wave.strength).toBe(0);
+  });
+});
+

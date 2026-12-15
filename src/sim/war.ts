@@ -89,6 +89,8 @@ export interface War {
   orbat?: Orbat;
   /** How the pilot flies, as the enemy reads it (learn.ts); kept when the war starts over. */
   habits?: Habits;
+  /** War turns settled (for the waves); missing in older saves: 0. */
+  turn?: number;
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
@@ -120,11 +122,16 @@ export const GARRISON = 7;
 const CONTESTED_START = 4;
 /** The enemy's start: zones near ours at the garrison's strength, deeper ones the same, its HQ full. */
 const ENEMY_START = 7;
-/** Kill points that take one strength off a zone (front.ts values: a tank 3, a truck 1). */
-export const POINTS_PER_STRENGTH = 3;
-/** An objective destroyed takes this much more off its zone. */
-export const PRIMARY_HIT = 2;
-export const SECONDARY_HIT = 1;
+/**
+ * Kill points that take one strength off a zone (front.ts values: a tank 3, a truck 1). A zone
+ * at full strength is a regiment of some ninety vehicles: a sortie's handful of tanks dents it,
+ * no more. Our losses count at LOSS_POINTS: a crew or a team is a large share of what we have.
+ */
+export const POINTS_PER_STRENGTH = 8;
+export const LOSS_POINTS = 3;
+/** An objective destroyed (a headquarters, a bridge, a dump) takes this much more off its zone: it is what breaks a regiment. */
+export const PRIMARY_HIT = 3;
+export const SECONDARY_HIT = 1.5;
 /** A side this many times stronger takes a zone held by the other; this many contests it. */
 export const TAKE = 1.5;
 export const CONTEST = 1.2;
@@ -132,12 +139,22 @@ export const CONTEST = 1.2;
 export const DUG_IN = 2;
 /** A side massing for an attack adds this much to the zone it attacks from. */
 export const MASS = 2;
-/** Hits on the enemy's massing zone that break its attack up (the massing goes too), in strength: the primary, or six kill points. */
+/** Hits on the enemy's massing zone that break its attack up (the massing goes too), in strength: the primary, or sixteen kill points. */
 export const SPOIL_HIT = 2;
 /** A pocket that gives up: the other side moves in this strong. */
 export const POCKET_HOLD = 2;
 /** Each supply truck destroyed keeps one enemy zone, the front first, from growing back this turn. */
 export const INTERDICT = 1;
+/**
+ * Fresh formations come up from the north edge on a clock (the second echelon): every this many
+ * war turns, by enemy line, this much strength, spread over the zones they can reach, the front
+ * first, at most WAVE_EACH a zone. Holding their whole rear edge stops them coming at all.
+ */
+export const WAVE_EVERY: Record<1 | 2 | 3, number> = { 1: 2, 2: 3, 3: 5 };
+export const WAVE_SIZE: Record<1 | 2 | 3, number> = { 1: 6, 2: 4, 3: 3 };
+export const WAVE_EACH = 2;
+/** A wave adds this many points of the enemy's overall strength (front.ts) per strength it brings. */
+export const WAVE_FRONT = 2;
 /** Their HQ, the last of their ground, loses this much a turn. */
 export const SIEGE = 1;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
@@ -487,6 +504,8 @@ export interface Battle {
    * make a fight of it.
    */
   troops?: { zone: number; change: number }[];
+  /** The enemy's line: how often fresh formations come up, and how strong. None given: none come. */
+  line?: 1 | 2 | 3;
 }
 
 export interface Settlement {
@@ -512,6 +531,10 @@ export interface Settlement {
   cut: { name: string; side: 'us' | 'enemy' }[];
   /** Enemy zones that got no supply because trucks were destroyed. */
   interdicted: number;
+  /** Fresh formations that came up this turn: the zones they reached and the strength they brought (0: none). */
+  wave: { zones: string[]; strength: number };
+  /** War turns until the next wave, by the line given (null: no line given). */
+  nextWave: number | null;
   /** The zones at each step of the turn, for the war map: before, after the mission, after the attacks, after supply, with next turn's massing. */
   frames: { start: ZoneState[]; mission: ZoneState[]; attacks: ZoneState[]; supply: ZoneState[]; plans: ZoneState[] };
   /** The plans for next turn (also on the war). */
@@ -546,7 +569,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       const ours = layout.zones.filter((z) => zs[z.id].owner === 'us');
       if (ours.length) i = ours[nearest(ours, l.x, l.z)].id;
     }
-    hitUs[i] += LOSS_VALUE[l.loss] / POINTS_PER_STRENGTH;
+    hitUs[i] += LOSS_VALUE[l.loss] / LOSS_POINTS;
   }
   zs.forEach((s, i) => {
     s.enemy = tenth(Math.max(0, s.enemy - hitEnemy[i]));
@@ -580,7 +603,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const before = zs.map((s) => ({ ...s }));
   const out: Settlement = {
     taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
-    moves: [], spoiled, surrendered: [], cut: [], interdicted: 0,
+    moves: [], spoiled, surrendered: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
     frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
   };
   // the bases' zones are told as the bases, below
@@ -719,6 +742,27 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
       }
     }
   }
+  // the second echelon, on its clock: to the zones it can reach, the front's weakest first
+  const turn = (war.turn = (war.turn ?? 0) + 1);
+  if (b.line) {
+    const every = WAVE_EVERY[b.line];
+    if (turn % every === 0) {
+      const reach = supplied(layout, zs, 'enemy');
+      const room = (i: number) => reach[i] && zs[i].owner !== 'us' && zs[i].enemy < ZONE_MAX;
+      const targets = layout.zones.map((z) => z.id).filter(room)
+        .sort((a, c) => frontRank(layout, zs, a) - frontRank(layout, zs, c) || zs[a].enemy - zs[c].enemy);
+      let left = WAVE_SIZE[b.line];
+      for (const i of targets) {
+        if (left <= 0) break;
+        const add = Math.min(WAVE_EACH, left, ZONE_MAX - zs[i].enemy);
+        zs[i].enemy = tenth(zs[i].enemy + add);
+        left -= add;
+        if (layout.zones[i].kind !== 'base') out.wave.zones.push(layout.zones[i].name);
+      }
+      out.wave.strength = tenth(WAVE_SIZE[b.line] - left);
+    }
+    out.nextWave = every - (turn % every);
+  }
   out.frames.supply = snapshot(zs);
 
   const forward = world.bases.filter((b) => b.forward);
@@ -841,7 +885,7 @@ export function warCount(war: War): { ours: number; contested: number; all: numb
 
 /** What the debrief says about the turn: the lists, and the war turn's news where there is any. */
 export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'basesLost' | 'basesAttacked' | 'basesRetaken' | 'won' | 'collapsed'>
-  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted'>>;
+  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave'>>;
 
 /** The debrief's lines on the zones. */
 export function warNews(s: WarNewsOf): string[] {
@@ -855,6 +899,8 @@ export function warNews(s: WarNewsOf): string[] {
   if (s.lost.length) out.push(`The enemy has taken {red:${list(s.lost)}}.`);
   if (!out.length) out.push('The front has {blue:held} where it was.');
   if (s.interdicted) out.push(`Short of trucks, {green:${s.interdicted}} of their zones got no supply.`);
+  if (s.wave?.strength) out.push(`{red:Fresh enemy formations} have come up${s.wave.zones.length ? ` at ${list(s.wave.zones)}` : ''}.`);
+  if (s.nextWave === 1) out.push('G-2 expects {red:more of them} after the next mission.');
   for (const b of s.basesLost) out.push(`{red:${b}} is overrun.`);
   for (const b of s.basesAttacked) out.push(`{red:${b}} is under attack: no landing there.`);
   for (const b of s.basesRetaken) out.push(`{green:${b}} is ours again.`);

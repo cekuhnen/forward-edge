@@ -23,8 +23,8 @@ import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
 import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
-import { frontStrength, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
-import { applyWar, settleWar, warKm, warNews, type Settlement } from '../sim/war';
+import { frontStrength, MAX_STRENGTH, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
+import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
 import { evolveOrbat } from '../sim/orbat';
 import { learn } from '../sim/learn';
 import { rng } from '../sim/math';
@@ -397,9 +397,11 @@ export class DebriefScreen extends Menu {
       const own = app.coop?.role !== 'guest';
       if (own && r.orbat) war.orbat = structuredClone(r.orbat);
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops,
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
+      // fresh formations add to the enemy's overall strength too
+      if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);
       if (zones.won) {
         front.won++;
         front.strength = START_STRENGTH;
