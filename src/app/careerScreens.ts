@@ -14,7 +14,7 @@ import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
 import { artImage, CEREMONY_HEIGHT, CEREMONY_IMAGE, CEREMONY_MEDAL, CEREMONY_RIBBON, SHOW_TEMPLATE } from '../ui/art/images';
 import { drawPortrait } from '../ui/art/portraits';
 import { Gfx, H, W } from '../ui/gfx';
-import { textWidth } from '../ui/font';
+import { lineHeight, parseRich, textWidth, wrapRich } from '../ui/font';
 import { PAPER, PAPER_COLORS, paperBar, paperPage, rule } from '../ui/theme';
 import { button, choiceRow, radioStack } from '../ui/widgets';
 import { regionFor, type App } from './app';
@@ -31,6 +31,7 @@ import { learn } from '../sim/learn';
 import { rng } from '../sim/math';
 import { saveSettings } from './settings';
 import { WarScreen } from './warScreens';
+import { chargeCompany } from './companyScreens';
 
 const P = PAPER;
 
@@ -361,6 +362,8 @@ export class DebriefScreen extends Menu {
   private change: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
   /** How the front moved (not in training or an aborted flight): the straight line, or the zones. */
   private moved: FrontMove | null = null;
+  /** The company after this flight, for the narrative (companyScreens.ts). */
+  private companyNews = '';
   private settled: { zones: Settlement; strength: number; change: number; theater: NeighbourChange[] } | null = null;
 
   constructor(app: App, private r: FlightReport) {
@@ -431,6 +434,8 @@ export class DebriefScreen extends Menu {
       if (own && r.style) war.habits = learn(war.habits, r.style);
       applyWar(world, war);
       evolveOrbat(world, war, frontStrength(front), rng((m?.seed ?? 1) * 31 + 7));
+      // what the flight cost the company: aircraft, crews, the depot (company.ts)
+      this.companyNews = chargeCompany(app, r);
       this.settled = { zones, strength: frontStrength(front), change: zones.won ? 0 : frontStrength(front) - s0, theater };
     } else if (scored && front) {
       this.moved = moveFront(front, app.ctx.world, r.primary, r.secondary, { destroyed: r.destroyed, losses: r.losses });
@@ -480,7 +485,8 @@ export class DebriefScreen extends Menu {
     const st = this.settled;
     const front = this.moved ? ' ' + moveNews(this.moved).join(' ')
       : st ? ' ' + [...(r.troopNews ? [r.troopNews] : []), ...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
-    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}`;
+    const company = this.companyNews ? ` ${this.companyNews}` : '';
+    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}${company}`;
   }
 
   protected draw(g: Gfx) {
@@ -494,7 +500,10 @@ export class DebriefScreen extends Menu {
     g.text(`${this.app.mission?.orderNo ?? ''}  ${clockTime(r.elapsed)}`, 72, 15, P.text, 'bold');
     // the sector flown (still the world built: after a region won the new map comes later); none in training
     if (!r.training) g.text(`SECTOR ${(this.app.ctx.world.sector ?? 0) + 1}`, W - 10, 15, P.blue, 'bold', 'right');
-    let y = 27 + g.rich(this.narrative(), 10, 27, W - 20, P.text, PAPER_COLORS);
+    // a busy war turn makes a long story: in the small type it leaves room for the score
+    const story = this.narrative();
+    const tall = wrapRich(parseRich(story, P.text, PAPER_COLORS), W - 20, 'body').length * lineHeight('body') > 125;
+    let y = 27 + g.rich(story, 10, 27, W - 20, P.text, PAPER_COLORS, tall ? 'small' : 'body');
     y += 4;
     if (r.training) {
       g.text('Training flight: not scored', 10, y, P.blue, 'body');

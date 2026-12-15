@@ -14,6 +14,8 @@ import { KiowaArmingScreen } from './kiowaArming';
 import type { Mission, MissionOptions } from '../sim/mission';
 import type { UnitGroup } from '../sim/units';
 import { warOffers, type OfferKind } from '../sim/offers';
+import { grounded, newCompany, type Company } from '../sim/company';
+import { StandDownScreen } from './companyScreens';
 import { ChoiceScreen } from './warScreens';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
@@ -199,11 +201,22 @@ export class App {
         w = this.visiting!;
       } else {
         // a new sector or terrain starts the war again; what the enemy learnt of the pilot it keeps
-        w = wars[id] = { ...newWar(this.ctx.world, f.km), habits: old?.habits, collapsed: old?.collapsed };
+        w = wars[id] = { ...newWar(this.ctx.world, f.km), habits: old?.habits, collapsed: old?.collapsed, company: old?.company };
       }
     }
     ensurePlan(this.ctx.world, w, this.roster.line);
     return w;
+  }
+
+  /**
+   * The pilot's company in this region's war (company.ts): its Apaches, crews and depot. Null
+   * without a war (training, the war set off) and for a co-op wingman, who flies the lead's war.
+   */
+  get company(): Company | null {
+    if (this.coop?.open && this.coop.role === 'guest') return null;
+    const w = this.war;
+    if (!w || !this.onOwnSector) return null;
+    return (w.company ??= newCompany());
   }
 
   /** The flight in progress, for the browser console. */
@@ -262,6 +275,12 @@ export class App {
     const groups = createCombat(this.ctx.world, seed).groups;
     const offers = war ? warOffers(this.ctx.world, seed, groups) : [];
     this.unflown = [];
+    // nothing ready to fly, or you are wounded: the war turns without you (company.ts)
+    const down = !co && this.company ? grounded(this.company) : null;
+    if (war && down) {
+      this.unflown = offers.map((o) => ({ kind: o.kind, zone: o.zone }));
+      return this.go(new StandDownScreen(this, down, seed));
+    }
     if (war && offers.length) return this.go(new ChoiceScreen(this, { seed, groups, offers }, war));
     this.orders(seed, groups);
   }

@@ -223,6 +223,8 @@ export interface Combat {
   missiles: Missile[];
   blasts: Blast[];
   stores: Stores;
+  /** Missiles and rockets fired this flight, every rearm included: the company's depot pays (company.ts). */
+  spent: { hellfire: number; rockets: number; sidewinder: number };
   selected: Weapon;
   /** Locked unit id, or null. */
   lock: number | null;
@@ -583,6 +585,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     missiles: [],
     blasts: [],
     stores: { ...FULL_STORES },
+    spent: { hellfire: 0, rockets: 0, sidewinder: 0 },
     selected: 'cannon',
     lock: null,
     candidate: null,
@@ -1041,6 +1044,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         return;
       }
       s.sidewinder--;
+      c.spent.sidewinder++;
       c.firedAt = c.time;
       const p = add(add(eye, nose.right, c.nextSide * 3), nose.up, -1.5);
       c.nextSide = -c.nextSide;
@@ -1081,6 +1085,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       for (const side of [-1, 1]) {
         if (s.rockets <= 0) break;
         s.rockets--;
+        c.spent.rockets++;
         // a damaged wing station throws its rockets wide
         const wing = c.damage.systems[side < 0 ? SYS.portWing : SYS.stbdWing];
         const p = add(add(eye, nose.right, side * 1.8), nose.up, -2);
@@ -1169,6 +1174,7 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
     return false;
   }
   c.stores.hellfire--;
+  c.spent.hellfire++;
   c.firedAt = c.time;
   c.hellfireAt = c.time;
   c.nextSide = -c.nextSide;

@@ -149,6 +149,11 @@ export interface FlightReport {
   /** With the war: what the flight left of the enemy's groups (orbat.ts), and how you fought (learn.ts). */
   orbat?: Orbat;
   style?: FlightStyle;
+  /** For the company's depot (company.ts): missiles and rockets fired, and what was still aboard at the end. */
+  spent?: { hellfire: number; rockets: number; sidewinder: number };
+  aboard?: { hellfire: number; rockets: number; sidewinder: number };
+  /** The AI wingman went down. */
+  wingLost?: boolean;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage' | 'orders';
@@ -419,6 +424,9 @@ export class Game {
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
       losses: this.losses().map((l) => l.loss),
+      spent: { ...this.combat.spent },
+      aboard: { hellfire: this.combat.stores.hellfire, rockets: this.combat.stores.rockets, sidewinder: this.combat.stores.sidewinder },
+      wingLost: !!this.combat.wing && (this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck'),
       killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
       lossesAt: this.losses(),
       ...this.warMemory(),

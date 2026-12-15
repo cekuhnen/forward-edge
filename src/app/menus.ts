@@ -8,7 +8,7 @@ import { medalLine } from '../sim/career';
 import { createCombat } from '../sim/combat';
 import { clamp } from '../sim/math';
 import {
-  loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Pod,
+  loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Loadout, type Pod,
 } from '../sim/loadout';
 import { chooseSupport, type SupportChoice } from '../sim/mission';
 import type { TeamPlan } from '../sim/team';
@@ -25,6 +25,8 @@ import { drawSectorPage, objectiveLines } from '../ui/sectormap';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
 import { area, button, radioStack } from '../ui/widgets';
 import type { App } from './app';
+import { ready } from '../sim/company';
+import { depotLine, noWingman, shortOf, trimToDepot } from './companyScreens';
 import { cycle, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
 import { frontStrength, frontTag, START_STRENGTH } from '../sim/front';
@@ -399,6 +401,23 @@ export class ArmingScreen extends Menu {
   private row = 0;
   private station: Station = 'outer';
   private warnAt = -9;
+  /** When a weapon the depot doesn't hold was asked for (company.ts). */
+  private shortAt = -9;
+
+  constructor(app: App) {
+    super(app);
+    // the company's depot holds only so much: what it can't fill comes off
+    const c = app.company;
+    if (c) trimToDepot(c, app.loadout);
+  }
+
+  /** Undo a change the depot can't fill, and say so. */
+  private depotCheck(before: Loadout) {
+    const c = this.app.company;
+    if (!c || !shortOf(c, this.app.loadout)) return;
+    Object.assign(this.app.loadout, before);
+    this.shortAt = this.clock;
+  }
 
   private get limit() {
     return maxWeight(this.app.mission?.tempF ?? 59);
@@ -412,24 +431,29 @@ export class ArmingScreen extends Menu {
 
   private change(r: ArmRow, dir: number) {
     const l = this.app.loadout;
+    const before = { ...l };
     if (r === 'outer' || r === 'inner') l[r] = cycle(PODS, l[r], dir);
     if (r === 'tips') l.sidewinders = !l.sidewinders;
     if (r === 'rounds') l.rounds = clamp(l.rounds + dir * 100, 0, MAX_ROUNDS);
     if (r === 'fuel') l.fuel = clamp(l.fuel + dir * 20, 100, MAX_FUEL);
     if (r === 'chaff' || r === 'flares') l[r] = clamp(l[r] + dir * 5, 0, MAX_CARTRIDGES);
+    this.depotCheck(before);
   }
 
   /** Put a weapon on the chosen station pair; picking what is already there takes it off. */
   private load(t: Tile) {
     const l = this.app.loadout;
+    const before = { ...l };
     if (t.pod === null) {
       this.setRow(ARM_ROWS.indexOf('tips'));
       l.sidewinders = !l.sidewinders;
+      this.depotCheck(before);
       return;
     }
     if (this.station === 'tips') this.station = 'outer';
     this.setRow(ARM_ROWS.indexOf(this.station));
     l[this.station] = l[this.station] === t.pod ? 'empty' : t.pod;
+    this.depotCheck(before);
   }
 
   private clear() {
@@ -472,7 +496,11 @@ export class ArmingScreen extends Menu {
       }
     });
     g.text(STATION_NAMES[this.station], 57, 162, METAL.title, 'bold', 'center');
-    g.text('CLICK STATION THEN WEAPON', 57, 172, METAL.hi, 'small', 'center');
+    // with the company: what the depot holds, red for a moment when it is short
+    const company = this.app.company;
+    const short = this.clock - this.shortAt < 2;
+    if (company) g.text(short ? 'NOT IN THE DEPOT' : depotLine(company), 57, 172, short ? '#ff4030' : METAL.hi, 'small', 'center');
+    else g.text('CLICK STATION THEN WEAPON', 57, 172, METAL.hi, 'small', 'center');
 
     // --- +/- bars on blue
     const bx = 114, bw = 202;
@@ -556,6 +584,8 @@ export class ArmingScreen extends Menu {
 export class TransitScreen extends Menu {
   constructor(app: App) {
     super(app);
+    // the company has no second Apache or crew for a wingman (company.ts)
+    if (noWingman(app.company) && app.ctx.settings.wingman) this.setWing(false);
     // a standoff strike brings its own; otherwise the support asked for last time
     if (app.mission) chooseSupport(app.mission, this.supportChoices()[this.supportIndex()]);
   }
@@ -573,6 +603,7 @@ export class TransitScreen extends Menu {
   }
 
   private setWing(on: boolean) {
+    if (on && noWingman(this.app.company)) return;
     this.app.ctx.settings.wingman = on;
     saveSettings(this.app.ctx.settings);
   }
@@ -618,7 +649,9 @@ export class TransitScreen extends Menu {
       : pad ? `Press {blue:Y} for {blue:${engines}}, {blue:Y} again for the {blue:rotor}, and take off.`
       : kiowa ? `Start {blue:the engine} (${k('Digit1', '')}), engage the {blue:rotor} (${k('Digit3', '')}) and take off.`
       : `Start {blue:both engines} (${k('Digit1', '')} and ${k('Digit2', '')}), engage the {blue:rotor} (${k('Digit3', '')}) and take off.`;
-    y += g.rich(`Your ${kiowa ? 'OH-58D' : 'AH-64A'} is armed and fueled at home base. ${start}`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
+    const company = this.app.company;
+    const fleet = company ? ` ({blue:${ready(company)} of ${company.aircraft.length}} ready, {blue:${company.depot.hellfire}} Hellfires left in the depot)` : '';
+    y += g.rich(`Your ${kiowa ? 'OH-58D' : 'AH-64A'}${fleet} is armed and fueled at home base. ${start}`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     y += g.rich(`The INS is set on the primary. ${touch ? '{blue:PAUSE}' : pad ? '{blue:START}' : '{blue:P}'} pauses and lists the controls.`, 14, y, W - 28, P.text, PAPER_COLORS) + 4;
     if (m.standoff && m.team) {
@@ -641,7 +674,8 @@ export class TransitScreen extends Menu {
     }
     if (wing) {
       g.text(touch ? 'WINGMAN:' : pad ? 'WINGMAN (Y):' : 'WINGMAN (W):', 14, y, P.ink, 'bold');
-      radioStack(g, this.hits, 104, y, 200, ['Fly alone', `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
+      const why = noWingman(company);
+      radioStack(g, this.hits, 104, y, 200, ['Fly alone', why ? `${WING_CALLSIGN}: ${why}` : `${WING_CALLSIGN}, AI Apache: -${HELP_COST.wingman}`], this.app.ctx.settings.wingman ? 1 : 0, (i) => this.setWing(i === 1));
       y += 20;
       const orders = touch ? 'tap {blue:WING}, then an order' : pad ? `hold {blue:BACK}, then {blue:${WING_PAD_NAMES.join(' ')}}` : `${k('Period', '')} then {blue:1}-{blue:5}`;
       if (this.app.ctx.settings.wingman) g.rich(`In flight ${orders}: follow, hold, engage your target, hunt, go home. Its kills give half points.`, 14, y, W - 28, P.text, PAPER_COLORS, 'small');

@@ -1,0 +1,146 @@
+// The company (PLAN.md 20.4): the pilot's war keeps four Apaches, the crews that fly them and a
+// depot of missiles and rockets. What a flight fires, and what goes down with an aircraft, comes
+// out of the depot; it refills a little each war turn. An Apache that comes back hit is down a
+// turn for each damaging hit, one lost is gone until a replacement comes. You, wounded, miss a
+// turn; a wingman's crew shot down is back after two. With nothing ready to fly, the war turns
+// without you (a stand-down).
+//
+// Cannon rounds, fuel, chaff and flares stay free. Training and the war set off have no company.
+//
+// Pure: no three.js, no DOM.
+
+import type { Stores } from './combat';
+import { storesFor, type Loadout } from './loadout';
+
+/** What the depot holds: Hellfires, 2.75 in rockets, Sidewinders. */
+export interface Depot {
+  hellfire: number;
+  rockets: number;
+  sidewinder: number;
+}
+
+export interface Company {
+  depot: Depot;
+  /** Each Apache: war turns until it can fly again (0: ready). */
+  aircraft: number[];
+  /** War turns until you are fit to fly (0: fit). */
+  pilotOut: number;
+  /** War turns until the wingman's crew is back (0: ready). */
+  wingCrew: number;
+}
+
+export const AIRCRAFT = 4;
+/** The depot at the start, and the most it holds: 24 Hellfires, 12 pods of 19 rockets, 8 Sidewinders. */
+export const DEPOT_START: Depot = { hellfire: 24, rockets: 12 * 19, sidewinder: 8 };
+/** What reaches the depot each war turn: 8 Hellfires, 4 pods' worth of rockets, 2 Sidewinders. */
+export const DEPOT_REFILL: Depot = { hellfire: 8, rockets: 4 * 19, sidewinder: 2 };
+/** Easy flight: the depot refills this many times as fast. */
+export const EASY_REFILL = 2;
+/** A Hind raid put a forward base out of action: this share of the refill gets through. */
+export const RAIDED_REFILL = 0.5;
+/** War turns until a lost Apache's replacement arrives; a damaged one is down a turn a hit, at most DAMAGE_MAX. */
+export const REPLACEMENT = 3;
+export const DAMAGE_MAX = 3;
+/** War turns a wounded pilot misses, and a downed wingman's crew is away. */
+export const WOUNDED = 1;
+export const WING_CREW = 2;
+
+export function newCompany(): Company {
+  return { depot: { ...DEPOT_START }, aircraft: Array.from({ length: AIRCRAFT }, () => 0), pilotOut: 0, wingCrew: 0 };
+}
+
+/** Apaches ready to fly. */
+export const ready = (c: Company) => c.aircraft.filter((t) => t === 0).length;
+
+/** Why you can't fly this turn, or null: wounded, or no Apache ready. */
+export function grounded(c: Company): 'wounded' | 'aircraft' | null {
+  if (c.pilotOut > 0) return 'wounded';
+  return ready(c) === 0 ? 'aircraft' : null;
+}
+
+/** An AI wingman needs a second Apache ready and its crew back. */
+export const wingReady = (c: Company) => ready(c) >= 2 && c.wingCrew === 0;
+
+/** What a set of stores takes from the depot. */
+export function needOf(s: Pick<Stores, 'hellfire' | 'rockets' | 'sidewinder'>): Depot {
+  return { hellfire: s.hellfire, rockets: s.rockets, sidewinder: s.sidewinder };
+}
+
+/** The depot holds this much. */
+export function inDepot(c: Company, need: Depot): boolean {
+  return need.hellfire <= c.depot.hellfire && need.rockets <= c.depot.rockets && need.sidewinder <= c.depot.sidewinder;
+}
+
+/** What a flight did to the company. */
+export interface Flight {
+  /** Fired this flight, every rearm included. */
+  spent: Depot;
+  /** Still aboard at the end: lost with the aircraft if it went down. */
+  aboard: Depot;
+  /** Your Apache was shot down or crashed. */
+  lost: boolean;
+  /** Damaging hits it brought home. */
+  hits: number;
+  wounded: boolean;
+  /** The AI wingman went down (its Apache lost, its crew away). */
+  wingLost: boolean;
+}
+
+const take = (d: Depot, n: Depot) => {
+  d.hellfire = Math.max(0, d.hellfire - n.hellfire);
+  d.rockets = Math.max(0, d.rockets - n.rockets);
+  d.sidewinder = Math.max(0, d.sidewinder - n.sidewinder);
+};
+
+/** A flight's cost to the company. Call after the war turn's nextTurn, so the counts mean "turns from now". */
+export function afterFlight(c: Company, f: Flight) {
+  take(c.depot, f.spent);
+  if (f.lost) take(c.depot, f.aboard);
+  // the Apache you flew: the first ready one
+  const mine = c.aircraft.findIndex((t) => t === 0);
+  if (mine >= 0) c.aircraft[mine] = f.lost ? REPLACEMENT : Math.min(DAMAGE_MAX, Math.max(0, Math.ceil(f.hits)));
+  if (f.wingLost) {
+    const wing = c.aircraft.findIndex((t, i) => t === 0 && i !== mine);
+    if (wing >= 0) c.aircraft[wing] = REPLACEMENT;
+    c.wingCrew = WING_CREW;
+  }
+  if (f.wounded) c.pilotOut = Math.max(c.pilotOut, WOUNDED);
+}
+
+/** A war turn passes: repairs and replacements come on, the wounded heal, the depot refills. */
+export function nextTurn(c: Company, o: { easy?: boolean; raided?: boolean } = {}) {
+  c.aircraft = c.aircraft.map((t) => Math.max(0, t - 1));
+  c.pilotOut = Math.max(0, c.pilotOut - 1);
+  c.wingCrew = Math.max(0, c.wingCrew - 1);
+  const k = (o.easy ? EASY_REFILL : 1) * (o.raided ? RAIDED_REFILL : 1);
+  for (const key of ['hellfire', 'rockets', 'sidewinder'] as const) {
+    c.depot[key] = Math.min(DEPOT_START[key], c.depot[key] + Math.floor(DEPOT_REFILL[key] * k));
+  }
+}
+
+/** The transit page's line: "3 OF 4 AIRCRAFT READY, 14 HELLFIRES". */
+export function companyLine(c: Company): string {
+  return `${ready(c)} OF ${c.aircraft.length} AIRCRAFT READY, ${c.depot.hellfire} HELLFIRES`;
+}
+
+/** What a loadout takes from the depot that isn't there: the first station short, or null. */
+export function shortOf(c: Company, l: Loadout): 'outer' | 'inner' | 'tips' | null {
+  if (inDepot(c, needOf(storesFor(l)))) return null;
+  if (l.sidewinders && !inDepot(c, needOf(storesFor({ ...l, outer: 'empty', inner: 'empty' })))) return 'tips';
+  return l.outer !== 'empty' ? 'outer' : l.inner !== 'empty' ? 'inner' : 'tips';
+}
+
+/** Take off what the depot can't fill, outer pair first, until it can. */
+export function trimToDepot(c: Company, l: Loadout) {
+  for (let i = 0; i < 3; i++) {
+    const s = shortOf(c, l);
+    if (!s) return;
+    if (s === 'tips') l.sidewinders = false;
+    else l[s] = 'empty';
+  }
+}
+
+/** The arming screen's depot line, small: "DEPOT HF 14 RKT 190 AIM 6". */
+export function depotLine(c: Company): string {
+  return `DEPOT HF ${c.depot.hellfire} RKT ${c.depot.rockets} AIM ${c.depot.sidewinder}`;
+}

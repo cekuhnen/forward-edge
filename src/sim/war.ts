@@ -28,6 +28,7 @@ import type { UnitKind } from './units';
 import { lessons, type Habits, type Lessons } from './learn';
 import type { Orbat } from './orbat';
 import type { OfferKind } from './offers';
+import type { Company } from './company';
 
 export type ZoneKind = 'base' | 'town' | 'village' | 'crossroads' | 'crossing' | 'hill' | 'point';
 
@@ -98,6 +99,8 @@ export interface War {
   retake?: number[];
   /** Extra air defence the enemy's groups take in each zone, 0 to AD_MAX (PLAN.md 20.6; orbat.ts). */
   adBoost?: number[];
+  /** The pilot's company: Apaches, crews and the depot (company.ts, PLAN.md 20.4). Made on first use. */
+  company?: Company;
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
