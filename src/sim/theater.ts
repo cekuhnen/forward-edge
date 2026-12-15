@@ -65,7 +65,7 @@ export function newTheater(km = 0): Neighbour[] {
 
 /** The theater on a front: made on first use, level with our line (older saves have none). */
 export function ensureTheater(f: { km: number; theater?: Neighbour[] }): Neighbour[] {
-  if (!f.theater || f.theater.length !== SIDES.length) f.theater = newTheater(Math.max(FRONT_MIN, Math.min(FRONT_WIN - 1, Math.round(f.km))));
+  if (!f.theater || f.theater.length !== SIDES.length) f.theater = newTheater(Math.max(FRONT_MIN, Math.min(FRONT_WIN - 1, f.km)));
   return f.theater;
 }
 

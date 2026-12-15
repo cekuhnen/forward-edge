@@ -446,7 +446,7 @@ export class DebriefScreen extends Menu {
     const medals = this.change.medals;
     const after = () => this.app.go(medals.length ? new CeremonyScreen(this.app, medals, this.r.training) : new RecordScreen(this.app));
     // the war turn plays out on the war map first
-    if (this.settled) this.app.go(new WarScreen(this.app, this.settled.zones, after));
+    if (this.settled) this.app.go(new WarScreen(this.app, this.settled.zones, after, this.settled.theater));
     else after();
   }
 

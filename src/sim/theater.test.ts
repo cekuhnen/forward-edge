@@ -25,7 +25,7 @@ describe('the theater (PLAN.md 21.2)', () => {
     const f: { km: number; theater?: Neighbour[] } = { km: 3.4 };
     const t = ensureTheater(f);
     expect(t.length).toBe(SIDES.length);
-    expect(t.every((n) => n.km === 3 && n.sector === 0 && n.strength === START_STRENGTH)).toBe(true);
+    expect(t.every((n) => n.km === 3.4 && n.sector === 0 && n.strength === START_STRENGTH)).toBe(true);
     expect(ensureTheater(f)).toBe(t);
   });
 

@@ -10,8 +10,11 @@ import { Gfx, H, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperBar, paperPage } from '../ui/theme';
 import { toScreen } from '../ui/mapdraw';
 import { drawWarMap, markAt, warView, type WarArrow } from '../ui/warmap';
-import { button } from '../ui/widgets';
-import type { App } from './app';
+import { button, buttonWidth } from '../ui/widgets';
+import { frontStrength } from '../sim/front';
+import { ensureTheater, theaterNews, type NeighbourChange } from '../sim/theater';
+import { drawTheater, theaterColumns } from '../ui/theatermap';
+import type { App, Screen } from './app';
 import { Menu } from './menu';
 
 const P = PAPER;
@@ -60,6 +63,7 @@ export class ChoiceScreen extends Menu {
     const n = this.c.offers.length;
     if (code === 'Escape') this.app.summary();
     else if (code === 'Enter' || code === 'Space') this.fly();
+    else if (code === 'KeyT') openTheater(this.app, this);
     else if (/^(Digit|Numpad)[1-3]$/.test(code)) {
       const i = Number(code.slice(-1)) - 1;
       if (i < n) this.pick = i;
@@ -101,6 +105,8 @@ export class ChoiceScreen extends Menu {
       y += 8;
     }
     g.text(warTag(this.war), 6, y, P.text, 'small');
+    y += 9;
+    if (this.app.front) button(g, this.hits, { x: 6, y, w: buttonWidth('T THEATER', 'small', 4), h: 10 }, 'T THEATER', () => openTheater(this.app, this), { style: 'grey', font: 'small' });
 
     // the missions, one card each
     const x = 174, w = W - x - 4;
@@ -176,7 +182,7 @@ export class WarScreen extends Menu {
   /** When next turn's plans come up; never after a region won (they are for the next sector). */
   private nextTurn = Infinity;
 
-  constructor(app: App, private s: Settlement, private then: () => void) {
+  constructor(app: App, private s: Settlement, private then: () => void, theater: NeighbourChange[] = []) {
     super(app);
     const layout = zoneLayout(app.ctx.world);
     const f = s.frames;
@@ -203,6 +209,13 @@ export class WarScreen extends Menu {
     if (elsewhere.length) {
       this.beats.push({ at: t, title: 'ELSEWHERE', lines: elsewhere.slice(0, 4) });
       t += 1.4;
+    }
+
+    // the brigades either side (theater.ts): T shows them on the theater map
+    const along = theaterNews(theater).map((l) => (l.includes('BROKEN') ? `{green:${l}}` : l.includes('PUSHED') ? `{red:${l}}` : l));
+    if (along.length) {
+      this.beats.push({ at: t, title: 'ALONG THE FRONT', lines: along.slice(0, 3) });
+      t += 1.2;
     }
 
     // the attacks across the borders, one arrow after another
@@ -262,8 +275,9 @@ export class WarScreen extends Menu {
     else this.clock = this.end;
   }
 
-  protected key() {
-    this.onward();
+  protected key(code: string) {
+    if (code === 'KeyT') openTheater(this.app, this);
+    else this.onward();
   }
 
   /** The zones as they stand at the clock: the last step reached, ticking towards the next. */
@@ -283,6 +297,7 @@ export class WarScreen extends Menu {
     paperPage(g);
     paperBar(g, 16);
     g.text('THE WAR', 6, 5, P.ink, 'bold');
+    if (this.app.front) button(g, this.hits, { x: 244 - buttonWidth('T THEATER', 'small', 4) - 4, y: 3, w: buttonWidth('T THEATER', 'small', 4), h: 10 }, 'T THEATER', () => openTheater(this.app, this), { style: 'grey', font: 'small' });
     button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, this.done ? 'CONTINUE' : 'SKIP', () => this.onward(), { style: this.done ? 'green' : 'grey' });
 
     const v = warView(6, 21, 186);
@@ -319,7 +334,7 @@ export class WarScreen extends Menu {
       }
       y += 4;
     }
-    g.text(this.done ? 'ENTER CONTINUE' : 'ANY KEY SKIPS', W - 6, H - 9, P.text, 'small', 'right');
+    g.text(this.done ? 'ENTER CONTINUE' : 'T THEATER   ANY KEY SKIPS', W - 6, H - 9, P.text, 'small', 'right');
     g.text(warTag({ key: '', zones: this.zonesNow() }), 6, v.y + v.h + 5, P.text, 'small');
   }
 }
@@ -330,4 +345,42 @@ function elsewhereShort(e: Elsewhere): string {
   if (e.kind === 'attack') return e.result === 'held' ? `{red:OUR ATTACK ON ${n} FAILED} WITHOUT YOU` : `OUR ATTACK ON {blue:${n}} WENT IN WITHOUT YOU`;
   if (e.kind === 'spoil') return e.result === 'held' ? `THEIR ATTACK ON {blue:${n}} WENT IN UNOPPOSED` : `{red:THEIR ATTACK ON ${n} WENT IN UNOPPOSED}`;
   return `{red:THEIR SUPPLY REACHED ${n}}`;
+}
+
+// ------------------------------------------------------------------------------ the theater
+
+/** The theater map over `back`; any key comes back to it. Nothing in training. */
+function openTheater(app: App, back: Screen) {
+  if (app.front) app.go(new TheaterScreen(app, back));
+}
+
+/** Our sector among the brigades either side (PLAN.md 21.3). */
+export class TheaterScreen extends Menu {
+  constructor(app: App, private back: Screen) {
+    super(app);
+  }
+
+  protected key() {
+    this.app.go(this.back);
+  }
+
+  protected draw(g: Gfx) {
+    const front = this.app.front!;
+    const world = this.app.ctx.world;
+    paperPage(g);
+    paperBar(g, 16);
+    button(g, this.hits, { x: 3, y: 2, w: 44, h: 12 }, 'BACK', () => this.app.go(this.back), { style: 'grey' });
+    g.text('THE THEATER', W / 2, 5, P.ink, 'bold', 'center');
+    const cols = theaterColumns(front, ensureTheater(front), front.km, frontStrength(front));
+    drawTheater(g, world, world.war, cols, { x: 20, y: 29, size: 56 }, P.text);
+    // under the map: how far each stands, west to east
+    const by = 29 + Math.round(56 / 1.2) * 3 + 4;
+    cols.forEach((c, i) => {
+      const cx = 20 + (i + 0.5) * 56;
+      const km = c.km > 0 ? `+${c.km}` : String(c.km);
+      g.text(`${km} KM`, cx, by, c.ours ? P.blue : P.text, 'small', 'center');
+      g.text(`ENEMY ${Math.round(c.strength)}`, cx, by + 8, c.strength >= 80 ? P.red : P.text, 'small', 'center');
+    });
+    g.text('ANY KEY BACK', W - 6, H - 9, P.text, 'small', 'right');
+  }
 }
