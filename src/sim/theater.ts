@@ -95,14 +95,18 @@ export function neighbourOdds(n: Neighbour, line: 1 | 2 | 3): number {
   return BRIGADE / Math.max(1, n.strength * LINE_WEIGHT[line]);
 }
 
+/** A neighbour's chance of gaining ground next turn, before our war nudges it. */
+export function neighbourChance(n: Neighbour, line: 1 | 2 | 3): number {
+  return Math.max(P_MIN, Math.min(P_MAX, P_EVEN + (neighbourOdds(n, line) - 1) * P_SLOPE));
+}
+
 /** One war turn for the neighbours. Changes `theater`. */
 export function rollTheater(theater: Neighbour[], line: 1 | 2 | 3, ours: OurTurn, rand: () => number): NeighbourChange[] {
   const tookGround = ours.taken.length > 0;
   return theater.map((n, i) => {
     const side = SIDES[i];
     const odds = neighbourOdds(n, line);
-    const p = Math.max(P_MIN, Math.min(P_MAX, P_EVEN + (odds - 1) * P_SLOPE));
-    const gained = rand() < p;
+    const gained = rand() < neighbourChance(n, line);
     let move = gained ? (odds >= ODDS_GOOD ? GAIN_BIG : GAIN) : -(odds < ODDS_BAD ? LOSE_BIG : LOSE);
     // the brigades next door feel our war
     if (Math.abs(side) === 1) {

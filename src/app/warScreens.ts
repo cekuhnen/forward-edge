@@ -12,11 +12,12 @@ import { toScreen } from '../ui/mapdraw';
 import { drawWarMap, markAt, warView, type WarArrow } from '../ui/warmap';
 import { button, buttonWidth } from '../ui/widgets';
 import { frontStrength } from '../sim/front';
-import { ensureTheater, flanksOf, sideOf, theaterNews, type Flanks, type NeighbourChange } from '../sim/theater';
+import { ensureTheater, flanksOf, neighbourChance, sideOf, theaterNews, type Flanks, type NeighbourChange } from '../sim/theater';
 import { drawTheater, theaterColumns } from '../ui/theatermap';
 import type { App, Screen } from './app';
 import { Menu } from './menu';
 import { OFFER_PICK_NONE, OFFER_PICKS, offerPick, offerPickOrder, type OfferPickCode } from './offerPicks';
+import { theaterLines, theaterPickOrder } from './theaterPicks';
 
 const P = PAPER;
 
@@ -394,29 +395,51 @@ function openTheater(app: App, back: Screen) {
 
 /** Our sector among the brigades either side (PLAN.md 21.3). */
 export class TheaterScreen extends Menu {
+  /** The brigade's column taken a closer look at (theaterPicks.ts), west to east; none at first. */
+  private pick: number | null = null;
+  private pickRun: { code: OfferPickCode; at: number } | null = null;
+
   constructor(app: App, private back: Screen) {
     super(app);
   }
 
-  protected key() {
-    this.app.go(this.back);
+  private columns() {
+    const front = this.app.front!;
+    const theater = ensureTheater(front);
+    return { theater, cols: theaterColumns(front, theater, front.km, frontStrength(front)), flanks: flanksOf(theater, front.sector ?? 0, front.km) };
+  }
+
+  /** A target pick: the column it lands on is looked at. */
+  private pickColumn(code: OfferPickCode) {
+    const again = this.pickRun?.code === code && this.clock - this.pickRun.at < PICK_AGAIN;
+    this.pickRun = { code, at: this.clock };
+    const { cols, flanks } = this.columns();
+    this.pick = offerPick(theaterPickOrder(code, cols, flanks), this.pick ?? -1, again);
+  }
+
+  protected key(code: string) {
+    const p = OFFER_PICKS.find((p) => p.code === code);
+    if (p) this.pickColumn(p.code);
+    else this.app.go(this.back);
   }
 
   protected draw(g: Gfx) {
-    const front = this.app.front!;
     const world = this.app.ctx.world;
     paperPage(g);
     paperBar(g, 16);
     button(g, this.hits, { x: 3, y: 2, w: 44, h: 12 }, 'BACK', () => this.app.go(this.back), { style: 'grey' });
     g.text('THE THEATER', W / 2, 5, P.ink, 'bold', 'center');
-    const theater = ensureTheater(front);
-    const cols = theaterColumns(front, theater, front.km, frontStrength(front));
-    const flanks = flanksOf(theater, front.sector ?? 0, front.km);
-    drawTheater(g, world, world.war, cols, { x: 20, y: 29, size: 56 }, P.text, flanks);
+    const { theater, cols, flanks } = this.columns();
+    // (a little smaller than it could be: room under it for a closer look at one brigade)
+    const v = { x: 35, y: 29, size: 50 };
+    const mapH = Math.round(v.size / 1.2) * 3;
+    drawTheater(g, world, world.war, cols, v, P.text, flanks);
+    cols.forEach((_, i) => this.hits.add({ x: v.x + i * v.size, y: v.y, w: v.size, h: mapH }, () => (this.pick = i)));
+    if (this.pick !== null) g.frame(v.x + this.pick * v.size - 1, v.y - 1, v.size + 2, mapH + 2, P.blue, 1.5);
     // under the map: how far each stands, west to east
-    const by = 29 + Math.round(56 / 1.2) * 3 + 4;
+    const by = v.y + mapH + 4;
     cols.forEach((c, i) => {
-      const cx = 20 + (i + 0.5) * 56;
+      const cx = v.x + (i + 0.5) * v.size;
       const km = c.km > 0 ? `+${c.km}` : String(c.km);
       // the brigades next door: red when they leave our flank open, blue when they cover it
       const flank = i === 1 ? flanks.west : i === 3 ? flanks.east : null;
@@ -424,6 +447,18 @@ export class TheaterScreen extends Menu {
       g.text(`${km} KM`, cx, by, colour, 'small', 'center');
       g.text(`ENEMY ${Math.round(c.strength)}`, cx, by + 8, c.strength >= 80 ? P.red : P.text, 'small', 'center');
     });
-    g.text('ANY KEY BACK', W - 6, H - 9, P.text, 'small', 'right');
+    // the closer look, and the target picks for it, as / , [ ] (and LT + D-pad)
+    const ly = by + 17;
+    if (this.pick === null) g.text('AHEAD, L-R, ENEMY, OURS OR A CLICK: A CLOSER LOOK AT A BRIGADE', W / 2, ly, P.text, 'small', 'center');
+    else {
+      const t = this.pick === 2 ? null : theater[this.pick < 2 ? this.pick : this.pick - 1];
+      const chance = t ? neighbourChance(t, this.app.roster.line) : 0;
+      theaterLines(this.pick, cols, flanks, chance).forEach((l, k) => g.rich(l, v.x, ly + k * 7, 260, P.text, PAPER_COLORS, 'small'));
+    }
+    OFFER_PICKS.forEach((p, i) => {
+      const lit = this.pickRun?.code === p.code && this.clock - this.pickRun.at < 0.4;
+      button(g, this.hits, { x: v.x + i * 36, y: H - 11, w: 33, h: 10 }, p.label, () => this.pickColumn(p.code), { style: lit ? 'green' : 'grey', font: 'small' });
+    });
+    g.text('ANY OTHER KEY BACK', W - 6, H - 9, P.text, 'small', 'right');
   }
 }
