@@ -190,12 +190,24 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual(['KeyQ']);
   });
 
-  it('LT on the map: no picks, the nearest still comes at the hold time', () => {
+  it('LT on the map: with the D-pad the picks (not the orders), held and let go the nearest', () => {
     const i = input();
+    i.poll('map', 1 / 60, [pad([BTN.LT])]);
+    i.poll('map', 1 / 60, [pad([BTN.LT, BTN.UP])]);
+    i.poll('map', 1 / 60, [pad([BTN.LT])]);
+    i.poll('map', 1 / 60, [pad([BTN.LT, BTN.LEFT])]);
+    i.poll('map', 1 / 60, [pad([BTN.LT])]);
+    i.poll('map', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['Slash', 'BracketLeft']);
     i.poll('map', 1 / 60, [pad([BTN.LT])]);
     i.poll('map', 0.4, [pad([BTN.LT])]);
     i.poll('map', 0.4, [pad([BTN.LT])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('map', 1 / 60, [pad()]);
     expect(i.takePressed()).toEqual(['KeyB']);
+    // UP alone still opens the orders
+    i.poll('map', 1 / 60, [pad([BTN.UP])]);
+    expect(i.takePressed()).toEqual(['Enter']);
   });
 
   it('START: a tap pauses when let go, a hold is fast time', () => {

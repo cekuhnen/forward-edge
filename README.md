@@ -48,6 +48,7 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | / | Target nearest the crosshair, ours too; again soon after: the next one out |
 | , | Targets in view from left to right |
 | [ / ] | Next enemy (never our own) / next friendly |
+| / , [ ] on the map | Jump the INS cross: nearest the cross, west to east, the enemy's (objectives, known positions, fixes, Hinds), ours; again soon after: the next one. K then fires there |
 | Click or tap a box | Lock that unit (every unit in sight has one; Easy shows ours in blue) |
 | T | Store the locked target (Shift + T: clear all) |
 | G | Spotter: lase / laser off |
@@ -75,7 +76,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Left stick | Up / down: collective. Left / right: tail rotor |
 | RT / LT | Lock target and fire / next target |
 | Hold LT, let go | Nearest target |
-| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly |
+| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross |
 | RB / LB | Next weapon / store the locked target |
 | A / B | Chaff / flare |
 | X | Hover hold |
@@ -109,7 +110,7 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
 | WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the nearest |
-| AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours |
+| AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours. On the map they jump the INS cross |
 | PAUSE, MAP, X2, LOOK L, FWD, LOOK R | Along the top. X2 is fast time, lit while it runs (also on the map) |
 
 A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else still work: a tap on a unit's box locks it, the centre screen turns its page, the map takes a spot. On the pause card, tap a line to use it.

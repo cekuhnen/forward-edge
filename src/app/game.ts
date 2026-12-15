@@ -7,7 +7,8 @@ import type { CoopSession } from '../net/session';
 import { FULL_SCREEN } from './display';
 import type { AppContext } from './app';
 import { WorldView } from '../render/world';
-import { baseAt, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
+import { baseAt, gridRef, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
+import { firstOnMap, MAP_PICK_CODES, MAP_PICK_NONE, mapPickOrder, stepOnMap, type MapPickCode, type MapPoint } from './mapPicks';
 import {
   createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
@@ -89,6 +90,8 @@ const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
+/** Seconds within which a map pick pressed again walks on through the same order. */
+const MAP_PICK_AGAIN = 3;
 /** Seconds the wingman's order menu waits for a number. */
 const WING_MENU_TIME = 5;
 const WINCHESTER: Record<Weapon, string> = { hellfire: 'HELLFIRES', rockets: 'ROCKETS', sidewinder: 'SIDEWINDERS', cannon: 'GUN' };
@@ -1152,6 +1155,8 @@ export class Game {
   private pendingLock: number | null = null;
   /** Every unit's box on screen last frame, for clicks and taps. */
   private boxes: (TargetMark & { id: number })[] = [];
+  /** The map's last pick run: pressed again within MAP_PICK_AGAIN it walks the same order on. */
+  private mapRun: { code: MapPickCode; order: MapPoint[]; at: number } | null = null;
   /** The last target pick and when (this.clock), to light its Classic push-button. */
   private pickCode: string | null = null;
   private pickAt = -99;
@@ -1379,6 +1384,7 @@ export class Game {
       autoFire: this.settings.autoFire,
     };
     this.pendingLock = null;
+    if (this.mode === 'map') for (const e of edges) if ((MAP_PICK_CODES as readonly string[]).includes(e)) this.mapPick(e as MapPickCode);
     const picked = flying ? edges.find((e) => CLASSIC_PICKS.some((p) => p.code === e)) : undefined;
     if (picked) [this.pickCode, this.pickAt] = [picked, this.clock];
     for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
@@ -1817,6 +1823,41 @@ export class Game {
   }
 
   /** The ground team for the sector map. */
+  /** Everything on the sector map the picks can jump the INS cross to (mapPicks.ts). */
+  private mapPoints(): MapPoint[] {
+    const out: MapPoint[] = [];
+    const add = (x: number, z: number, side: MapPoint['side'], label: string) => out.push({ x, z, side, label });
+    const m = this.mission;
+    if (!this.primaryDone) add(m.primary.x, m.primary.z, 'enemy', 'PRIMARY');
+    if (!this.secondaryDone) add(m.secondary.x, m.secondary.z, 'enemy', 'SECONDARY');
+    for (const t of troopsFrom(this.combat.units)) add(t.x, t.z, t.friendly ? 'ours' : 'enemy', t.friendly ? 'OUR TROOPS' : 'ENEMY');
+    for (const f of liveFixes(this.combat)) add(f.x, f.z, 'enemy', 'DF FIX');
+    for (const a of [...airFrom(this.combat.units, this.reportedAir()), ...raidReports(this.raid)]) add(a.x, a.z, 'enemy', a.kind === 'hip' ? 'HIP' : 'HIND');
+    const team = this.mapTeam();
+    if (team && !team.lost && !team.hidden) add(team.x, team.z, 'ours', team.callsign);
+    const w = this.combat.wing;
+    if (w && w.mode !== 'down' && w.mode !== 'wreck') add(w.x, w.z, 'ours', 'WINGMAN');
+    const mate = this.mapMate();
+    if (mate && !mate.lost) add(mate.x, mate.z, 'ours', 'YOUR MATE');
+    add(this.heli.x, this.heli.z, 'ours', 'OWN SHIP');
+    return out;
+  }
+
+  /** A target pick on the map: the INS cross jumps to the next thing in that pick's order. */
+  private mapPick(code: MapPickCode) {
+    const cross: [number, number] = [this.insX, this.insZ];
+    const again = this.mapRun?.code === code && this.clock - this.mapRun.at < MAP_PICK_AGAIN;
+    const order = again ? this.mapRun!.order : mapPickOrder(code, this.mapPoints(), cross, [this.heli.x, this.heli.z]);
+    this.mapRun = { code, order, at: this.clock };
+    const p = again ? stepOnMap(order, cross) : firstOnMap(order, cross);
+    // a note on the map's message line, not the radio log
+    this.message = p ? `INS ON ${p.label} ${gridRef(p.x, p.z)}` : MAP_PICK_NONE[code];
+    this.messageAt = this.heli.time;
+    if (!p) return;
+    this.insX = clamp(p.x, -HALF, HALF);
+    this.insZ = clamp(p.z, -HALF, HALF);
+  }
+
   private mapTeam(): MapTeam | undefined {
     const t = this.combat.team;
     if (!t) return undefined;

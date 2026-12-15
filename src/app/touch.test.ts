@@ -47,7 +47,7 @@ describe('touch controls', () => {
     expect(t.up(2)).toBeNull(); // no Tab after the hold
   });
 
-  it('the target picks send the keyboard\'s / , [ ], in flight only', () => {
+  it('the target picks send the keyboard\'s / , [ ], in flight and on the map', () => {
     const t = flying();
     const codes = ['pickAhead', 'pickFront', 'pickEnemy', 'pickFriend'].map((id) => {
       const b = t.buttons().find((b) => b.id === id)!;
@@ -56,7 +56,7 @@ describe('touch controls', () => {
       return code;
     });
     expect(codes).toEqual(['Slash', 'Comma', 'BracketLeft', 'BracketRight']);
-    expect(touchButtons('map', EXTRAS).some((b) => b.id.startsWith('pick'))).toBe(false);
+    expect(touchButtons('map', EXTRAS).filter((b) => b.id.startsWith('pick')).map((b) => b.code)).toEqual(['Slash', 'Comma', 'BracketLeft', 'BracketRight']);
   });
 
   it('a finger on one of the cockpit\'s pick buttons presses it, though it lies in a thumb pad\'s area', () => {
@@ -115,9 +115,9 @@ describe('touch controls', () => {
   });
 
   it('shows the map only what it needs, and the helpers only when there are some', () => {
-    expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders']);
+    expect(touchButtons('map', EXTRAS).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders', 'pickAhead', 'pickFront', 'pickEnemy', 'pickFriend']);
     // the team and the scout can be called from the map too
-    expect(touchButtons('map', { ...EXTRAS, lase: true, scout: true }).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders', 'lase', 'scout']);
+    expect(touchButtons('map', { ...EXTRAS, lase: true, scout: true }).map((b) => b.id)).toEqual(['pause', 'map', 'missionOrders', 'pickAhead', 'pickFront', 'pickEnemy', 'pickFriend', 'lase', 'scout']);
     // the mission orders are Enter, and make room for the wingman's orders
     expect(touchButtons('map', EXTRAS).find((b) => b.id === 'missionOrders')?.code).toBe('Enter');
     expect(touchButtons('map', { ...EXTRAS, wing: true, wingMenu: true }).some((b) => b.id === 'missionOrders')).toBe(false);

@@ -131,7 +131,8 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'pause', label: 'PAUSE', code: 'Escape', box: { x: 2, y: 2, w: 30, h: 12 } },
     { id: 'map', label: 'MAP', code: 'KeyM', box: { x: 35, y: 2, w: 24, h: 12 } },
   ];
-  if (mode === 'map') return [...top, ...wingButtons(x), ...ordersButton(x), ...fastButton(x), ...helperButtons(x)];
+  // on the map the picks jump the INS cross (mapPicks.ts)
+  if (mode === 'map') return [...top, ...wingButtons(x), ...ordersButton(x), ...fastButton(x), ...pickButtons(), ...helperButtons(x)];
   const out: TouchButton[] = [
     ...top,
     ...wingButtons(x),
@@ -149,16 +150,22 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     { id: 'radarJam', label: 'RDR JAM', code: 'Digit8', box: left(5), lit: !!x.radarJam },
     { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
     { id: 'target', label: 'TARGET', code: 'Tab', box: right(1), long: 'KeyB' },
-    // as the keyboard's / , [ ]: nearest the crosshair, left to right, the enemy only, our own only
-    { id: 'pickAhead', label: 'AHEAD', code: 'Slash', box: pick(0, 0) },
-    { id: 'pickFront', label: 'L-R', code: 'Comma', box: pick(1, 0) },
-    { id: 'pickEnemy', label: 'ENEMY', code: 'BracketLeft', box: pick(0, 1) },
-    { id: 'pickFriend', label: 'OURS', code: 'BracketRight', box: pick(1, 1) },
+    ...pickButtons(),
     { id: 'store', label: 'STORE', code: 'KeyT', box: right(2) },
     { id: 'fire', label: 'FIRE', code: 'Space', box: right(3, 2 * BH + GAP + 6), hold: true },
     ...helperButtons(x),
   ];
   return out;
+}
+
+/** The target picks, as the keyboard's / , [ ]: nearest the crosshair, left to right, the enemy only, our own only. */
+function pickButtons(): TouchButton[] {
+  return [
+    { id: 'pickAhead', label: 'AHEAD', code: 'Slash', box: pick(0, 0) },
+    { id: 'pickFront', label: 'L-R', code: 'Comma', box: pick(1, 0) },
+    { id: 'pickEnemy', label: 'ENEMY', code: 'BracketLeft', box: pick(0, 1) },
+    { id: 'pickFriend', label: 'OURS', code: 'BracketRight', box: pick(1, 1) },
+  ];
 }
 
 /** The ground team's and the scout's calls, beside the jammers, in the same place in flight and on the map. */

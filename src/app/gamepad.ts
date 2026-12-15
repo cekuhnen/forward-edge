@@ -136,7 +136,7 @@ export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>>
 
 /**
  * Hold LT and press the D-pad: the target picks, as the keyboard's / , [ ] (UP ahead, DOWN left to
- * right, LEFT the enemy only, RIGHT our own only). The D-pad's own meaning is left out while LT is
+ * right, LEFT the enemy only, RIGHT our own only); on the map they jump the INS cross. The D-pad's own meaning is left out while LT is
  * down. With chords on, LT's hold gives the nearest only when it is let go without one (a pick
  * steps on from the lock, so the nearest must not slip in first); a chord also takes LT's tap.
  */
@@ -144,6 +144,8 @@ const TARGET_CHORD = { mod: BTN.LT, keys: { [BTN.UP]: 'Slash', [BTN.DOWN]: 'Comm
 export const PAD_CHORDS: Partial<Record<PadMode, { mod: number; keys: Partial<Record<number, string>> }>> = {
   flight: TARGET_CHORD,
   wingMenu: TARGET_CHORD,
+  // on the map the same picks jump the INS cross (mapPicks.ts)
+  map: TARGET_CHORD,
 };
 
 /** Seconds a button is held for its long code. */
