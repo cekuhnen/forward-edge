@@ -222,6 +222,7 @@ export class WarScreen extends Menu {
     if (s.interdicted) supply.push(`{green:${s.interdicted} OF THEIR ZONES} SHORT OF TRUCKS`);
     if (s.wave.strength) supply.push(`{red:FRESH ENEMY FORMATIONS COME UP}`);
     else if (s.nextWave === 1) supply.push(`{red:MORE OF THEM EXPECTED NEXT TURN}`);
+    if (s.thickened.length) supply.push(`{red:MORE AIR DEFENCE AT ${shortName(s.thickened[0])}}`);
     if (!supply.length) supply.push('BOTH SIDES BRING UP MORE');
     this.beats.push({ at: t, title: 'SUPPLY', lines: supply.slice(0, 4) });
     this.steps.push({ at: t + 0.3, zones: f.supply });

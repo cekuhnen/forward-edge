@@ -15,7 +15,7 @@ import { groupShare, STRONG } from './front';
 import { lessons, spendWayIn } from './learn';
 import { REGION } from './region';
 import { HALF, SCALE, terrainHeight, type World, type XZ } from './terrain';
-import { IN_WAIT, CAMPED, flat, layoutGroup, placeUnits, zoneCap, type Unit, type UnitGroup, type UnitKind } from './units';
+import { IN_WAIT, CAMPED, boosted, flat, layered, layoutGroup, placeUnits, TEAM_FAR, TEAM_NEAR, zoneCap, type Unit, type UnitGroup, type UnitKind } from './units';
 import { enemySide, frontZones, supplied, zoneAt, type War, type WarMap } from './war';
 
 export interface StoredUnit {
@@ -38,6 +38,10 @@ export interface StoredGroup {
   high?: boolean;
   /** Took AA guns in place of a carrier (learn.ts guns). */
   guns?: boolean;
+  /** A 1st line group: its SAM teams stand out from it (units.ts layoutGroup). */
+  teams?: boolean;
+  /** Extra air defence it was given for its zone (war.ts adBoost). */
+  boost?: number;
 }
 
 export interface Orbat {
@@ -91,7 +95,9 @@ export function seedOrbat(world: World, seed: number): Orbat {
   if (map) map.orbat = undefined;
   const { units, groups } = placeUnits(world, seed);
   if (map) map.orbat = stored;
-  return orbatFrom(units, groups);
+  const o = orbatFrom(units, groups);
+  if (world.enemyLine === 1) for (const g of o.groups) if (g.label !== IN_WAIT) g.teams = true;
+  return o;
 }
 
 /**
@@ -217,7 +223,7 @@ function highSpot(world: World, map: WarMap, g: StoredGroup, others: StoredGroup
 function moveGroup(g: StoredGroup, x: number, z: number, camp: boolean, rand: () => number) {
   g.x = r1(x);
   g.z = r1(z);
-  g.units = layoutGroup(g.units.map((u) => u.kind), x, z, camp, rand).map(keep);
+  g.units = layoutGroup(g.units.map((u) => u.kind), x, z, camp, rand, !!g.teams).map(keep);
 }
 
 /** The kinds a group is missing from its full strength, in its order. */
@@ -322,6 +328,22 @@ export function evolveOrbat(world: World, war: War, strength: number, rand: () =
     }
   }
 
+  // by line (PLAN.md 20.6): a 1st line group pairs its air defence and gains a SAM team; and
+  // where you hurt them most, the groups take more air defence. Both come as the rebuild below.
+  const line = world.enemyLine;
+  for (const g of o.groups) {
+    if (g.label === IN_WAIT) continue;
+    if (line === 1) {
+      g.full = layered(g.full, 1);
+      g.teams = true;
+    }
+    const want = war.adBoost?.[zoneOf(g)] ?? 0;
+    if (want > (g.boost ?? 0)) {
+      g.full = [...g.full, ...boosted([], want).slice(g.boost ?? 0)];
+      g.boost = want;
+    }
+  }
+
   // zones linked to their rear rebuild: a unit back to each hurt group
   for (const g of o.groups) {
     const zi = zoneOf(g);
@@ -329,7 +351,7 @@ export function evolveOrbat(world: World, war: War, strength: number, rand: () =
     const need = missing(g);
     if (!need.length) continue;
     const kind = learnt.guns && (need[0] === 'btr' || need[0] === 'bmp') ? 'zsu' : need[0];
-    const a = rand() * Math.PI * 2, r = 25 + rand() * 70;
+    const a = rand() * Math.PI * 2, r = g.teams && kind === 'infantry' ? TEAM_NEAR + rand() * (TEAM_FAR - TEAM_NEAR) : 25 + rand() * 70;
     g.units.push({ kind, x: g.x + Math.sin(a) * r, z: g.z - Math.cos(a) * r, heading: rand() * Math.PI * 2 });
     news.refilled++;
   }
@@ -354,12 +376,17 @@ export function evolveOrbat(world: World, war: War, strength: number, rand: () =
       // the last resort: a camp or any open ground of theirs, then a hillside (a zone with no lowland)
       ?? (loose ? findSpot(world, map, o.groups, { flatR: 20, room: 600, loose, label: 'INFANTRY' }, rand) ?? findSpot(world, map, o.groups, { flatR: 0, room: 600, loose }, rand) : null);
     if (!spot) return false;
-    const full = [...theme.kinds];
+    const extra = zi === undefined ? 0 : war.adBoost?.[zi] ?? 0;
+    const full = boosted(layered(theme.kinds, world.enemyLine), extra);
     if (learnt.guns) {
       const i = full.findIndex((k) => k === 'btr' || k === 'bmp');
       if (i >= 0) full[i] = gunFor(news.formed);
     }
-    o.groups.push({ label: theme.label, x: r1(spot.x), z: r1(spot.z), full, units: layoutGroup(full, spot.x, spot.z, spot.camp, rand).map(keep) });
+    const teams = world.enemyLine === 1;
+    o.groups.push({
+      label: theme.label, x: r1(spot.x), z: r1(spot.z), full, units: layoutGroup(full, spot.x, spot.z, spot.camp, rand, teams).map(keep),
+      ...(teams ? { teams } : {}), ...(extra ? { boost: extra } : {}),
+    });
     o.formed++;
     news.formed++;
     return true;

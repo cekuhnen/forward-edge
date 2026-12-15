@@ -252,6 +252,8 @@ export class App {
     const war = this.war;
     applyFront(this.ctx.world, frontKm, strength);
     applyWar(this.ctx.world, war);
+    // the enemy line lays out its groups' air defence (units.ts layered)
+    this.ctx.world.enemyLine = this.roster.line;
     // the enemy's groups are placed once and remembered from then on (orbat.ts)
     if (war && !war.orbat) {
       war.orbat = seedOrbat(this.ctx.world, seed);
@@ -309,6 +311,7 @@ export class App {
     applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
     // an older lead sends no zones: the straight line then
     applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined, orbat: m.orbat ?? undefined, habits: m.habits ?? undefined } : null);
+    this.ctx.world.enemyLine = m.mission.line;
     this.mission = m.mission;
     this.briefing();
   }

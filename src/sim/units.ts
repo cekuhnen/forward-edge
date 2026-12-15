@@ -229,6 +229,36 @@ export const CAMPED = ['INFANTRY', 'BUNKERS', 'SUPPLY'];
 /** The enemy groups come from the region (region.ts). */
 const themes = () => REGION.themes;
 
+/** A 1st line Hind's pair waits this far beside it, metres. */
+const HIND_PAIR = 150;
+/** The air defence vehicles. */
+export const AIR_DEFENCE: ReadonlySet<UnitKind> = new Set<UnitKind>(['zsu', 'sa9', 's60']);
+const VEHICLES: ReadonlySet<UnitKind> = new Set<UnitKind>(['tank', 'bmp', 'btr', 'zsu', 'sa9', 's60', 'truck']);
+/** A 1st line vehicle group's SAM team stands this far out from it, metres (PLAN.md 20.6). */
+export const TEAM_NEAR = 300;
+export const TEAM_FAR = 600;
+
+/**
+ * A group's kinds as the enemy line fields them (PLAN.md 20.6). 1st line: a lone air defence
+ * vehicle gets its pair (a ZSU with an SA-9), and a vehicle group without infantry a SAM team.
+ * 3rd line: a group with two or more air defence vehicles has one fewer. 2nd line: as given.
+ * The 1st line's is idempotent: a group already layered stays as it is.
+ */
+export function layered(kinds: UnitKind[], line: EnemyLine | undefined): UnitKind[] {
+  const out = [...kinds];
+  const ad = out.filter((k) => AIR_DEFENCE.has(k));
+  if (line === 1) {
+    if (ad.length === 1) out.push(ad[0] === 'zsu' ? 'sa9' : 'zsu');
+    if (out.some((k) => VEHICLES.has(k)) && !out.includes('infantry')) out.push('infantry');
+  } else if (line === 3 && ad.length >= 2) out.splice(out.lastIndexOf(ad[ad.length - 1]), 1);
+  return out;
+}
+
+/** The extra air defence a zone's groups take where you hurt the enemy (war.ts adBoost): SA-9s and ZSUs by turns. */
+export function boosted(kinds: UnitKind[], extra: number): UnitKind[] {
+  return [...kinds, ...Array.from({ length: Math.max(0, extra) }, (_, i): UnitKind => (i % 2 === 0 ? 'sa9' : 'zsu'))];
+}
+
 /** Flat enough to park on: open country under the spot and close around it. */
 export function flat(world: World, x: number, z: number, r: number): boolean {
   for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
@@ -244,13 +274,17 @@ export function zoneCap(s: ZoneState): number {
 
 /**
  * A group's units around its place: a loose column or cluster facing one way, or close
- * together under the trees in a camp. `rand` draws the facing, then each unit's spot.
+ * together under the trees in a camp. `rand` draws the facing, then each unit's spot. With
+ * `teams` (a 1st line group), a vehicle group's infantry, its SAM teams, stand TEAM_NEAR to
+ * TEAM_FAR out.
  */
-export function layoutGroup(kinds: UnitKind[], x: number, z: number, camp: boolean, rand: () => number): { kind: UnitKind; x: number; z: number; heading: number }[] {
+export function layoutGroup(kinds: UnitKind[], x: number, z: number, camp: boolean, rand: () => number, teams = false): { kind: UnitKind; x: number; z: number; heading: number }[] {
   const facing = rand() * Math.PI * 2;
+  const vehicles = teams && kinds.some((k) => VEHICLES.has(k));
   return kinds.map((kind, i) => {
     const a = facing + (i - kinds.length / 2) * 0.5 + (rand() - 0.5) * 0.4;
-    const r = camp ? 15 + rand() * (CAMP_SPREAD - 15) : 25 + rand() * 70;
+    const far = vehicles && kind === 'infantry';
+    const r = far ? TEAM_NEAR + rand() * (TEAM_FAR - TEAM_NEAR) : camp ? 15 + rand() * (CAMP_SPREAD - 15) : 25 + rand() * 70;
     return { kind, x: x + Math.sin(a) * r, z: z - Math.cos(a) * r, heading: facing + (rand() - 0.5) * 0.8 };
   });
 }
@@ -357,7 +391,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
     if (war) inZone[zoneAt(war.layout, x, z)]++;
-    for (const u of layoutGroup(theme.kinds, x, z, camp, rand)) {
+    for (const u of layoutGroup(layered(theme.kinds, world.enemyLine), x, z, camp, rand, world.enemyLine === 1)) {
       units.push({ id: units.length, kind: u.kind, x: u.x, y: terrainHeight(world, u.x, u.z), z: u.z, heading: u.heading, hp: UNIT_TYPES[u.kind].hp, alive: true, enemy: true, group: group.id });
     }
   }
@@ -365,21 +399,29 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   // bases for that, the next one takes its Hind
   let hinds = 0;
   const order = [2, 4, 5, 3, 1, 0].flatMap((i) => Array.from({ length: k }, (_, n) => i + n * THEMES.length));
+  // a pilot who kills from cover gets one more (learn.ts); a 1st line enemy flies them in pairs (PLAN.md 20.6)
+  const hindsUsual = REGION.hinds * k + (strong ? 1 : 0) + (war?.lessons?.ridges ? 1 : 0);
+  const pairs = world.enemyLine === 1 && hindsUsual > 0;
+  const hindCap = pairs ? Math.max(2, hindsUsual + (hindsUsual % 2)) : hindsUsual;
   for (const gi of order) {
     const g = groups[gi];
-    // a pilot who kills from cover gets one more (learn.ts)
-    if (!g || hinds >= REGION.hinds * k + (strong ? 1 : 0) + (war?.lessons?.ridges ? 1 : 0)) continue;
+    if (!g || hinds >= hindCap) continue;
     for (let k = 0; k < 20; k++) {
       const a = rand() * Math.PI * 2;
       const x = g.x + Math.sin(a) * 700, z = g.z - Math.cos(a) * 700;
       if (!flat(world, x, z, 20)) continue;
       // well clear of our bases, so they don't come for you before you are airborne
       if (world.bases.some((b) => b.friendly && Math.hypot(x - b.x, z - b.z) < (b.forward ? 3000 : 5000))) continue;
-      units.push({
-        id: units.length, kind: 'hind', x, y: terrainHeight(world, x, z) + 15, z, heading: a + Math.PI, hp: UNIT_TYPES.hind.hp, alive: true, enemy: true, group: g.id,
-        air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false },
-      });
-      hinds++;
+      const hind = (hx: number, hz: number) => {
+        units.push({
+          id: units.length, kind: 'hind', x: hx, y: terrainHeight(world, hx, hz) + 15, z: hz, heading: a + Math.PI, hp: UNIT_TYPES.hind.hp, alive: true, enemy: true, group: g.id,
+          air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false },
+        });
+        hinds++;
+      };
+      hind(x, z);
+      // its pair waits beside it
+      if (pairs && hinds < hindCap) hind(x + Math.cos(a) * HIND_PAIR, z + Math.sin(a) * HIND_PAIR);
       break;
     }
   }

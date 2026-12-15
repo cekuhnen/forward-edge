@@ -107,6 +107,8 @@ export interface World {
   front?: number;
   /** The enemy's strength on this front, 0 to 100 (front.ts): how many groups it fields. Left out in training. */
   enemyStrength?: number;
+  /** The enemy's line for the flight (App): how its groups lay out their air defence (units.ts layered). */
+  enemyLine?: 1 | 2 | 3;
   /** The war's zones and who holds them (war.ts); replaces `front`. Left out in training and without a war. */
   war?: WarMap;
   /** Smoke clouds on the battlefield now (smoke.ts); lineOfSight looks through them. Reset each flight. */
