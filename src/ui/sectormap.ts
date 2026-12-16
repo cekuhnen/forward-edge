@@ -185,8 +185,9 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   const v = sectorView();
   g.rect(0, 0, W, H, PAL.black);
   drawTerrainMap(g, p.world, v, PAL.grass, true);
-  // the war's zones over the ground (war.ts), under the grid
-  if (p.world.war) drawZones(g, v, p.world.war, { pieces: true });
+  // the war's zones over the ground (war.ts), under the grid; no strength pieces here: on the
+  // sector map the only troop marks are real ones, known enemy groups and our own units
+  if (p.world.war) drawZones(g, v, p.world.war);
   // thin cell lines
   for (let i = 1; i < 12; i++) {
     const [gx] = toScreen(v, -HALF + i * CELL, 0);
