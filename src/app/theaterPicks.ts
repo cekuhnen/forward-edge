@@ -4,7 +4,7 @@
 //   ,  L-R     west to east
 //   [  ENEMY   where the enemy is strongest, a brigade leaving our flank open first
 //   ]  OURS    us, then the brigades either side (one covering our flank first)
-// Stepping as on the war map's offers (offerPicks.ts): a fresh press starts at the first, again soon after steps on.
+// Stepping as in offerPicks.ts: a fresh press starts at the first, again soon after steps on.
 
 import { FRONT_WIN } from '../sim/front';
 import type { Flank, Flanks } from '../sim/theater';

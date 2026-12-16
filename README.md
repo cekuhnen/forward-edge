@@ -49,7 +49,6 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | , | Targets in view from left to right |
 | [ / ] | Next enemy (never our own) / next friendly |
 | / , [ ] on the map | Jump the INS cross: nearest the cross, west to east, the enemy's (objectives, known positions, fixes, Hinds), ours; again soon after: the next one. K then fires there |
-| / , [ ] choosing the mission | Pick among HQ's offers on the war map: the one nearest the front, west to east, the one against the enemy's plan (spoiling their attack first), the one for ours (our attack first); again soon after: the next one. Buttons under the cards too |
 | / , [ ] on the theater map | A closer look at a brigade: the one furthest forward, west to east, where the enemy is strongest (a brigade leaving our flank open first), ours and either side; it says how far ahead or behind us it stands, its enemy, its chance of gaining ground next turn, and what it does to our flank. A click on a column too |
 | Click or tap a box | Lock that unit (every unit in sight has one; Easy shows ours in blue) |
 | T | Store the locked target (Shift + T: clear all) |
@@ -78,7 +77,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Left stick | Up / down: collective. Left / right: tail rotor |
 | RT / LT | Lock target and fire / next target |
 | Hold LT, let go | Nearest target |
-| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Choosing the mission: pick among the offers. Theater map: a closer look at a brigade |
+| Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Theater map: a closer look at a brigade |
 | RB / LB | Next weapon / store the locked target |
 | A / B | Chaff / flare |
 | X | Hover hold |
