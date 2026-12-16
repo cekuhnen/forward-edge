@@ -65,6 +65,7 @@ import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
+import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
@@ -311,6 +312,8 @@ export interface Combat {
   unitsVersion: number;
   /** Our own troops' fight (troops.ts): shots, the battery, a ground mission's column or the assault. */
   troops: Troops;
+  /** Which enemies have been found and get a box (spotting.ts, PLAN.md 22.1). */
+  spot: Spotting;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -637,6 +640,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     convoy: null,
     unitsVersion: 0,
     troops: createTroops(seed),
+    spot: createSpotting(),
   };
   if (ground) startGround(c, ground);
   return c;
@@ -764,7 +768,7 @@ function viewList(c: Combat, h: Heli, look: -1 | 0 | 1, friends: boolean | 'only
   const list: { id: number; h: number; v: number }[] = [];
   for (const u of c.units) {
     const side = friends === 'only' ? !!u.troop : u.enemy || (friends && !!u.troop);
-    if (!u.alive || !side || !c.los[u.id]) continue;
+    if (!u.alive || !side || !c.los[u.id] || !isSpotted(c, u.id)) continue;
     const d = sub(unitCentre(u), eye);
     if (len(d) > TADS_RANGE || !inView(ax, d)) continue;
     const a = viewAngles(ax, d);
@@ -856,6 +860,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     }
   }
 
+  stepSpotting(c, h, input.look, !!input.realistic, dt);
+
   const optics = c.damage.systems[SYS.optics];
   // damaged nose optics lose the lock now and then; destroyed ones lose it for good
   if (c.lock !== null && (optics === 2 || (optics === 1 && c.rand() < 0.4 * dt))) {
@@ -888,7 +894,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     let best = PROMPT_ANGLE;
     for (const u of c.units) {
       // our own troops too: the TADS shows what they are (and in easy flight, that they are ours)
-      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id]) continue;
+      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id] || !isSpotted(c, u.id)) continue;
       const d = sub(unitCentre(u), eye);
       if (len(d) > TADS_RANGE) continue;
       const a = viewAngles(ax, d);
@@ -908,6 +914,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   else if (input.lockUnit != null) {
     if (canLock(c, h, world, input.lockUnit)) {
       c.lock = input.lockUnit;
+      spot(c, input.lockUnit);
       softNote(c);
     } else note(c, 'NO LOCK THERE');
   } else if (input.aheadTarget) {

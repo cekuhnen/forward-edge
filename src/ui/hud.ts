@@ -372,7 +372,24 @@ function drawMarks(g: Gfx, s: CockpitState, classic = false) {
   for (const m of s.targeting.marks) {
     const { w, h } = markBox(m, classic);
     const color = classic ? (m.friendly ? CLASSIC_FRIEND : CLASSIC_MARK) : m.friendly ? FRIEND_MARK : MARK;
+    if (m.faded) {
+      // last seen: only the corners, dim
+      lastSeenCorners(g, m.x, m.y, w, h, classic ? LAST_SEEN_CLASSIC : LAST_SEEN);
+      continue;
+    }
     g.frame(m.x - w, m.y - h, w * 2, h * 2, color, 0.6);
+  }
+}
+
+/** A spotted unit out of sight: four dim corner ticks where it was last seen. */
+const LAST_SEEN = 'rgba(255,208,96,0.35)';
+const LAST_SEEN_CLASSIC = 'rgba(220,220,220,0.3)';
+function lastSeenCorners(g: Gfx, x: number, y: number, w: number, h: number, color: string) {
+  const k = Math.max(1.5, w * 0.4);
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const cx = x + sx * w, cy = y + sy * h;
+    g.line(cx, cy, cx - sx * k, cy, color);
+    g.line(cx, cy, cx, cy - sy * k, color);
   }
 }
 

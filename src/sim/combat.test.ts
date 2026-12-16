@@ -6,6 +6,7 @@ import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { setRegion } from './region';
+import { spot } from './spotting';
 
 const DT = 1 / 60;
 
@@ -26,6 +27,8 @@ function setup(world: World, kinds: [UnitKind, number, number][], altitude = 20)
   c.threats = createThreatStates(c.units);
   // these tests are about the weapons; reactions to being hit have their own (react.test.ts)
   c.react.on = false;
+  // and about the weapons, not finding the targets (spotting.test.ts): all found already
+  for (const u of c.units) spot(c, u.id);
   const h = createFlyingHeli(0, 0, 0, altitude);
   return { c, h };
 }

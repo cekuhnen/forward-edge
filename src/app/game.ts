@@ -1,6 +1,7 @@
 // One mission's flight: start up at the home base, fly to the objectives, fight, and land
 // again. The app (app.ts) runs the screens around it and gets a report when it ends.
 
+import { isSpotted, lastSeen } from '../sim/spotting';
 import { createCoop, MATE_TIMEOUT } from '../sim/coop';
 import { CoopFlight, type Gone } from '../net/coopFlight';
 import type { CoopSession } from '../net/session';
@@ -1770,7 +1771,8 @@ export class Game {
       const off = noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az;
       accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air);
     }
-    // a small box on every unit in sight, to click or tap; easy flight shows our own in blue
+    // a small box on every spotted unit in sight (spotting.ts); easy flight shows our own in blue.
+    // Any unit in sight can be clicked or tapped, spotted or not: finding it yourself counts
     const marks: Targeting['marks'] = [];
     this.boxes = [];
     for (const u of c.units) {
@@ -1778,7 +1780,15 @@ export class Game {
       const m = mark(u.id);
       if (!m) continue;
       this.boxes.push({ ...m, id: u.id });
-      if (u.id !== c.lock && u.id !== c.candidate) marks.push({ ...m, friendly: !!u.troop && !this.settings.realisticFlight });
+      if (u.id !== c.lock && u.id !== c.candidate && isSpotted(c, u.id)) marks.push({ ...m, friendly: !!u.troop && !this.settings.realisticFlight });
+    }
+    // spotted ones gone out of sight: a faint box where they were last seen
+    for (const e of lastSeen(c)) {
+      const p = this.view.project(e.p);
+      if (!p) continue;
+      const u = c.units[e.id];
+      const dist = Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z);
+      marks.push({ x: p[0], y: p[1], r: (UNIT_TYPES[u.kind].radius / Math.max(1, dist)) * pxPerTan * PIXEL_ASPECT + 2, faded: true });
     }
     // stored targets where TADS last saw them, and the Hellfires on their way
     const stored: Targeting['stored'] = [];

@@ -27,6 +27,7 @@
 //
 // Pure simulation: no three.js, no DOM.
 
+import { spot } from './spotting';
 import type { Combat } from './combat';
 import { blast, killUnit, lineOfSight, unitCentre } from './combat';
 import { makePath, pointAt, type Path } from './drive';
@@ -653,6 +654,8 @@ function fire(c: Combat, world: World, s: Unit, u: Unit, hit: boolean, g: Gun) {
   const d = Math.max(1, len(sub(b, a)));
   t.shots.push({ p: a, v: scale(sub(b, a), g.speed / d), left: d / g.speed, target: u.id, hit, big: g.big, ours: !!s.troop });
   t.seen.set(s.id, c.time + SEEN_FOR);
+  // the flash gives an enemy gun away to us too (spotting.ts)
+  if (s.enemy) spot(c, s.id);
   blast(c, g.big ? 'flash' : 'spark', a);
   if (g.big) c.events.push({ sound: 'enemyGun', p: a });
   const v = t.column;
