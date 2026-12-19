@@ -373,6 +373,29 @@ export class Sound {
   private warnGain: GainNode | null = null;
   enabled = true;
 
+  /**
+   * Start (or wake) the sound inside the player's own tap, click or key press. Safari on an iPad
+   * or iPhone lets audio begin only from within such a handler, and only while the press is still
+   * fresh: the game loop's later start() came a frame too late on an iPad, whose first tap had
+   * already been spent turning full screen on. Window capture listeners run ahead of every other
+   * listener, the full-screen one on the game's box included. iPadOS also stops the sound
+   * ('interrupted') after a call or a switch to another app; the next press wakes it.
+   */
+  listenForGestures(target: Window = window) {
+    const wake = () => {
+      if (this.ctx?.state === 'running') return;
+      this.start();
+      const ctx = this.ctx;
+      if (!ctx) return;
+      // an empty sound played inside the press is what older iOS needs to let the rest through
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      src.connect(ctx.destination);
+      src.start();
+    };
+    for (const type of ['touchend', 'pointerup', 'mousedown', 'keydown'] as const) target.addEventListener(type, wake, { capture: true, passive: true });
+  }
+
   start() {
     if (this.ctx) {
       void this.ctx.resume();

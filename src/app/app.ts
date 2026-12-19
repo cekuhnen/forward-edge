@@ -127,6 +127,7 @@ export class App {
     const input = new Input(window, display.overlay, (x, y) => display.toLogical(x, y));
     const sound = new Sound();
     sound.setEnabled(settings.sound);
+    sound.listenForGestures();
     // ?sector=1 builds the old 14.4 km map, for comparison
     if (new URLSearchParams(location.search).get('sector') === '1') setSectorScale(1);
     this.built = { region: regionFor(settings), terrain: settings.terrain, sector: 0 };
