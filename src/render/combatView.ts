@@ -160,13 +160,24 @@ const IR_COOL = 8;
 const SPLASH_OF: Partial<Record<BlastKind, number>> = { dust: 3, dud: 6, rocket: 10, hellfire: 14, shell: 26, kill: 12 };
 /** Kinds that are earth or dust, not drawn where they fall in water (the splash stands in). */
 const DRY_ONLY = new Set<BlastKind>(['dust', 'earth', 'dud', 'pall']);
-/** How the infrared camera sees each burst: fire white-hot, thrown-up earth and dust warm; the rest not at all. */
-const IR_HEAT: Partial<Record<BlastKind, 'hot' | 'warm'>> = {
+/**
+ * How the infrared camera sees each burst: fire white-hot, thrown-up earth and dust warm, and smoke
+ * (motor smoke, a flak burst's) hot just behind what made it, then a faint cool haze as it hangs.
+ */
+const IR_HEAT: Partial<Record<BlastKind, 'hot' | 'warm' | 'smoke'>> = {
   spark: 'hot', rocket: 'hot', hellfire: 'hot', kill: 'hot', flash: 'hot', shell: 'hot', flare: 'hot',
   dust: 'warm', dud: 'warm', earth: 'warm', pall: 'warm',
+  smoke: 'smoke', trail: 'smoke', flak: 'smoke',
 };
 const IR_WHITE = new THREE.Color('#f4fff4');
 const IR_WARM = new THREE.Color('#7fa07f');
+/** Smoke that has cooled, on the infrared camera: a dim grey-green haze, still seen against the sky. */
+const IR_SMOKE = new THREE.Color('#3c5a42');
+/** Seconds motor smoke stays hot behind the motor, and seconds it takes to cool to the haze. */
+const IR_SMOKE_HOT = 0.3;
+const IR_SMOKE_COOL = 2.5;
+/** Smoke on the infrared camera, as a share of how thick it looks by eye. */
+const IR_SMOKE_K = 0.7;
 /** Kinds that do not burn when destroyed: troops. */
 const NO_FIRE = new Set<UnitKind>(['infantry', 'gi']);
 /** Fire in a wreck: its outer flames and the yellow heart, and as the infrared camera sees it. */
@@ -321,6 +332,11 @@ export class CombatView {
    */
   private ir = new THREE.Group();
   private irBlasts: Pool<THREE.Mesh>;
+  /** Wreck smoke, smouldering shell holes and falling helicopters' trails on the infrared camera. */
+  private irBurning: Pool<THREE.Mesh>;
+  /** Rocket smoke tails on the infrared camera. */
+  private irRocketTails: Pool<THREE.Mesh>;
+  private irRocketTailMat = new THREE.MeshBasicMaterial({ color: IR_SMOKE, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
   /** The motor glows' materials and their colours by eye. */
   private motorMats: [THREE.MeshBasicMaterial, THREE.Color][] = [];
   private look: Look = 'day';
@@ -523,6 +539,8 @@ export class CombatView {
     // a cone, its base at the motor and its point the tail's far end (along -z, behind lookAt)
     const tailGeo = new THREE.ConeGeometry(1, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
     this.rocketTails = new Pool(this.effects, () => new THREE.Mesh(tailGeo, this.rocketTailMat));
+    this.irRocketTailMat.userData.glow = true;
+    this.irRocketTails = new Pool(this.ir, () => new THREE.Mesh(tailGeo, this.irRocketTailMat));
     this.smoke = new Pool(this.group, () => new THREE.Mesh(blastGeo, new THREE.MeshBasicMaterial({ color: '#b4b4ac', transparent: true, depthWrite: false })));
     this.ourTracer.userData.glow = this.theirTracer.userData.glow = true;
     this.halos = new Pool(this.group, () => {
@@ -535,6 +553,11 @@ export class CombatView {
     this.groundTracers = new Pool(this.group, () => new THREE.Mesh(groundGeo, this.ourTracer));
     this.burning = new Pool(this.effects, () => {
       const m = new THREE.MeshBasicMaterial({ color: '#303030', transparent: true, opacity: 0.45, depthWrite: false });
+      m.userData.glow = true;
+      return new THREE.Mesh(blastGeo, m);
+    });
+    this.irBurning = new Pool(this.ir, () => {
+      const m = new THREE.MeshBasicMaterial({ color: IR_SMOKE, transparent: true, depthWrite: false, fog: false });
       m.userData.glow = true;
       return new THREE.Mesh(blastGeo, m);
     });
@@ -876,6 +899,7 @@ export class CombatView {
     this.hellfires.begin();
     this.hellGlow.begin();
     this.rocketTails.begin();
+    this.irRocketTails.begin();
     this.rocketGlow.begin();
     this.rocketTailMat.color.set(night ? SMOKE_MOONLIT : '#e6e6e0');
     this.rocketTailMat.opacity = night ? 0.55 * SMOKE_NIGHT_FADE : 0.55;
@@ -890,6 +914,13 @@ export class CombatView {
         t.position.copy(m.position);
         t.quaternion.copy(m.quaternion);
         t.scale.set(w, w, Math.min(ROCKET_TAIL, ms.travelled || ROCKET_TAIL));
+        // the same tail on the infrared camera, warm from the motor
+        if (this.look !== 'day') {
+          const it = this.irRocketTails.next();
+          it.position.copy(t.position);
+          it.quaternion.copy(t.quaternion);
+          it.scale.copy(t.scale);
+        }
         // and the motor burning at its tail, a flickering spark you follow out by night
         const f = this.rocketGlow.next();
         f.scale.setScalar(ROCKET_GLOW * glow(ms.p[0], ms.p[1], ms.p[2]) * (1 + 0.3 * Math.sin(c.time * 70 + ms.p[0])));
@@ -906,6 +937,7 @@ export class CombatView {
     this.hellfires.end();
     this.hellGlow.end();
     this.rocketTails.end();
+    this.irRocketTails.end();
     this.rocketGlow.end();
     this.flames.end();
 
@@ -983,7 +1015,8 @@ export class CombatView {
         mat.opacity *= SMOKE_NIGHT_FADE;
       }
       // the same burst on the infrared camera (only by night, when it is used): fire white-hot,
-      // the earth and dust it throws up warm for a while; smoke and chaff are cold and not seen
+      // the earth and dust it throws up warm for a while, smoke hot behind the motor then a dim
+      // haze as it cools; chaff is cold and not seen
       const heat = IR_HEAT[b.kind];
       if (this.look !== 'day' && heat && m.visible) {
         const hm = this.irBlasts.next();
@@ -996,6 +1029,11 @@ export class CombatView {
           // white-hot while it burns, then its smoke a warm haze, cooling as it hangs
           hmat.color.copy(IR_WHITE).lerp(IR_WARM, burnt);
           hmat.opacity = s.opacity * (1 - t) ** 2;
+        } else if (heat === 'smoke') {
+          // white-hot right behind the motor, warm a moment, then the cooled haze that hangs
+          if (b.age < IR_SMOKE_HOT) hmat.color.copy(IR_WHITE).lerp(IR_WARM, b.age / IR_SMOKE_HOT);
+          else hmat.color.copy(IR_WARM).lerp(IR_SMOKE, Math.min(1, (b.age - IR_SMOKE_HOT) / IR_SMOKE_COOL));
+          hmat.opacity = s.opacity * IR_SMOKE_K * (1 - t * t);
         } else if (heat === 'hot') {
           hmat.color.copy(IR_WHITE).lerp(IR_WARM, Math.min(1, t * 1.4));
           hmat.opacity = s.opacity * (1 - t * t);
@@ -1015,6 +1053,22 @@ export class CombatView {
     // wrecks keep smoking: a tall column from each, leaning and spreading with the wind, a
     // landmark from kilometres off; it climbs from the moment the vehicle is hit
     this.burning.begin();
+    this.irBurning.begin();
+    const ir = this.look !== 'day';
+    /**
+     * The same puff on the infrared camera: hot where it leaves the fire (heat 1), cooling to the
+     * dim haze as it climbs, never thicker than it looks by eye.
+     */
+    const irPuff = (m: THREE.Mesh, heat: number, opacity: number) => {
+      const h = this.irBurning.next();
+      h.position.copy(m.position);
+      h.rotation.copy(m.rotation);
+      h.scale.copy(m.scale);
+      const mat = h.material as THREE.MeshBasicMaterial;
+      mat.color.copy(IR_SMOKE).lerp(IR_WARM, Math.min(1, heat));
+      if (heat > 1) mat.color.lerp(IR_WHITE, Math.min(1, heat - 1));
+      mat.opacity = opacity * IR_SMOKE_K;
+    };
     const [windX, windZ] = c.react.wind;
     // in a calm the smoke still leans a little, as the air drifts
     const calm = Math.hypot(windX, windZ) < 0.5;
@@ -1046,6 +1100,8 @@ export class CombatView {
         const mat = puffColour(m, t, day, SMOKE_HIGH, SMOKE_NIGHT, true);
         // thick near the wreck, thinning out up high
         mat.opacity = (this.look === 'day' ? 0.6 : 0.75) * (1 - t) ** 1.3 * Math.min(1, t * 12 + 0.3);
+        // hot gas from the fire, white at its foot, cooling as it climbs
+        if (ir) irPuff(m, 2 * Math.max(0, 1 - t * 5), mat.opacity);
       }
     };
     c.units.forEach((u, i) => {
@@ -1072,6 +1128,8 @@ export class CombatView {
         m.rotation.set(h.seed + k, k, 0);
         const mat = puffColour(m, t, SMOULDER, null, SMOULDER_NIGHT, false);
         mat.opacity = 0.65 * fade * (1 - t) ** 0.7;
+        // the hole is still warm while it smokes
+        if (ir) irPuff(m, 0.6 * fade * (1 - t), mat.opacity);
       }
     }
 
@@ -1129,8 +1187,11 @@ export class CombatView {
       // fresh smoke right behind the fire glows by night
       if (this.look !== 'day' && age < 0.4) mat.color.lerp(SMOKE_FIRELIT, 1 - age / 0.4);
       mat.opacity = (this.look === 'day' ? 0.75 : 0.8) * (1 - t) ** 1.2;
+      // hot behind the burning helicopter, cooling within a few seconds
+      if (ir) irPuff(m, 2 * Math.max(0, 1 - age / 3), mat.opacity);
     }
     this.burning.end();
+    this.irBurning.end();
 
     // by night the wrecks burn: a few tongues of flame each, flickering, lighting the ground round them
     this.flamesOuter.begin();
