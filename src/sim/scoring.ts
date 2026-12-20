@@ -9,7 +9,8 @@
 // Each of our own units destroyed costs FRIENDLY_PENALTY points.
 // Asking for help costs points (HELP_COST): each laser call to the ground team or the scout,
 // sending the scout forward (moving it again costs less), and taking the wingman along. The
-// wingman's own kills count for the objectives but give half their target value. Support the
+// wingman's own kills count for the objectives but give half their target value, and so does a tank
+// the gun left disabled, immobilized or blinded (finishing it earns the other half). Support the
 // mission assigns (a standoff strike) is free, and flying that strike unseen by the air defence
 // umbrella earns UNSEEN_BONUS.
 
@@ -39,6 +40,8 @@ export const QUICK_BONUS = 300;
 export const CLEAN_BONUS = 200;
 /** Share of the target value the wingman's kills give you. */
 export const WING_SHARE = 0.5;
+/** Share of a tank's value for leaving it disabled, immobilized or blinded (combat.ts): finishing it earns the rest. */
+export const DISABLED_SHARE = 0.5;
 
 export interface HelpUsed {
   lase: number;
@@ -95,6 +98,8 @@ export interface Outcome {
   wingKills?: UnitKind[];
   /** Enemy units our battery destroyed on your call (redleg.ts): half value too. */
   artyKills?: UnitKind[];
+  /** Tanks left disabled (immobilized or blinded), not destroyed: DISABLED_SHARE of their value. */
+  disabled?: UnitKind[];
   /** Help asked for. */
   help?: HelpUsed;
   /** A standoff strike flown unseen (counted only with the primary). */
@@ -131,7 +136,8 @@ export function scoreMission(o: Outcome): Score {
   const objectives = (o.primary ? 1000 : 0) + (o.secondary ? 600 : 0) + bonus;
   const help = o.help ? helpCost(o.help) : 0;
   const wing = Math.round([...(o.wingKills ?? []), ...(o.artyKills ?? [])].reduce((s, k) => s + TARGET_VALUE[k], 0) * WING_SHARE);
-  const targets = o.kills.reduce((s, k) => s + TARGET_VALUE[k], 0) + wing - FRIENDLY_PENALTY * (o.friendlyKills ?? 0) - help;
+  const stopped = Math.round((o.disabled ?? []).reduce((s, k) => s + TARGET_VALUE[k], 0) * DISABLED_SHARE);
+  const targets = o.kills.reduce((s, k) => s + TARGET_VALUE[k], 0) + wing + stopped - FRIENDLY_PENALTY * (o.friendlyKills ?? 0) - help;
   const tf = timeFactor(o.elapsed);
   const survival = o.ending === 'base' ? 1 : o.ending === 'crash' ? 0.4 : 0.7;
   const rating = o.primary && o.secondary ? 'OUTSTANDING' : o.primary || o.secondary ? 'GOOD' : 'POOR';

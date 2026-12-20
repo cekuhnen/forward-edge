@@ -261,8 +261,9 @@ export function contactPass(k: Contact, c: Combat, world: World, seconds: number
   if (timeLeft(k, c, a) <= seconds) return overrun(k, c, false);
   k.ids.forEach((id, i) => {
     const u = c.units[id];
-    if (!u.alive) return;
-    const [gx, gz] = a.to[i];
+    if (!u.alive || u.immobile) return;
+    // a blinded tank backs off to where the assault set out from
+    const [gx, gz] = u.blind ? a.from[i] : a.to[i];
     const dx = gx - u.x, dz = gz - u.z;
     const d = Math.hypot(dx, dz);
     if (d < 1) return;

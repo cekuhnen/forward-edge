@@ -76,6 +76,8 @@ export interface Targeting {
   /** Realistic rockets: where to put the nose. x is logical pixels from the crosshair. */
   rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean } | null;
   lockName: string;
+  /** What the gun has done to it: OUT OF ACTION, IMMOBILIZED or BLINDED (a tank), SUPPRESSED (a bunker), or empty. */
+  lockState: string;
   /** Metres. */
   lockRange: number;
   note: string;
@@ -543,10 +545,11 @@ function drawTadsPage(g: Gfx, s: CockpitState) {
     }
     shadowText(t.lockName, r.x + 2, r.y + 2, c);
     if (t.lockFriendly) shadowText('FRIENDLY', r.x + 2, r.y + 9, FRIENDLY_BLUE);
+    else if (t.lockState) shadowText(t.lockState, r.x + 2, r.y + 9, '#ffb040');
     shadowText(`${(t.lockRange / 1000).toFixed(2)} KM`, r.x + 2, r.y + r.h - 7, c);
     shadowText(t.accuracy === 0 ? 'NO SHOT' : 'LOCK', r.x + r.w - 2, r.y + r.h - 7, LOCK_SHADES[t.accuracy], 'right');
     shadowText(t.lockBearing, r.x + r.w - 2, r.y + 2, c, 'right');
-    if (t.lockSlot) shadowText(`STORED ${t.lockSlot}`, r.x + 2, r.y + (t.lockFriendly ? 16 : 9), '#ffd060');
+    if (t.lockSlot) shadowText(`STORED ${t.lockSlot}`, r.x + 2, r.y + (t.lockFriendly || t.lockState ? 16 : 9), '#ffd060');
   } else if (t.destroyedAge < 2.5) {
     shadowText('DESTROYED', cx, r.y + 2, '#ffd060', 'center');
   } else {

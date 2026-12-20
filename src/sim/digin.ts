@@ -161,7 +161,7 @@ function drive(d: DigIn, c: Combat, world: World, dist: number): boolean {
   if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return false;
   d.s = Math.min(d.path.length, d.s + dist);
   vehicles.forEach((u, i) => {
-    if (!u.alive) return;
+    if (!u.alive || u.immobile) return;
     const q = pointAt(d.path, d.s - i * COLUMN_GAP);
     u.x = q.x;
     u.z = q.z;

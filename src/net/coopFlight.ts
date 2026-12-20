@@ -10,7 +10,7 @@
 // No three.js, no DOM, no network library: the Link is handed in, so tests run two of these
 // against each other in memory.
 
-import { damage, killUnit, type Blast, type BlastKind, type Combat, type CombatEvent, type CombatSound, type Missile } from '../sim/combat';
+import { damage, killUnit, pinUnit, wearSights, type Blast, type BlastKind, type Combat, type CombatEvent, type CombatSound, type Missile } from '../sim/combat';
 import { newMate, type EnemyFire, type Mate, type MateHit } from '../sim/coop';
 import { enemyFire } from '../sim/enemy';
 import type { Heli } from '../sim/flight';
@@ -129,9 +129,12 @@ export class CoopFlight {
           if (!ground) this.killCall(u);
         }
       } else {
-        for (const [id, kind, f] of m.hits ?? []) {
+        for (const [id, kind, f, effect] of m.hits ?? []) {
           const u = this.c.units[id];
           if (!u?.alive) continue;
+          if (effect === 1) pinUnit(this.c, u, 'mate');
+          if (effect === 2) wearSights(this.c, u, f, 'mate');
+          if (effect) continue;
           damage(this.c, u, kind, f, 'mate');
           if (u.enemy) alarmGroup(this.c, this.world, u.group, [u.x, u.y, u.z]);
           if (!u.alive) this.killCall(u);

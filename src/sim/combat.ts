@@ -300,6 +300,8 @@ export interface Combat {
   arty: Artillery;
   /** Our own battery, called by the player (redleg.ts). */
   redleg: Redleg;
+  /** Bunkers whose firing slit the 30 mm is raking: unit id to when the crew dares fire again (pinUnit). */
+  pinned: Map<number, number>;
   /** The AI wingman, when you took one (wingman.ts). */
   wing: Wingman | null;
   /** Help asked for this flight: it costs points (scoring.ts). */
@@ -422,8 +424,12 @@ const GUN_AZIMUTH = 95 * DEG;
 
 export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
 // The 30 mm HEDP round (M789) gets through 25 mm of armour plate at 50 degrees: the light carriers'
-// 15-20 mm sides, a tank's roof, engine deck and rear, never its front or sides (gunAspect). It only chips
-// reinforced concrete, but bursts tear sandbags open and splinter logs, so field works wear down.
+// 15-20 mm sides, a tank's roof, engine deck and rear, never its front (gunAspect). From the front
+// quarters or above it shreds the sights and periscopes outside the armour (gunSights): enough of
+// that blinds the crew, a firepower kill. Into a tank's side it
+// only wrecks the tracks and running gear. On a tank it never goes past IMMOBILE_HP: it stops the tank,
+// and rockets or a Hellfire finish it. It only chips reinforced concrete (rounds through the firing slit
+// pin the crew down instead, pinUnit), but bursts tear sandbags open and splinter logs, so field works wear down.
 const DAMAGE: Record<Hit, Record<Armor, number>> = {
   sidewinder: { soft: 0, light: 12, heavy: 0, bunker: 0, field: 0 },
   round: { soft: 1, light: 0.5, heavy: 0.5, bunker: 0, field: 0.3 },
@@ -434,18 +440,82 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
 const TOP_ATTACK = 30 * DEG;
 /** Half the arc behind a tank from which a round strikes its rear plate. */
 const REAR_ARC = 50 * DEG;
+/** Half the arc ahead of a tank where its glacis and turret front turn every round. */
+const FRONT_ARC = 40 * DEG;
+/** Share of a hit's harm a round into a tank's side does: tracks and road wheels, toward immobilizing it only. */
+export const TRACK_SHARE = 0.5;
+/**
+ * A tank worn down to this by the 30 mm is immobilized (a mobility kill): it stops where it is and
+ * stays a target, the gun can do no more to it, and only rockets or a Hellfire destroy it.
+ */
+export const IMMOBILE_HP = 5;
+/** Half the arc ahead of a tank from which rounds strike its sights: the gunner's and commander's sights, periscopes, rangefinder. */
+const SIGHT_ARC = 60 * DEG;
+/** Sight wear per round on them, and the wear that blinds the crew (a firepower kill): about eight hits. */
+const SIGHT_WEAR = 0.5;
+export const BLIND_WEAR = 4;
+/** Seconds a bunker's crew keeps its head down after a round comes through the slit. */
+export const PIN_TIME = 6;
+/** Pinned, it loses its aim: it needs at least this share of its tracking time again. */
+const PIN_TRACK = 0.5;
+/** Half the arc each side of a bunker's front its firing slits look over. */
+const SLIT_ARC = 55 * DEG;
+/** Height band above the ground, metres, where a hit on the front counts as through the slit. */
+const SLIT_LOW = 0.5;
+const SLIT_HIGH = 2.4;
 
 /**
  * Share of a 30 mm hit's harm that reaches `u` for a round travelling along `v`: on a tank, all of it
- * through the roof (fired down steeply) or from behind, none on the front or sides. Other targets: all.
+ * through the roof (fired down steeply) or from behind, TRACK_SHARE into its sides, none on its front.
+ * Other targets: all.
  */
 export function gunAspect(u: Unit, v: Vec3): number {
   if (armorOf(u.kind) !== 'heavy') return 1;
   const flat = Math.hypot(v[0], v[2]);
   if (-v[1] >= flat * Math.tan(TOP_ATTACK)) return 1;
-  // travelling the way the tank faces: it strikes the back
+  // travelling the way the tank faces: it strikes the back; against it, the front
   const along = (v[0] * Math.sin(u.heading) - v[2] * Math.cos(u.heading)) / flat;
-  return along > Math.cos(REAR_ARC) ? 1 : 0;
+  return along > Math.cos(REAR_ARC) ? 1 : along < -Math.cos(FRONT_ARC) ? 0 : TRACK_SHARE;
+}
+
+/**
+ * Share of a 30 mm hit that strikes a tank's sights for a round travelling along `v`: all of it
+ * from the front quarters or steeply down onto the turret roof, none from the sides or behind.
+ */
+export function gunSights(u: Unit, v: Vec3): number {
+  if (armorOf(u.kind) !== 'heavy') return 0;
+  const flat = Math.hypot(v[0], v[2]);
+  if (-v[1] >= flat * Math.tan(TOP_ATTACK)) return 1;
+  const along = (v[0] * Math.sin(u.heading) - v[2] * Math.cos(u.heading)) / flat;
+  return along < -Math.cos(SIGHT_ARC) ? 1 : 0;
+}
+
+/** A 30 mm round strikes `u` travelling along `v` at `p`: harm, the tank's sights, a bunker's slit. */
+export function gunHit(c: Combat, u: Unit, v: Vec3, p: Vec3 | null, by?: 'wing' | 'mate') {
+  damage(c, u, 'round', gunAspect(u, v), by);
+  if (!u.alive) return;
+  const s = gunSights(u, v);
+  if (s > 0) wearSights(c, u, s, by);
+  if (p && throughSlit(u, p, v)) pinUnit(c, u, by);
+}
+
+/** Rounds on a tank's sights: worn through BLIND_WEAR, the crew is blinded (a firepower kill). */
+export function wearSights(c: Combat, u: Unit, f: number, by?: 'wing' | 'mate') {
+  if (!u.alive || u.blind || armorOf(u.kind) !== 'heavy') return;
+  // a co-op guest's go across to the host, which runs the ground fight
+  if (c.coop?.role === 'guest' && by !== 'mate') c.coop.hits.push([u.id, 'round', f, 2]);
+  u.sights = (u.sights ?? 0) + SIGHT_WEAR * f;
+  if (u.sights < BLIND_WEAR) return;
+  u.blind = true;
+  if (!by && c.lock === u.id) note(c, u.immobile ? 'TARGET OUT OF ACTION' : 'TARGET BLINDED');
+}
+
+/** What the gun has done to a tank or bunker, for the TADS: OUT OF ACTION, IMMOBILIZED, BLINDED, SUPPRESSED or empty. */
+export function gunState(c: Combat, u: Unit): string {
+  if (u.immobile && u.blind) return 'OUT OF ACTION';
+  if (u.immobile) return 'IMMOBILIZED';
+  if (u.blind) return 'BLINDED';
+  return pinnedNow(c, u) ? 'SUPPRESSED' : '';
 }
 
 /** Whether the 30 mm harms `u` from any side: not a tank, not concrete. */
@@ -454,9 +524,50 @@ export function gunAnySide(u: Unit): boolean {
   return a !== 'heavy' && DAMAGE.round[a] > 0;
 }
 
-/** Whether 30 mm rounds along `v` can harm `u` at all (not a tank's front, not concrete). */
+/**
+ * Whether 30 mm rounds along `v` can do anything to `u`: not concrete; on a tank, its tracks or
+ * engine while it still moves, or its sights while it still sees.
+ */
 export function gunBites(u: Unit, v: Vec3): boolean {
+  if (armorOf(u.kind) === 'heavy') return (u.hp > IMMOBILE_HP && gunAspect(u, v) > 0) || (!u.blind && gunSights(u, v) > 0);
   return DAMAGE.round[armorOf(u.kind)] * gunAspect(u, v) > 0;
+}
+
+/**
+ * Whether a round striking bunker `u` at `p`, travelling along `v`, went in through its firing slit:
+ * on the front it faces, at the slit's height, and fired at that front rather than across it.
+ */
+export function throughSlit(u: Unit, p: Vec3, v: Vec3): boolean {
+  if (u.kind !== 'bunker') return false;
+  const fx = Math.sin(u.heading), fz = -Math.cos(u.heading);
+  const ox = p[0] - u.x, oz = p[2] - u.z;
+  const off = Math.hypot(ox, oz);
+  const flat = Math.hypot(v[0], v[2]);
+  if (off < 0.5 || flat < 1e-6) return false;
+  const onFront = (ox * fx + oz * fz) / off > Math.cos(SLIT_ARC);
+  const atFront = -(v[0] * fx + v[2] * fz) / flat > Math.cos(SLIT_ARC);
+  const h = p[1] - u.y;
+  return onFront && atFront && h >= SLIT_LOW && h <= SLIT_HIGH;
+}
+
+/** Rounds through a bunker's slit: its crew keeps down for PIN_TIME and loses its aim. */
+export function pinUnit(c: Combat, u: Unit, by?: 'wing' | 'mate') {
+  if (!u.alive) return;
+  // a co-op guest's go across to the host, which runs the bunker's fire
+  if (c.coop?.role === 'guest' && by !== 'mate') c.coop.hits.push([u.id, 'round', 0, 1]);
+  const was = pinnedNow(c, u);
+  c.pinned.set(u.id, c.time + PIN_TIME);
+  if (!was && !by && c.lock === u.id) note(c, 'BUNKER SUPPRESSED');
+}
+
+/** Whether a bunker's crew is pinned down by fire through its slit. */
+export function pinnedNow(c: Combat, u: Unit): boolean {
+  return (c.pinned.get(u.id) ?? -1) > c.time;
+}
+
+/** Tracking a pinned crew keeps, as a share of its full tracking time. */
+export function pinnedTrack(full: number): number {
+  return full * PIN_TRACK;
 }
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
 /**
@@ -634,6 +745,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     react: createReactions(),
     arty: createArtillery(),
     redleg: createRedleg(),
+    pinned: new Map(),
     wing: null,
     help: { lase: 0, scoutLaunch: 0, scoutMove: 0, fire: 0, barrage: 0, mortar: 0 },
     coop: null,
@@ -1369,7 +1481,7 @@ function stepRounds(c: Combat, world: World, dt: number) {
     if (hit) {
       blast(c, 'spark', hit.p);
       blast(c, 'hedp', hit.p);
-      damage(c, hit.u, 'round', gunAspect(hit.u, r.v));
+      gunHit(c, hit.u, r.v, hit.p);
       if (hit.u.enemy) alarmGroup(c, world, hit.u.group, hit.p);
       continue;
     }
@@ -1558,7 +1670,15 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   if (c.coop?.role === 'guest' && by !== 'mate' && u.alive) c.coop.hits.push([u.id, kind, f]);
   // sitting hull-down, only the turret shows (react.ts)
   if (u.enemy && hullDown(c, u)) f *= HULL_DOWN_HIT;
-  u.hp -= DAMAGE[kind][armorOf(u.kind)] * f;
+  const heavy = armorOf(u.kind) === 'heavy';
+  let harm = DAMAGE[kind][armorOf(u.kind)] * f;
+  // the 30 mm stops a tank but cannot destroy it
+  if (kind === 'round' && heavy) harm = Math.min(harm, Math.max(0, u.hp - IMMOBILE_HP));
+  u.hp -= harm;
+  if (heavy && u.alive && u.hp > 0 && u.hp <= IMMOBILE_HP && !u.immobile) {
+    u.immobile = true;
+    if (!by && c.lock === u.id) note(c, u.blind ? 'TARGET OUT OF ACTION' : 'TARGET IMMOBILIZED');
+  }
   if (u.hp > 0 || !u.alive) return;
   // your own kills: with what, and from how far (the enemy learns from it, learn.ts)
   if (!by) {

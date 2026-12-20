@@ -50,7 +50,7 @@ import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import { MATE_TIMEOUT, type Body, type EnemyFire } from './coop';
 import { frameOf } from './airframe';
-import { lineOfSight, unitCentre } from './combat';
+import { lineOfSight, pinnedNow, pinnedTrack, unitCentre } from './combat';
 import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutHit, scoutPos } from './scout';
 import { hindFindsTeam, say, teamBurst, teamHuntable, teamRockets } from './team';
 import { armoured, hindTroopTarget, troopBurst, troopMissile, troopRockets } from './troops';
@@ -495,6 +495,12 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     // guns already laid where you fired from (react.ts): no time to track you there
     if (st.seen && laidOn(c, u, m.h.x, m.h.z)) st.track = Math.max(st.track, t.trackTime * c.skill.track);
+    // rounds coming through its slit: the crew keeps down, the burst breaks off and the aim is lost
+    const pinned = pinnedNow(c, u);
+    if (pinned) {
+      st.burst = 0;
+      st.track = Math.min(st.track, pinnedTrack(t.trackTime * c.skill.track));
+    }
     st.cool -= dt;
     // the base's Stinger team, on its own pace beside the gun
     if (u.base !== undefined && st.sam > 0 && st.seen && st.track >= STINGER_TONE && dist > STINGER_MIN && dist < STINGER_RANGE && c.time - (st.samAt ?? -99) >= STINGER_GAP) {
@@ -504,7 +510,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       shoot(c, m, { k: 'missile', from: [b.x, u.y + 1.5, b.z], seeker: 'good' });
       shoot(c, m, { k: 'alert', text: `STINGER LAUNCH FROM ${b.name}` });
     }
-    if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
+    if (!pinned && st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
       st.cool = t.reload * c.skill.reload;
       if (t.weapon === 'flak') {
         st.clip = CLIP;

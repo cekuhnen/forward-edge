@@ -185,7 +185,7 @@ function relocate(c: Combat, world: World, turn: PadTurn, f: number): number {
   const last = turn.sightings[turn.sightings.length - 1];
   let moved = 0;
   for (const g of hitGroups(c).keys()) {
-    const movers = c.units.filter((u) => u.group === g && u.alive && u.enemy && ground(u) && !u.convoy && c.rand() < (MOVE_CHANCE[u.kind] ?? 0) * f);
+    const movers = c.units.filter((u) => u.group === g && u.alive && u.enemy && ground(u) && !u.convoy && !u.immobile && c.rand() < (MOVE_CHANCE[u.kind] ?? 0) * f);
     if (!movers.length) continue;
     const cx = movers.reduce((a, u) => a + u.x, 0) / movers.length;
     const cz = movers.reduce((a, u) => a + u.z, 0) / movers.length;
@@ -338,6 +338,8 @@ export function stepConvoy(c: Combat, world: World, dt: number): number {
   vehicles.forEach((u, i) => {
     if (!u.alive) return;
     const q = pointAt(v.path, v.s - i * CONVOY_GAP);
+    // an immobilized tank stays where it was stopped
+    if (u.immobile) return;
     u.x = q.x;
     u.z = q.z;
     u.y = terrainHeight(world, q.x, q.z);

@@ -334,6 +334,8 @@ export const SEEN_FOR = 8;
 export const HULL_DOWN = 0.6;
 export const ON_THE_MOVE = 0.5;
 export const FALLING_BACK = 0.3;
+/** A tank whose sights the 30 mm shot away (combat.ts wearSights): the commander aims through an open hatch. */
+export const BLIND_AIM = 0.25;
 /** Seconds between rounds of the fight, and how long a line of sight is trusted. */
 const DUEL_STEP = 1;
 const LOS_KEEP = 3;
@@ -487,6 +489,7 @@ function duel(c: Combat, world: World, moving: Set<number>) {
       if (aim.u.troop?.role === 'hold' || (aim.u.group === t.ambush && !moving.has(aim.u.id))) p *= HULL_DOWN;
       if (moving.has(s.id) && !assault.has(s.id)) p *= ON_THE_MOVE;
       if (back?.has(s.id)) p *= FALLING_BACK;
+      if (s.blind) p *= BLIND_AIM;
       fire(c, world, s, aim.u, c.rand() < p, g);
     }
   };
@@ -846,8 +849,10 @@ function stepAssault(c: Combat, world: World, h: Heli, dt: number) {
   const goals = a.state === 'back' ? a.from : a.to;
   units.forEach((u, i) => {
     // off to cover (react.ts): it drives itself
-    if (!u.alive || c.react.moves.has(u.id)) return;
-    const [gx, gz] = goals[i];
+    // an immobilized tank stays where it was stopped
+    if (!u.alive || u.immobile || c.react.moves.has(u.id)) return;
+    // a blinded tank backs off to where the assault set out from
+    const [gx, gz] = u.blind ? a.from[i] : goals[i];
     const dx = gx - u.x, dz = gz - u.z;
     const d = Math.hypot(dx, dz);
     if (d < 1) return;
@@ -858,7 +863,9 @@ function stepAssault(c: Combat, world: World, h: Heli, dt: number) {
     u.heading = headingTo(dx, dz);
   });
   if (a.state === 'move') {
-    const left = units.filter((u) => u.alive);
+    // the ones still coming on: not stopped, not blinded and backing off
+    const left = units.filter((u) => u.alive && !u.immobile && !u.blind);
+    if (!left.length) return;
     const cx = left.reduce((s, u) => s + u.x, 0) / left.length, cz = left.reduce((s, u) => s + u.z, 0) / left.length;
     if (Math.hypot(cx - a.x, cz - a.z) < STOP_SHORT) {
       a.state = 'arrived';

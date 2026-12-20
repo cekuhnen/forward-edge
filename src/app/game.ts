@@ -11,7 +11,7 @@ import { WorldView } from '../render/world';
 import { baseAt, gridRef, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
 import { firstOnMap, MAP_PICK_CODES, MAP_PICK_NONE, mapPickOrder, stepOnMap, type MapPickCode, type MapPoint } from './mapPicks';
 import {
-  createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
+  createCombat, eyePos, hellfireStatus, noseAngles, gunState, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
@@ -131,6 +131,8 @@ export interface FlightReport {
   wingKills: UnitKind[];
   /** Enemy units our battery destroyed on your call: half value. */
   artyKills: UnitKind[];
+  /** Enemy tanks left disabled (immobilized or blinded), not destroyed: half value. */
+  disabled: UnitKind[];
   /** Help asked for: it costs points. */
   help: HelpUsed;
   /** A standoff strike's primary achieved without the umbrella ever seeing you: a bonus. */
@@ -420,6 +422,7 @@ export class Game {
       kills: this.kills(),
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       artyKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'arty').map((u) => u.kind),
+      disabled: this.combat.units.filter((u) => u.alive && u.enemy && (u.immobile || u.blind)).map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
       quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten',
@@ -1825,6 +1828,7 @@ export class Game {
       hellfire,
       hellfireLase,
       lockName: locked ? unitName(locked.kind) : '',
+      lockState: locked ? gunState(c, locked) : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
       note: c.note,
       noteAge: c.time - c.noteAt,

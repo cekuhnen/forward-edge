@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
+import { createCombat, pinUnit, PIN_TIME, stepCombat, type Combat, type CombatInput } from './combat';
 import { applyDamage, createDamage, DAMAGED_ENGINE_POWER, engineWorks, hitHeli, SYS } from './damage';
 import { createThreatStates, decoyMissiles, FLAK_PUFF_LIFE, SKILL, heliCentre, stepEnemies, visualRange, WING_MISSILE, type EnemyMissile } from './enemy';
 import { createWingman } from './wingman';
@@ -97,6 +97,31 @@ describe('enemy fire', () => {
     const near = setup([['bunker', 0, -800]], 60);
     for (let t = 0; t < 120; t += DT) enemies(near.c, near.h, near.world, DT);
     expect(near.c.threats[0].sam).toBe(2);
+  });
+
+  it('a bunker pinned through its slit holds fire, breaks off its burst, and needs time to aim again', () => {
+    const { c, h, world } = setup([['bunker', 0, -1200]], 60);
+    // let it find the helicopter and open up
+    for (let t = 0; t < 30 && c.threats[0].burst === 0; t += DT) enemies(c, h, world, DT);
+    expect(c.threats[0].burst).toBeGreaterThan(0);
+    pinUnit(c, c.units[0]);
+    const before = c.enemyRounds.length;
+    let fired = 0;
+    for (let t = 0; t < PIN_TIME - 0.2; t += DT) {
+      const rounds = c.enemyRounds.length;
+      enemies(c, h, world, DT);
+      if (c.enemyRounds.length > rounds) fired++;
+    }
+    expect(fired).toBe(0);
+    expect(c.enemyRounds.length).toBeLessThanOrEqual(before);
+    expect(c.threats[0].burst).toBe(0);
+    // once the crew looks out again it opens up, but not at once
+    let back = -1;
+    for (let t = 0; t < 20 && back < 0; t += DT) {
+      enemies(c, h, world, DT);
+      if (c.threats[0].burst > 0) back = t;
+    }
+    expect(back).toBeGreaterThan(1);
   });
 
   it('a bunker rattles out ten rounds a tenth of a second apart, with its own sound', () => {

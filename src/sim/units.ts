@@ -208,6 +208,11 @@ export interface Unit {
   downFrom?: number;
   /** Lies in wait on your usual way in (orbat.ts): not on the maps, never a target in the orders. */
   ambush?: boolean;
+  /** A tank worn down by the 30 mm (combat.ts IMMOBILE_HP): it no longer moves, and scores half until finished off. */
+  immobile?: boolean;
+  /** Wear on a tank's sights from 30 mm hits (combat.ts wearSights), and blinded by it: it aims poorly, pulls back, and scores half until finished off. */
+  sights?: number;
+  blind?: boolean;
 }
 
 export interface UnitGroup {

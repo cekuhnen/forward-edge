@@ -139,6 +139,18 @@ describe('enemy reactions', () => {
     expect(c.react.salvosUsed.get(0)).toBe(2);
   });
 
+  it('an immobilized tank stays where it was stopped when its group scatters', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -1500], ['tank', 30, -1500]]);
+    c.units[0].immobile = true;
+    alarmGroup(c, world, 0);
+    expect(c.react.moves.has(1)).toBe(true);
+    run(c, h, world, 30);
+    expect(c.units[0].x).toBe(0);
+    expect(c.units[0].z).toBe(-1500);
+    expect(Math.hypot(c.units[1].x - 30, c.units[1].z + 1500)).toBeGreaterThan(20);
+  });
+
   it('trucks drive off away from the shooter, wait, and come back', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['truck', 0, -1500]]);

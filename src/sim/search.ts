@@ -199,7 +199,7 @@ function drive(f: Search, c: Combat, world: World, dist: number) {
   if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return;
   f.s = Math.min(f.path.length, f.s + dist);
   vehicles.forEach((u, i) => {
-    if (!u.alive) return;
+    if (!u.alive || u.immobile) return;
     const q = pointAt(f.path, f.s - i * RAIDER_GAP);
     u.x = q.x;
     u.z = q.z;

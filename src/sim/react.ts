@@ -417,7 +417,8 @@ export function stepReactions(c: Combat, world: World, dt: number) {
   for (const [g, sr] of r.searches) if (sr.until <= c.time) r.searches.delete(g);
   for (const [id, mv] of r.moves) {
     const u = c.units[id];
-    if (!u?.alive) {
+    // destroyed, or an immobilized tank: it stays where it is
+    if (!u?.alive || u.immobile) {
       r.moves.delete(id);
       continue;
     }

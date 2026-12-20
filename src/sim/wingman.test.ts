@@ -5,7 +5,7 @@ import { createFlyingHeli, createHeli, type Heli } from './flight';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { createWingman, orderWing, stepWingman, WING_BURST, wingSpot, hurtWing } from './wingman';
-import { FRIENDLY_PENALTY, HELP_COST, helpCost, scoreMission, TARGET_VALUE, UNSEEN_BONUS } from './scoring';
+import { FRIENDLY_PENALTY, HELP_COST, helpCost, DISABLED_SHARE, scoreMission, TARGET_VALUE, UNSEEN_BONUS } from './scoring';
 import { sendScout } from './scout';
 import { callTeam, createTeam } from './team';
 
@@ -125,6 +125,15 @@ describe('help costs points', () => {
     expect(alone.total - helped.total).toBe(TARGET_VALUE.tank / 2 + HELP_COST.lase + HELP_COST.wingman);
     expect(helped.help).toBe(HELP_COST.lase + HELP_COST.wingman);
     expect(FRIENDLY_PENALTY).toBeGreaterThan(0);
+  });
+
+  it('a tank left disabled scores half, and finishing it earns the rest', () => {
+    const base = { primary: true, secondary: false, elapsed: 600, ending: 'base' as const, risk: 1 };
+    const none = scoreMission({ ...base, kills: [] });
+    const stopped = scoreMission({ ...base, kills: [], disabled: ['tank'] });
+    const finished = scoreMission({ ...base, kills: ['tank'] });
+    expect(stopped.total - none.total).toBe(TARGET_VALUE.tank * DISABLED_SHARE);
+    expect(finished.total - stopped.total).toBe(TARGET_VALUE.tank * (1 - DISABLED_SHARE));
   });
 
   it('counts a laser call to the ground team', () => {

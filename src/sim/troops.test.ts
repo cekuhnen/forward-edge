@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createCombat, killUnit, lineOfSight, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates, HIND_SALVOS } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { wrapPi } from './math';
+import { rng, wrapPi } from './math';
 import { generateMission, objectiveDone } from './mission';
 import { setRegion } from './region';
 import { generateWorld, onLowland, terrainHeight, type World, type XZ } from './terrain';
@@ -160,6 +160,32 @@ describe('the ground fight', () => {
     expect(c.units.filter((u) => !u.alive).every((u) => u.killer === 'troops')).toBe(true);
     expect(c.kills).toBe(0);
     expect(c.friendlyKills).toBe(0);
+  });
+
+  it('a tank blinded by the gun still fires, but hits far less often', () => {
+    const [a, b] = arena(1200);
+    const hits = (blind: boolean) => {
+      let fired = 0, hit = 0;
+      for (let seed = 1; seed <= 6; seed++) {
+        const c = battle([{ kind: 'm1', at: a }], [{ kind: 'tank', at: b }]);
+        c.rand = rng(seed);
+        // ours cannot be hurt: the count is the tank's aim alone
+        c.units[0].hp = 1e9;
+        c.units[1].hp = 1e9;
+        c.units[1].blind = blind;
+        run(c, 300, far(), () => {
+          for (const s of c.troops.shots) if (!s.ours && !(s as { counted?: boolean }).counted) {
+            (s as { counted?: boolean }).counted = true;
+            fired++;
+            if (s.hit) hit++;
+          }
+        });
+      }
+      return { fired, hit };
+    };
+    const seeing = hits(false), blind = hits(true);
+    expect(blind.fired).toBeGreaterThan(0);
+    expect(blind.hit / blind.fired).toBeLessThan((seeing.hit / seeing.fired) * 0.6);
   });
 
   it('a Hind that sees ours makes rocket runs on them; they call it', () => {
@@ -369,6 +395,20 @@ describe('troops in contact', () => {
     const ps = positions(world, map, seed, placeUnits(world, seed).groups);
     expect(ps.some((p) => p.x === plan.position!.x && p.z === plan.position!.z)).toBe(true);
     expect(plan.enemy.every((e) => e.group === plan.group.id)).toBe(true);
+  });
+
+  it('blinded attackers back off to where they set out from, and never overrun the position', () => {
+    const { plan, seed } = contact();
+    const c = createCombat(world, seed, [], plan);
+    const a = c.troops.assault!;
+    c.units = c.units.map((u) => (u.troop ? { ...u, alive: false } : u));
+    for (const id of a.ids) c.units[id].blind = true;
+    run(c, 12 * 60);
+    expect(a.state).not.toBe('arrived');
+    a.ids.forEach((id, i) => {
+      const u = c.units[id];
+      expect(Math.hypot(u.x - a.from[i][0], u.z - a.from[i][1])).toBeLessThan(5);
+    });
   });
 
   it('is stopped once half of the attackers are destroyed, and overruns the position if not', () => {

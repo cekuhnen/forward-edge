@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, gunAspect, HELLFIRE_SMOKE_LIFE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -310,37 +310,145 @@ describe('weapons', () => {
     }
   }
 
-  it('cannon does nothing to a tank from the front or the side', () => {
+  it('cannon from the front does not hurt a tank, but shoots its sights away and blinds it', () => {
     const world = flatWorld();
-    for (const heading of [Math.PI, Math.PI / 2, -Math.PI / 2]) {
-      // the helicopter is south of it: facing PI points the tank's front at it, +-PI/2 its sides
+    // the helicopter is south of it: facing PI points the tank's front at it
+    const { c, h } = setup(world, [['tank', 0, -400]]);
+    c.units[0].heading = Math.PI;
+    hose(c, h, world, 3);
+    expect(c.units[0].hp).toBe(UNIT_TYPES.tank.hp);
+    expect(c.stores.cannon).toBe(1200 - 60);
+    expect(c.units[0].blind).toBe(true);
+    expect(c.units[0].immobile).toBeFalsy();
+    expect(gunState(c, c.units[0])).toBe('BLINDED');
+    // nothing more for the gun to do from there
+    expect(gunBites(c.units[0], [0, 0, -800])).toBe(false);
+  });
+
+  it('cannon from behind does not touch the sights', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -400]]); // facing north, away from the helicopter
+    const u = c.units[0];
+    for (let i = 0; i < 30; i++) gunHit(c, u, [0, 0, -800], null);
+    expect(u.immobile).toBe(true);
+    expect(u.blind).toBeFalsy();
+    expect(u.sights ?? 0).toBe(0);
+  });
+
+  it('a tank both immobilized and blinded is out of action, and a Hellfire still finishes it', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -400]], 600);
+    const u = c.units[0];
+    // steeply down onto the roof: the engine deck and the sights both
+    for (let i = 0; i < 30; i++) gunHit(c, u, [0, -800, -300], null);
+    expect(u.alive).toBe(true);
+    expect(u.immobile).toBe(true);
+    expect(u.blind).toBe(true);
+    expect(u.sights).toBeGreaterThanOrEqual(BLIND_WEAR);
+    expect(gunState(c, u)).toBe('OUT OF ACTION');
+    expect(gunBites(u, [0, -800, -300])).toBe(false);
+    damage(c, u, 'hellfire', 1);
+    expect(u.alive).toBe(false);
+  });
+
+  it('gunSights: the front quarters and the roof, not the sides or the back; only tanks', () => {
+    const tank = { kind: 'tank', heading: 0 } as Unit; // faces -z
+    expect(gunSights(tank, [0, 0, 800])).toBe(1); // head on
+    expect(gunSights(tank, [-500, 0, 600])).toBe(1); // a front quarter
+    expect(gunSights(tank, [800, 0, 0])).toBe(0); // its side
+    expect(gunSights(tank, [0, 0, -800])).toBe(0); // its back
+    expect(gunSights(tank, [0, -600, -600])).toBe(1); // down onto the roof from behind
+    expect(gunSights({ kind: 'bmp', heading: 0 } as Unit, [0, 0, 800])).toBe(0);
+  });
+
+  it('cannon into a tank\'s side wears down its tracks until it is immobilized, but never destroys it', () => {
+    const world = flatWorld();
+    for (const heading of [Math.PI / 2, -Math.PI / 2]) {
       const { c, h } = setup(world, [['tank', 0, -400]]);
       c.units[0].heading = heading;
-      hose(c, h, world, 3);
-      expect(c.units[0].hp).toBe(UNIT_TYPES.tank.hp);
-      expect(c.stores.cannon).toBe(1200 - 60);
+      hose(c, h, world, 12);
+      expect(c.units[0].alive).toBe(true);
+      expect(c.units[0].immobile).toBe(true);
+      expect(c.units[0].hp).toBe(IMMOBILE_HP);
     }
   });
 
-  it('cannon kills a tank from behind', () => {
+  it('cannon immobilizes a tank from behind, and a Hellfire finishes it', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['tank', 0, -400]]); // facing north, away from the helicopter
-    hose(c, h, world, 5);
-    expect(c.units[0].alive).toBe(false);
+    hose(c, h, world, 8);
+    const u = c.units[0];
+    expect(u.alive).toBe(true);
+    expect(u.immobile).toBe(true);
+    // the gun can do no more
+    expect(gunBites(u, [0, 0, -800])).toBe(false);
+    damage(c, u, 'round', 1);
+    expect(u.hp).toBe(IMMOBILE_HP);
+    damage(c, u, 'hellfire', 1);
+    expect(u.alive).toBe(false);
   });
 
-  it('cannon kills a tank through the roof when fired steeply down', () => {
+  it('two rockets finish an immobilized tank', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -400]]);
+    const u = c.units[0];
+    u.hp = IMMOBILE_HP;
+    u.immobile = true;
+    damage(c, u, 'rocket', 1);
+    expect(u.alive).toBe(true);
+    damage(c, u, 'rocket', 1);
+    expect(u.alive).toBe(false);
+  });
+
+  it('a tank worn down by rockets is immobilized too', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['tank', 0, -400]]);
+    const u = c.units[0];
+    damage(c, u, 'rocket', 1);
+    expect(u.immobile).toBeFalsy();
+    damage(c, u, 'rocket', 1);
+    expect(u.immobile).toBe(true);
+    expect(u.alive).toBe(true);
+  });
+
+  it('rounds through a bunker\'s slit pin it down; on its back they do not', () => {
+    const world = flatWorld();
+    // the helicopter is south of it: facing PI turns the bunker's slits toward it
+    const front = setup(world, [['bunker', 0, -400]]);
+    front.c.units[0].heading = Math.PI;
+    hose(front.c, front.h, world, 2);
+    expect(pinnedNow(front.c, front.c.units[0])).toBe(true);
+    // the crew dares look out again after a while
+    run(front.c, front.h, world, PIN_TIME + 0.5);
+    expect(pinnedNow(front.c, front.c.units[0])).toBe(false);
+    const back = setup(world, [['bunker', 0, -400]]);
+    hose(back.c, back.h, world, 2);
+    expect(pinnedNow(back.c, back.c.units[0])).toBe(false);
+  });
+
+  it('throughSlit: the front the bunker faces, at the slit\'s height, fired at that front', () => {
+    const b = { kind: 'bunker', x: 0, y: 0, z: 0, heading: 0 } as Unit; // faces -z
+    expect(throughSlit(b, [0, 1.3, -4.5], [0, 0, 800])).toBe(true);
+    expect(throughSlit(b, [2.5, 1.3, -4], [0, -50, 800])).toBe(true); // a front quarter, a little downhill
+    expect(throughSlit(b, [0, 1.3, 4.5], [0, 0, -800])).toBe(false); // its back
+    expect(throughSlit(b, [0, 4, -3], [0, -400, 600])).toBe(false); // the roof
+    expect(throughSlit(b, [-4.5, 1.3, -1], [800, 0, 0])).toBe(false); // across its side
+    expect(throughSlit({ ...b, kind: 'tank' } as Unit, [0, 1.3, -4.5], [0, 0, 800])).toBe(false);
+  });
+
+  it('cannon immobilizes a tank through the roof when fired steeply down', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['tank', 0, -250]], 350);
     c.units[0].heading = Math.PI; // front towards the helicopter
     hose(c, h, world, 5);
-    expect(c.units[0].alive).toBe(false);
+    expect(c.units[0].alive).toBe(true);
+    expect(c.units[0].immobile).toBe(true);
   });
 
-  it('gunAspect: a tank front and sides turn rounds, its roof and rear do not; other targets take it all', () => {
+  it('gunAspect: a tank front turns rounds, its sides take some, its roof and rear all; other targets take it all', () => {
     const tank = { kind: 'tank', heading: 0 } as Unit; // faces -z
     expect(gunAspect(tank, [0, 0, 800])).toBe(0); // into its front
-    expect(gunAspect(tank, [800, 0, 0])).toBe(0); // into its side
+    expect(gunAspect(tank, [800, 0, 0])).toBe(TRACK_SHARE); // into its side
     expect(gunAspect(tank, [0, 0, -800])).toBe(1); // into its back
     expect(gunAspect(tank, [0, -600, 600])).toBe(1); // down onto the roof at 45 degrees
     expect(gunAspect(tank, [0, -200, 800])).toBe(0); // 14 degrees down is still the front

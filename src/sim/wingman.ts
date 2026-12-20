@@ -17,7 +17,7 @@
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
-import { clearHeight, damage, GUN_DUST_LIFE, gunAnySide, gunAspect, gunBites, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
+import { clearHeight, GUN_DUST_LIFE, gunAnySide, gunBites, gunHit, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import type { Heli } from './flight';
 import { HALF, solidHeight, terrainHeight, type World } from './terrain';
 import { threatOf, unitName, type Unit } from './units';
@@ -284,7 +284,7 @@ function engage(c: Combat, w: Wingman, u: Unit, world: World, dt: number): boole
     c.events.push({ sound: 'hellfire', p });
     return true;
   }
-  // the gun is no use on concrete or a tank's front and sides
+  // the gun is no use on concrete, or on a tank it has already done all it can to
   const line = sub(tc, p);
   if (d < GUN_RANGE && w.bursts > 0 && gunBites(u, line)) {
     w.bursts--;
@@ -293,7 +293,7 @@ function engage(c: Combat, w: Wingman, u: Unit, world: World, dt: number): boole
     const p0 = Math.max(0.05, 0.6 * (1 - d / GUN_RANGE)) * (u.air ? 0.5 : 1);
     let hits = 0;
     for (let i = 0; i < ROUNDS; i++) if (c.rand() < p0) hits++;
-    for (let i = 0; i < hits && u.alive; i++) damage(c, u, 'round', gunAspect(u, line), 'wing');
+    for (let i = 0; i < hits && u.alive; i++) gunHit(c, u, line, null, 'wing');
     c.events.push({ sound: 'cannon', p });
     c.blasts.push({ kind: hits ? 'spark' : 'dust', p: tc, age: 0, life: hits ? 0.4 : GUN_DUST_LIFE });
     return true;
