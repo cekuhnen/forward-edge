@@ -214,10 +214,11 @@ export const WAVE_EACH = 2;
 export const WAVE_FRONT = 2;
 /**
  * The missions offered but not flown (PLAN.md 20.2) are fought without you. Our attack without
- * air cover: the zone it came from loses this much (half its massing wasted, and the losses).
+ * air cover: the zone it came from loses this much, half of what it massed (MASS). It was the
+ * whole of it at first; softened 2026-12-20, so passing on an attack for a good reason costs less.
  * Their supply run not cut: the zone it was going to grows this much more.
  */
-export const UNFLOWN_ATTACK = 2;
+export const UNFLOWN_ATTACK = MASS / 2;
 export const UNFLOWN_DEEP = 1;
 /** Our troops who lost men in a zone where nothing of the enemy was hit: they give it up to this much more strength (TAKE otherwise). */
 export const TAKE_SHAKEN = 1.3;

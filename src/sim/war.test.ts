@@ -451,6 +451,8 @@ describe('missions not flown, troops on their own, a sector lost', () => {
     const flown = settleWar(world, b, quiet());
     const s = settleWar(world, a, quiet({ unflown: [{ kind: 'attack', zone: plan.to }] }));
     expect(s.frames.mission[plan.from].us).toBeCloseTo(flown.frames.mission[plan.from].us - UNFLOWN_ATTACK);
+    // half of what it massed, not all of it: passing on an attack for a good reason costs less
+    expect(UNFLOWN_ATTACK).toBe(MASS / 2);
     expect(s.elsewhere.map((e) => e.kind)).toEqual(['attack']);
     expect(s.elsewhere[0].name).toBe(zoneLayout(world).zones[plan.to].name);
     expect(warNews(s).join(' ')).toMatch(/Without air cover/);
