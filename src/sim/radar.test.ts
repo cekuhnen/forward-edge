@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { createCombat, MAX_STORED, stepCombat, type Combat, type CombatInput } from './combat';
+import { createThreatStates, stepEnemies } from './enemy';
+import { createFlyingHeli, type Heli } from './flight';
+import { generateWorld, type World } from './terrain';
+import { UNIT_TYPES, type Unit, type UnitKind } from './units';
+import { isSpotted } from './spotting';
+import { CONTACT_LIFE, HEARD, heardBeam, startSweep, stepRadar, storeContacts, SWEEP_TIME } from './radar';
+
+const DT = 1 / 60;
+
+function flatWorld(): World {
+  return { ...generateWorld(1986), hills: [], grid: new Map() };
+}
+
+/** Units around a helicopter hovering at (0, 0) facing north (-z), all in sight. */
+function setup(kinds: [UnitKind, number, number][]): { c: Combat; h: Heli; world: World } {
+  const world = flatWorld();
+  const c = createCombat(world, 7);
+  c.units = kinds.map(([kind, x, z], id): Unit => ({ id, kind, x, y: 0, z, heading: 0, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: id }));
+  c.los = c.units.map(() => true);
+  c.threats = createThreatStates(c.units);
+  return { c, h: createFlyingHeli(0, 0, 0, 20), world };
+}
+
+/** Sweep once; `move` runs every step (to drive units along). */
+function sweep(c: Combat, h: Heli, world: World, move?: () => void) {
+  expect(startSweep(c, h)).toBe(true);
+  for (let t = 0; t < SWEEP_TIME + 0.2; t += DT) {
+    c.time += DT;
+    move?.();
+    stepRadar(c, world);
+  }
+  expect(c.radar.sweepAt).toBeNull();
+}
+
+describe('the radar sweep', () => {
+  it('finds a moving tank at 7 km ahead, beyond the camera and the eye', () => {
+    const { c, h, world } = setup([['tank', 500, -7000]]);
+    sweep(c, h, world, () => (c.units[0].x += 0.1));
+    expect(c.radar.contacts.get(0)?.kind).toBe('tracked');
+    expect(c.radar.contacts.get(0)?.moving).toBe(true);
+    expect(isSpotted(c, 0)).toBe(true);
+  });
+
+  it('sees metal only: no infantry, bunkers or observation posts', () => {
+    const { c, h, world } = setup([['infantry', 0, -2000], ['bunker', 300, -2000], ['truck', -300, -2000], ['tank', 600, -2000]]);
+    c.units[3].post = true;
+    c.rand = () => 0;
+    sweep(c, h, world);
+    expect([...c.radar.contacts.keys()]).toEqual([2]);
+    expect(c.radar.contacts.get(2)?.kind).toBe('wheeled');
+  });
+
+  it('covers 90 degrees ahead out to 8 km, and needs a line of sight', () => {
+    const { c, h, world } = setup([['tank', 0, 2000], ['tank', -2500, -1000], ['tank', 0, -8500], ['tank', 1000, -3000], ['tank', -1000, -3000]]);
+    c.los[4] = false;
+    c.rand = () => 0;
+    sweep(c, h, world);
+    expect([...c.radar.contacts.keys()]).toEqual([3]);
+  });
+
+  it('finds a still vehicle by chance, a moving one always', () => {
+    const { c, h, world } = setup([['tank', -500, -3000], ['bmp', 500, -3000]]);
+    c.rand = () => 0.99;
+    sweep(c, h, world, () => (c.units[1].z += 0.1));
+    expect(c.radar.contacts.has(0)).toBe(false);
+    expect(c.radar.contacts.has(1)).toBe(true);
+  });
+
+  it('finds still vehicles about 70 % of the time, the towed gun about half', () => {
+    let tanks = 0, guns = 0;
+    for (let seed = 0; seed < 200; seed++) {
+      const { c, h, world } = setup([['tank', -500, -3000], ['s60', 500, -3000]]);
+      const r = createCombat(world, seed).rand;
+      c.rand = r;
+      sweep(c, h, world);
+      if (c.radar.contacts.has(0)) tanks++;
+      if (c.radar.contacts.has(1)) guns++;
+    }
+    expect(tanks / 200).toBeGreaterThan(0.58);
+    expect(tanks / 200).toBeLessThan(0.82);
+    expect(guns / 200).toBeGreaterThan(0.38);
+    expect(guns / 200).toBeLessThan(0.62);
+  });
+
+  it('always finds a Hind in the air', () => {
+    const { c, h, world } = setup([['hind', 1000, -5000]]);
+    c.units[0].y = 150;
+    c.units[0].air = { vx: 0, vy: 0, vz: 0, mode: 'attack' } as Unit['air'];
+    c.rand = () => 0.99;
+    sweep(c, h, world);
+    expect(c.radar.contacts.get(0)?.kind).toBe('air');
+  });
+
+  it('keeps a contact on the page 30 s, and drops the dead', () => {
+    const { c, h, world } = setup([['tank', 0, -3000], ['truck', 300, -3000]]);
+    c.rand = () => 0;
+    sweep(c, h, world);
+    expect(c.radar.contacts.size).toBe(2);
+    c.units[1].alive = false;
+    c.time += 1;
+    stepRadar(c, world);
+    expect([...c.radar.contacts.keys()]).toEqual([0]);
+    c.time += CONTACT_LIFE;
+    stepRadar(c, world);
+    expect(c.radar.contacts.size).toBe(0);
+  });
+
+  it('is heard by the radar units it passes over, which search your way for 20 s', () => {
+    const { c, h, world } = setup([['zsu', 0, -5000], ['tank', 600, -5000], ['zsu', 0, 5000]]);
+    sweep(c, h, world);
+    expect(heardBeam(c)).toEqual([0]);
+    stepEnemies(c, h, world, DT, true);
+    expect(c.alerted[0]).toBeGreaterThan(c.time);
+    expect(c.alerted[1] ?? -99).toBeLessThan(c.time);
+    expect(c.alerted[2] ?? -99).toBeLessThan(c.time);
+    c.time += HEARD;
+    stepRadar(c, world);
+    expect(heardBeam(c)).toEqual([]);
+  });
+
+  it('cannot start again while the beam is still moving', () => {
+    const { c, h } = setup([]);
+    expect(startSweep(c, h)).toBe(true);
+    expect(startSweep(c, h)).toBe(false);
+  });
+
+  it('runs from the combat step and says what it found', () => {
+    const { c, h, world } = setup([['tank', 0, -3000]]);
+    c.rand = () => 0;
+    const input: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0, realistic: true, radarSweep: true };
+    stepCombat(c, h, world, input, DT);
+    input.radarSweep = false;
+    for (let t = 0; t < SWEEP_TIME + 0.2; t += DT) {
+      c.los = c.units.map(() => true);
+      stepCombat(c, h, world, input, DT);
+    }
+    expect(c.note).toBe('RADAR: 1 CONTACT');
+  });
+});
+
+describe('storing radar contacts', () => {
+  it('fills the empty slots with the most dangerous contacts, where the radar saw them', () => {
+    const { c, h, world } = setup([['truck', 0, -2000], ['tank', 200, -3000], ['zsu', -200, -1500], ['bmp', 400, -2500], ['tank', -400, -4000]]);
+    c.rand = () => 0;
+    sweep(c, h, world);
+    c.stored.push({ id: 0, p: [0, 0, -2000] });
+    expect(storeContacts(c, h)).toBe('TARGETS 2-4 STORED');
+    expect(c.stored.length).toBe(MAX_STORED);
+    // the ZSU reaches the helicopter: first; the truck was stored already
+    expect(c.stored[1].id).toBe(2);
+    expect(c.stored.map((e) => e.id)).not.toContain(4);
+    expect(storeContacts(c, h)).toBe('STORE FULL');
+  });
+
+  it('says so with nothing found', () => {
+    const { c, h } = setup([]);
+    expect(storeContacts(c, h)).toBe('NO RADAR CONTACTS');
+  });
+});

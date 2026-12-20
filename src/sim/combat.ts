@@ -66,6 +66,7 @@ import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
+import { createRadar, startSweep, stepRadar, storeContacts, type Radar } from './radar';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
@@ -195,6 +196,10 @@ export interface CombatInput {
   mapIns?: [number, number] | null;
   /** J: send the scout helicopter forward, or to a new station facing you. */
   sendScout?: boolean;
+  /** Shift+R: sweep the mast radar once (radar.ts; the game only asks in Realistic flight, modern Apache). */
+  radarSweep?: boolean;
+  /** T on the radar page with nothing locked: store the most dangerous radar contacts. */
+  storeRadar?: boolean;
 }
 
 /** A stored target and where TADS last saw it. */
@@ -316,6 +321,8 @@ export interface Combat {
   troops: Troops;
   /** Which enemies have been found and get a box (spotting.ts, PLAN.md 22.1). */
   spot: Spotting;
+  /** The mast radar's sweep and what it found (radar.ts, PLAN.md 22.4). */
+  radar: Radar;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -757,6 +764,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     unitsVersion: 0,
     troops: createTroops(seed),
     spot: createSpotting(),
+    radar: createRadar(),
   };
   if (ground) startGround(c, ground);
   return c;
@@ -990,6 +998,12 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     }
   }
 
+  if (input.radarSweep && !startSweep(c, h)) note(c, 'RADAR SWEEPING');
+  // the sweep's end: what it found, by the count on the page
+  if (stepRadar(c, world)) {
+    const n = c.radar.contacts.size;
+    note(c, n ? `RADAR: ${n} CONTACT${n === 1 ? '' : 'S'}` : 'RADAR: NO CONTACTS');
+  }
   stepSpotting(c, h, input.look, !!input.realistic, dt);
 
   const optics = c.damage.systems[SYS.optics];
@@ -1090,6 +1104,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   }
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
+  if (input.storeRadar) note(c, storeContacts(c, h));
   if (input.callTeam) callTeam(c, world);
   if (input.callFire) callForFire(c, h, world, input.callFire, input.mapIns ?? null, !!input.realistic);
   if (input.sendScout) sendScout(c, world);

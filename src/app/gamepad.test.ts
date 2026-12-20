@@ -103,10 +103,18 @@ describe('Input with a pad', () => {
     expect(i.axes.cyclicX).toBeGreaterThan(0);
     for (let t = 0; t < 0.7; t += 1 / 60) i.poll('map', 1 / 60, [pad([BTN.BACK])]);
     expect(i.takePressed()).toEqual(['Period']);
-    // in flight UP is still the look ahead
+    // in flight UP is still the look ahead, as it is let go (held, it sweeps the radar)
     i.poll('flight', 1 / 60, [pad()]);
     i.poll('flight', 1 / 60, [pad([BTN.UP])]);
+    i.poll('flight', 1 / 60, [pad()]);
     expect(i.takePressed()).toEqual(['KeyR']);
+  });
+
+  it('in flight a held D-pad UP sweeps the radar, and does not look ahead', () => {
+    const i = input();
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.UP])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['PadRadar']);
   });
 
   it('in menus moves a pointer and A clicks where it is', () => {
@@ -294,6 +302,7 @@ describe('Input with a pad', () => {
     i.poll('wingMenu', 1 / 60, [pad([BTN.Y])]);
     expect(i.takePressed()).toEqual(['Digit5']);
     i.poll('flight', 1 / 60, [pad([BTN.UP])]);
+    i.poll('flight', 1 / 60, [pad()]);
     expect(i.takePressed()).toEqual(['KeyR']);
   });
 

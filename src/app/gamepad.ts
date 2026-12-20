@@ -62,7 +62,7 @@ const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.START]: 'Escape', // pause
     [BTN.L3]: 'KeyG', // spotter laser
     [BTN.R3]: 'KeyJ', // scout
-    [BTN.UP]: 'KeyR', // look ahead
+    [BTN.UP]: 'KeyR', // look ahead (hold: radar sweep, PAD_LONG)
     [BTN.DOWN]: 'KeyN', // centre screen page (hold: night vision, PAD_LONG)
     [BTN.LEFT]: 'KeyQ',
     [BTN.RIGHT]: 'KeyE',
@@ -128,8 +128,9 @@ export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>>
   // hold BACK: the wingman's orders (a tap is the sector map); hold START: fast time (a tap pauses);
   // hold A or B: the jammer against the seekers its chaff or flare fools, on or off (as Shift+C, Shift+F);
   // hold LT: the nearest target (as B; in flight when let go, see PAD_CHORDS); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K);
-  // hold DOWN: night vision on or off (as Y; not with the wingman's menu up, where DOWN is an order)
-  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
+  // hold DOWN: night vision on or off (as Y; not with the wingman's menu up, where DOWN is an order);
+  // hold UP: a radar sweep (as Shift+R; in flight only: on the map UP is the orders, in the wingman's menu an order)
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY', [BTN.UP]: 'PadRadar' },
   map: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.DOWN]: 'KeyY' },
   wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage' },
 };

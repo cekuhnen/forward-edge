@@ -68,6 +68,8 @@ export interface TouchExtras {
   /** The jammers that are on (their buttons lit). */
   irJam?: boolean;
   radarJam?: boolean;
+  /** The mast radar can sweep (Realistic flight, modern Apache): a RADAR button. */
+  radar?: boolean;
   /**
    * The cockpit's own push-buttons in view (the target picks on the panel or a side console). A
    * finger on one presses it, though it lies inside a thumb pad's area.
@@ -148,6 +150,8 @@ export function touchButtons(mode: TouchMode, x: TouchExtras): TouchButton[] {
     // the jammers against the same seekers as flares and chaff, under them; lit while on
     { id: 'irJam', label: 'IR JAM', code: 'Digit0', box: left(4), lit: !!x.irJam },
     { id: 'radarJam', label: 'RDR JAM', code: 'Digit8', box: left(5), lit: !!x.radarJam },
+    // the radar sweep beside chaff, clear of LASE and SCOUT below it
+    ...(x.radar ? [{ id: 'radar', label: 'RADAR', code: 'PadRadar', box: leftInner(3) }] : []),
     { id: 'weapon', label: 'WEAPON', code: 'PadWeapon', box: right(0) },
     { id: 'target', label: 'TARGET', code: 'Tab', box: right(1), long: 'KeyB' },
     ...pickButtons(),

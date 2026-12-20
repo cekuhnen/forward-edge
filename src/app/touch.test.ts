@@ -181,6 +181,15 @@ describe('touch controls', () => {
     expect(t.down(1, ...centre(on!.box))).toBe('KeyY');
   });
 
+  it('a RADAR button only where there is a radar, clear of every other button', () => {
+    expect(touchButtons('flight', EXTRAS).some((b) => b.id === 'radar')).toBe(false);
+    const bs = touchButtons('flight', { ...EXTRAS, radar: true, lase: true, scout: true });
+    const r = bs.find((b) => b.id === 'radar')!;
+    expect(r.code).toBe('PadRadar');
+    const overlap = (a: typeof r.box, b: typeof r.box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    expect(bs.filter((b) => b !== r && overlap(b.box, r.box))).toEqual([]);
+  });
+
   it('the jammers switch on and off in flight, lit while on, under the flare and chaff', () => {
     const bs = touchButtons('flight', EXTRAS);
     const ir = bs.find((b) => b.id === 'irJam')!, radar = bs.find((b) => b.id === 'radarJam')!;

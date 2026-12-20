@@ -11,7 +11,7 @@ import { WorldView } from '../render/world';
 import { baseAt, gridRef, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
 import { firstOnMap, MAP_PICK_CODES, MAP_PICK_NONE, mapPickOrder, stepOnMap, type MapPickCode, type MapPoint } from './mapPicks';
 import {
-  createCombat, EASY_ROCKET_AZ, easyRocketCue, eyePos, hellfireStatus, noseAngles, gunState, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
+  createCombat, EASY_ROCKET_AZ, easyRocketCue, eyePos, hellfireStatus, MAX_STORED, noseAngles, gunState, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
@@ -65,8 +65,9 @@ import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '.
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
 import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
-import { clamp } from '../sim/math';
-import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
+import { clamp, wrapPi } from '../sim/math';
+import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type RadarPicture, type TargetMark, type Targeting } from '../ui/cockpit';
+import { beamAngle } from '../sim/radar';
 import { drawHud, markBox } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
@@ -89,8 +90,9 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
-type CrtMode = 'tads' | 'map' | 'down' | 'msg';
-const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
+type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar';
+/** The centre screen's pages in N order; the radar page only where there is a radar (radarOn). */
+const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar'];
 /** Seconds within which a map pick pressed again walks on through the same order. */
 const MAP_PICK_AGAIN = 3;
 /** Seconds the wingman's order menu waits for a number. */
@@ -322,6 +324,7 @@ export class Game {
       fast: this.coopFlight ? null : this.timeRate,
       nightVision: this.night ? this.settings.nightVision : null,
       irJam: this.combat.irJam, radarJam: this.combat.radarJam,
+      radar: this.radarOn(),
       // the panel's or side console's pick buttons, so a finger on one is not taken for a thumb pad
       panel: this.mode === 'flying' ? this.panelPicks() : [],
     };
@@ -554,8 +557,24 @@ export class Game {
 
   /** Step the centre screen through its pages: forward with N or a click on it, back with Shift+N. */
   private cycleCrt(step: 1 | -1) {
-    const i = CRT_PAGES.indexOf(this.crtMode);
-    this.setCrt(CRT_PAGES[(i + step + CRT_PAGES.length) % CRT_PAGES.length]);
+    const pages = CRT_PAGES.filter((p) => p !== 'radar' || this.radarOn());
+    const i = pages.indexOf(this.crtMode);
+    this.setCrt(pages[(i + step + pages.length) % pages.length]);
+  }
+
+  /** The mast radar (PLAN.md 22.4): Realistic flight, the modern Apache; the Kiowa and the 1989 panel have none. */
+  private radarOn(): boolean {
+    return this.settings.realisticFlight && this.heli.frame !== 'kiowa' && this.settings.cockpit !== 'classic';
+  }
+
+  /** Shift+R: sweep the radar, or say why there is none (its power comes from the engines' generators). */
+  private radarKey(): boolean {
+    const powered = this.heli.engOn[0] || this.heli.engOn[1];
+    if (this.radarOn() && powered) return true;
+    const c = this.combat;
+    c.note = this.heli.frame === 'kiowa' ? 'NO RADAR ON THE KIOWA' : this.settings.cockpit === 'classic' ? 'NO RADAR IN THE 1989 COCKPIT' : !this.radarOn() ? 'RADAR: REALISTIC FLIGHT ONLY' : 'RADAR: NO POWER. START AN ENGINE';
+    c.noteAt = c.time;
+    return false;
   }
 
   /** A page picked by hand: no automatic return from the target camera after this. */
@@ -707,6 +726,8 @@ export class Game {
           else if (code === 'KeyI') this.damageReport();
           else if (code === 'KeyQ') this.look = -1;
           else if (code === 'KeyE') this.look = 1;
+          // Shift+R sweeps the radar, R alone looks ahead
+          else if ((code === 'KeyR' && shift) || code === 'PadRadar') this.pendingEdges.push('Shift+KeyR');
           else if (code === 'KeyR') this.look = 0;
           else if (code === 'KeyZ') this.toggleHover();
           else if (code === 'KeyL') this.toggleHeightHold();
@@ -1373,8 +1394,11 @@ export class Game {
       enemyTarget: flying && edges.includes('BracketLeft'),
       friendTarget: flying && edges.includes('BracketRight'),
       lockUnit: flying ? this.pendingLock : null,
-      storeTarget: flying && edges.includes('KeyT'),
+      // T on the radar page with nothing locked stores the radar's contacts
+      storeTarget: flying && edges.includes('KeyT') && !(this.crtMode === 'radar' && this.combat.lock === null),
+      storeRadar: flying && edges.includes('KeyT') && this.crtMode === 'radar' && this.combat.lock === null,
       clearStored: flying && edges.includes('Shift+KeyT'),
+      radarSweep: flying && edges.includes('Shift+KeyR') && this.radarKey(),
       // the team and the scout answer the radio while the map is up too
       callTeam: (flying || this.mode === 'map') && edges.includes('KeyG'),
       // K: our battery on the lock, a stored target or a post's fix; on the map, on the INS cross. Shift+K: a barrage
@@ -1411,9 +1435,17 @@ export class Game {
       this.view.combat.setUnits(this.combat.units);
       this.unitsSeen = this.combat.unitsVersion;
     }
-    // a new lock, or a new TARGET prompt, brings up the target camera
     const c = this.combat;
-    if ((c.lock !== null && c.lock !== before) || (c.lock === null && c.candidate !== null && promptBefore === null)) {
+    // a sweep brings up the radar page; no radar (Easy flight chosen on the pause card), no page
+    if (input.radarSweep && c.radar.sweepAt !== null && this.crtMode !== 'radar') {
+      if (this.crtMode === 'tads') this.crtBeforeTads = null;
+      this.crtMode = 'radar';
+    }
+    if (this.crtMode === 'radar' && !this.radarOn()) this.crtMode = 'msg';
+    // a new lock, or a new TARGET prompt, brings up the target camera (a prompt not over the radar page:
+    // the sweep finds what it finds, and the page stays up to show it)
+    const prompted = c.lock === null && c.candidate !== null && promptBefore === null && this.crtMode !== 'radar';
+    if ((c.lock !== null && c.lock !== before) || prompted) {
       if (this.crtMode !== 'tads') this.crtBeforeTads = this.crtMode;
       this.crtMode = 'tads';
     }
@@ -1634,6 +1666,7 @@ export class Game {
       env: this.env,
       world: this.world,
       crtMode: this.crtMode,
+      radar: this.crtMode === 'radar' ? this.radarPicture() : undefined,
       message: this.message,
       unread: this.unread,
       messageAge: h.time - this.messageAt,
@@ -1833,6 +1866,25 @@ export class Game {
       note: c.note,
       noteAge: c.time - c.noteAt,
       destroyedAge: c.time - c.destroyedAt,
+    };
+  }
+
+  /** The radar page: the beam, and each contact where the beam found it, off the nose as it points now. */
+  private radarPicture(): RadarPicture {
+    const c = this.combat, h = this.heli, r = c.radar;
+    const e = eyePos(h);
+    const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
+    const beam = beamAngle(c);
+    const contacts = [...r.contacts.values()].map((k) => {
+      const dx = k.p[0] - e[0], dz = k.p[2] - e[2];
+      return { ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id };
+    });
+    const free = c.stored.length < MAX_STORED && contacts.some((k) => !k.slot);
+    return {
+      beam: beam === null ? null : wrapPi(beam + r.axis - h.heading),
+      contacts,
+      hint: this.hint('SHIFT+{KeyR} SWEEPS', 'HOLD UP SWEEPS', 'RADAR SWEEPS'),
+      storeHint: c.lock === null && free ? this.hint('{KeyT} STORES', 'LB STORES', 'TAP STORE') : '',
     };
   }
 

@@ -20,6 +20,7 @@ import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
 import type { MapWing } from './sectormap';
+import { CONTACT_LIFE, HALF as RADAR_HALF, RANGE as RADAR_RANGE, type ContactKind } from '../sim/radar';
 
 /** Easy flight: one of our own troops on the TADS. */
 const FRIENDLY_BLUE = '#6cb8ff';
@@ -92,7 +93,9 @@ export interface CockpitState {
   heli: Heli;
   env: Env;
   world: World;
-  crtMode: 'tads' | 'map' | 'down' | 'msg';
+  crtMode: 'tads' | 'map' | 'down' | 'msg' | 'radar';
+  /** What the radar page shows, while it is up. */
+  radar?: RadarPicture;
   message: string;
   /** Seconds since the message came in. */
   messageAge: number;
@@ -142,6 +145,29 @@ export interface CockpitState {
   damage: SystemState[];
   threats: Blip[];
   warnings: Warnings;
+}
+
+/** The radar page (radar.ts): the sweep's beam and what it found, placed off the nose as it is now. */
+export interface RadarPicture {
+  /** The beam off the nose while a sweep is under way, radians (right positive); null between sweeps. */
+  beam: number | null;
+  contacts: RadarBlip[];
+  /** Says how to sweep, while there is nothing on the page. */
+  hint: string;
+  /** Says how to store the contacts, while there are some and nothing is locked. */
+  storeHint: string;
+}
+
+export interface RadarBlip {
+  /** Metres ahead of the eye and to its right. */
+  ahead: number;
+  right: number;
+  kind: ContactKind;
+  /** Seconds since the beam found it. */
+  age: number;
+  /** Its store slot, 1 to 4, or 0. */
+  slot: number;
+  locked: boolean;
 }
 
 export interface Warnings {
@@ -462,7 +488,7 @@ function drawRadioLine(g: Gfx, s: CockpitState) {
 function drawMfd(g: Gfx, s: CockpitState) {
   const blink = Math.floor(s.clock * 2.5) % 2 === 0;
   const tx = MFD_TITLE.x + MFD_TITLE.w / 2;
-  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : 'MESSAGE';
+  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : s.crtMode === 'radar' ? 'RADAR' : 'MESSAGE';
   if (s.unread && s.crtMode !== 'msg') {
     // the prompt line lights up, as in the original
     const t = MFD_TITLE;
@@ -479,6 +505,7 @@ function drawMfd(g: Gfx, s: CockpitState) {
   const r = MFD_SCREEN;
   if (s.crtMode === 'tads') drawTadsPage(g, s);
   else if (s.crtMode === 'down') drawBelowPage(g);
+  else if (s.crtMode === 'radar') drawRadarPage(g, s);
   else if (s.crtMode === 'map') {
     const h = s.heli;
     const v = { ...r, cx: h.x, cz: h.z, scale: s.mapScale };
@@ -510,6 +537,96 @@ function drawMfd(g: Gfx, s: CockpitState) {
   }
   // scanlines over the screen
   for (let y = r.y + 1; y < r.y + r.h; y += 2) g.rect(r.x, y, r.w, 0.35, 'rgba(0,0,0,0.25)');
+}
+
+const RADAR_GRID = '#1f5a30';
+const RADAR_EDGE = '#3a9c52';
+const RADAR_BEAM = '#a8ffb8';
+const RADAR_BLIP = '#ffb040';
+const RADAR_SLOT = '#ffd060';
+
+/**
+ * Radar page: a 90 degree wedge ahead out to 8 km, apex at the foot of the screen, nose up.
+ * Range arcs every 2 km; the beam while it sweeps; each contact a symbol by kind (tracked: a
+ * filled square, wheeled: an open one, air defence: a triangle, helicopter: a bow tie), fading
+ * as it ages, with its store number beside it and brackets on the lock.
+ */
+function drawRadarPage(g: Gfx, s: CockpitState) {
+  const r = MFD_SCREEN;
+  const p = s.radar;
+  g.rect(r.x, r.y, r.w, r.h, '#031008');
+  if (!p) return;
+  const ax = r.x + r.w / 2, ay = r.y + r.h - 2;
+  // screen pixels per metre, up the screen; across it the pixels are narrower (PIXEL_ASPECT)
+  const ry = (r.h - 4) / RADAR_RANGE, rx = ry * PIXEL_ASPECT;
+  const at = (ahead: number, right: number): [number, number] => [ax + right * rx, ay - ahead * ry];
+  const arc = (range: number): [number, number][] => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= 18; i++) {
+      const a = -RADAR_HALF + (2 * RADAR_HALF * i) / 18;
+      pts.push(at(Math.cos(a) * range, Math.sin(a) * range));
+    }
+    return pts;
+  };
+  g.clip(r.x, r.y, r.w, r.h, () => {
+    for (const km of [2, 4, 6]) g.polyline(arc(km * 1000), RADAR_GRID, 0.5);
+    const edge = arc(RADAR_RANGE);
+    g.polyline([[ax, ay], edge[0], ...edge, [ax, ay]], RADAR_EDGE, 0.6);
+    if (p.beam !== null) {
+      const [bx, by] = at(Math.cos(p.beam) * RADAR_RANGE, Math.sin(p.beam) * RADAR_RANGE);
+      const [tx, ty] = at(Math.cos(p.beam - 0.08) * RADAR_RANGE, Math.sin(p.beam - 0.08) * RADAR_RANGE);
+      g.line(ax, ay, tx, ty, RADAR_EDGE, 0.6);
+      g.line(ax, ay, bx, by, RADAR_BEAM, 0.8);
+    }
+    for (const b of p.contacts) {
+      const [x, y] = at(b.ahead, b.right);
+      const cx = Math.round(x), cy = Math.round(y);
+      g.ctx.globalAlpha = Math.max(0.3, 1 - (0.7 * b.age) / CONTACT_LIFE);
+      radarSymbol(g, cx, cy, b.kind, RADAR_BLIP);
+      g.ctx.globalAlpha = 1;
+      if (b.slot) g.text(String(b.slot), cx + 3, cy - 2, RADAR_SLOT, 'small');
+      if (b.locked) {
+        // brackets round it, as on the target camera
+        for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const kx = cx + 0.5 + sx * 4, ky = cy + 0.5 + sy * 3.5;
+          g.line(kx, ky, kx - sx * 2, ky, TADS_GREEN, 0.6);
+          g.line(kx, ky, kx, ky - sy * 2, TADS_GREEN, 0.6);
+        }
+      }
+    }
+  });
+  g.text('8KM', r.x + 2, r.y + 2, RADAR_EDGE, 'small');
+  if (p.beam !== null) g.text('SWEEP', r.x + r.w - 2, r.y + 2, RADAR_BEAM, 'small', 'right');
+  else if (p.contacts.length) g.text(`${p.contacts.length} TGT`, r.x + r.w - 2, r.y + 2, RADAR_BLIP, 'small', 'right');
+  // the hints keep to the foot's corners, outside the wedge's narrow end
+  const corner = (text: string, right: boolean) => {
+    const lines = wrapText(text, 6).slice(0, 3);
+    lines.forEach((l, i) => g.text(l, right ? r.x + r.w - 2 : r.x + 2, r.y + r.h - 7 - (lines.length - 1 - i) * 6, DIGITS, 'small', right ? 'right' : 'left'));
+  };
+  if (p.beam === null && !p.contacts.length && p.hint) corner(p.hint, false);
+  else if (p.storeHint) corner(p.storeHint, true);
+}
+
+/** A radar contact's symbol, centred on (x, y), about 3 pixels across. */
+function radarSymbol(g: Gfx, x: number, y: number, kind: ContactKind, col: string) {
+  switch (kind) {
+    case 'tracked':
+      g.rect(x - 1, y - 1, 3, 3, col);
+      break;
+    case 'wheeled':
+      g.rect(x - 1, y - 1, 3, 1, col);
+      g.rect(x - 1, y + 1, 3, 1, col);
+      g.rect(x - 1, y, 1, 1, col);
+      g.rect(x + 1, y, 1, 1, col);
+      break;
+    case 'ad':
+      g.poly([[x + 0.5, y - 1.5], [x + 2.5, y + 2], [x - 1.5, y + 2]], col);
+      break;
+    case 'air':
+      g.poly([[x - 1.5, y - 1.5], [x + 0.5, y + 0.5], [x - 1.5, y + 2.5]], col);
+      g.poly([[x + 2.5, y - 1.5], [x + 0.5, y + 0.5], [x + 2.5, y + 2.5]], col);
+      break;
+  }
 }
 
 /** Downward camera page: the picture is rendered underneath; this adds the nose mark and a ring. */

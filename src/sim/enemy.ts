@@ -38,6 +38,7 @@
 // seconds while it keeps you in sight; when the battery can't, a Hind goes to look (scramble.ts). You are MASKED when no enemy within 6 km has a line of
 // sight to you (or ground clutter hides you from it).
 
+import { heardBeam } from './radar';
 import { inSearch, laidOn, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
 import { callShell, shellBurst } from './artillery';
 import { fixPost } from './postfix';
@@ -601,6 +602,14 @@ function listen(c: Combat, marks: Mark[], world: World, dt: number, realistic: b
         by.add(u.id);
         caller ??= u;
         // the bearing puts the group on the alert (a post's own report says more, so leave its group be)
+        if (!u.post) c.alerted[u.group] = Math.max(c.alerted[u.group] ?? -99, c.time + ALERT_TIME);
+      }
+    }
+    // your own radar sweep (radar.ts): what the beam passed over in sight knows where you are for a while
+    if (m.id === 0 && m.alive) {
+      for (const id of heardBeam(c)) {
+        const u = c.units[id];
+        by.add(id);
         if (!u.post) c.alerted[u.group] = Math.max(c.alerted[u.group] ?? -99, c.time + ALERT_TIME);
       }
     }
