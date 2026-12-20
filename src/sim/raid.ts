@@ -261,7 +261,7 @@ function reportGap(c: Combat): number {
 
 /** The raiders still flying the raid. */
 function raiders(r: Raid, c: Combat): Unit[] {
-  return r.ids.map((id) => c.units[id]).filter((u) => u.alive && !u.air!.falling);
+  return r.ids.map((id) => c.units[id]).filter((u) => u.alive && !u.air!.falling && !u.crippled);
 }
 
 /** HQ notes where the raiders are now (the lead, or the one left). */

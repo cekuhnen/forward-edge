@@ -136,6 +136,15 @@ export interface Missile {
   blind?: boolean;
   /** Ours: where it was fired from, for the enemy's guns to lie in wait on (react.ts). */
   from?: Vec3;
+  /** Air-to-air: the Kiowa's Stinger, not a Sidewinder (section 23). */
+  stinger?: boolean;
+  /** Air-to-air: where on the target the seeker steers, off its centre (set at launch from the seeker quality). */
+  aimOff?: Vec3;
+  /** Air-to-air: it took a flare, and flies after it, here. */
+  lure?: Vec3;
+  /** Air-to-air: the target has rolled whether it saw the launch, and if it did, when it reacts (enemy.ts). */
+  judged?: boolean;
+  reactAt?: number;
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
@@ -435,7 +444,29 @@ const HELLFIRE_KICK_OUT = 9 * DEG;
 const HELLFIRE_KICK_UP = 5 * DEG;
 const SIDEWINDER_SPEED = 800;
 const SIDEWINDER_TURN = 0.9;
-const SIDEWINDER_FUSE = 9;
+/** AIM-9L proximity fuse, metres: it bursts at its closest point to the target inside this. */
+export const SIDEWINDER_FUSE = 9;
+/** Low over the ground its motor and speed carry it this long, about 5 km (section 23). */
+const SIDEWINDER_LIFE = 8;
+/** Inside this the blast does its full damage; at the fuse's edge SIDEWINDER_EDGE of it. */
+const SIDEWINDER_FULL = 3;
+const SIDEWINDER_EDGE = 0.4;
+/** The Kiowa's Stinger: smaller and slower, about 4.5 km, and it must strike the airframe. */
+const STINGER_SPEED = 700;
+const STINGER_LIFE = 7.5;
+export const STINGER_STRIKE = 3;
+/** Its 3 kg warhead does this share of the Sidewinder's damage, plus up to STINGER_LUCK more by where it strikes. */
+const STINGER_HARM = 0.45;
+const STINGER_LUCK = 0.4;
+/** The seeker's aim point lies |gauss| x (SCATTER_BASE + SCATTER_POOR x (1 - quality)) metres off the target's centre. */
+const SCATTER_BASE = 1.5;
+const SCATTER_POOR = 9;
+/** Under this seeker quality the tone is weak, and the note says so. */
+const WEAK_TONE = 0.55;
+/** Looking down on a helicopter this low, the warm ground behind it muddies the picture. */
+const CLUTTER_LOW = 40;
+const CLUTTER_DOWN = 3 * DEG;
+const CLUTTER_COST = 0.75;
 /** Off the rail it flies straight for this long while the motor builds speed; the fins have no bite yet. */
 const SIDEWINDER_COAST = 0.35;
 /** Then the turn rate comes up with its speed, reaching the full rate after this many more seconds. */
@@ -1214,7 +1245,15 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       c.firedAt = c.time;
       const p = add(add(eye, nose.right, c.nextSide * 3), nose.up, -1.5);
       c.nextSide = -c.nextSide;
-      c.missiles.push({ kind: 'sidewinder', target: t.id, p, v: add([h.vx, h.vy, h.vz], nose.fwd, 120), life: 25, travelled: 0, trail: 0 });
+      const stinger = h.frame === 'kiowa';
+      const q = seekerQuality(t, world, eye);
+      if (q < WEAK_TONE) note(c, 'WEAK TONE');
+      const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
+      const miss = Math.abs(gauss(c.rand)) * (SCATTER_BASE + SCATTER_POOR * (1 - q));
+      c.missiles.push({
+        kind: 'sidewinder', target: t.id, p, v: add([h.vx, h.vy, h.vz], nose.fwd, 120), life: stinger ? STINGER_LIFE : SIDEWINDER_LIFE, travelled: 0, trail: 0,
+        aimOff: [off[0] * miss, off[1] * miss, off[2] * miss], ...(stinger ? { stinger } : {}), from: [...eye] as Vec3,
+      });
       c.events.push({ sound: 'sidewinder', p: eye });
       return;
     }
@@ -1609,17 +1648,20 @@ function stepMissiles(c: Combat, world: World, dt: number) {
       else blast(c, 'smoke', [...m.p] as Vec3);
       m.trail = m.kind === 'hellfire' ? HELLFIRE_SMOKE_EVERY : 0.02;
     }
-    let hit = hitUnit(c, m.p, p1);
-    // proximity fuse on the Sidewinder
-    if (!hit && m.kind === 'sidewinder' && m.target !== undefined) {
+    // an air-to-air missile goes off only by its target: the Sidewinder's proximity fuse at the
+    // closest point inside it, the Stinger when it strikes; a decoyed one goes nowhere near it
+    let hit: { u: Unit; p: Vec3; miss?: number } | null = null;
+    if (m.kind !== 'sidewinder') hit = hitUnit(c, m.p, p1);
+    else if (m.target !== undefined && !m.lure) {
       const t = c.units[m.target];
-      if (t.alive && len(sub(unitCentre(t), p1)) < SIDEWINDER_FUSE) hit = { u: t, p: p1 };
+      const near = t.alive ? closestApproach(m.p, p1, unitCentre(t)) : null;
+      if (near && near.d < (m.stinger ? STINGER_STRIKE : SIDEWINDER_FUSE)) hit = { u: t, p: near.p, miss: near.d };
     }
     // the canopy stops a round or a missile as the ground does
     const ground = solidHeight(world, p1[0], p1[2]);
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
-      explode(c, m, at, hit?.u ?? null);
+      explode(c, m, at, hit?.u ?? null, hit?.miss);
       alarmAt(c, world, at, m.from);
       laserDone(c, m);
       continue;
@@ -1636,18 +1678,39 @@ function laserDone(c: Combat, m: Missile) {
   if (m.kind === 'hellfire' && m.laser && (m.code ?? 'own') === 'own' && (c.lock === null || c.lock === m.target)) c.handoff = true;
 }
 
-/** Fire and forget: the seeker stays on the air unit it saw at launch. */
+/**
+ * How well an IR seeker sees a helicopter from where it is fired, 0.3 to 1 (section 23): best up
+ * its tail, poor head-on (the exhaust points sideways and up), worse looking down on one low over
+ * the warm ground.
+ */
+export function seekerQuality(t: Unit, world: World, from: Vec3): number {
+  const tc = unitCentre(t);
+  const to = sub(from, tc);
+  const flat = Math.hypot(to[0], to[2]);
+  // angle off its tail: 0 right behind it, PI head-on
+  const tail: Vec3 = [-Math.sin(t.heading), 0, Math.cos(t.heading)];
+  const offTail = flat > 1 ? Math.acos(Math.max(-1, Math.min(1, (to[0] * tail[0] + to[2] * tail[2]) / flat))) : 0;
+  let q = 1 - 0.6 * (offTail / Math.PI);
+  const agl = t.y - terrainHeight(world, t.x, t.z);
+  if (agl < CLUTTER_LOW && Math.atan2(to[1], flat) > CLUTTER_DOWN) q *= CLUTTER_COST;
+  return Math.max(0.3, Math.min(1, q));
+}
+
+/** Fire and forget: the seeker stays on the air unit it saw at launch, or on the flare it took instead. */
 function guideSidewinder(c: Combat, m: Missile, dt: number) {
-  const speed = Math.min(SIDEWINDER_SPEED, len(m.v) + 300 * dt);
+  const speed = Math.min(m.stinger ? STINGER_SPEED : SIDEWINDER_SPEED, len(m.v) + 300 * dt);
   let dir = norm(m.v);
   const t = m.target !== undefined ? c.units[m.target] : null;
-  if (t && t.alive) {
-    const tc = unitCentre(t);
+  // steering authority follows airspeed: none off the rail, full once it has got up to speed
+  const bite = Math.min(1, Math.max(0, ((m.age ?? 0) - SIDEWINDER_COAST) / SIDEWINDER_BITE));
+  if (m.lure) {
+    m.lure[1] -= 4 * dt;
+    dir = turnToward(dir, norm(sub(m.lure, m.p)), SIDEWINDER_TURN * bite * dt);
+  } else if (t && t.alive) {
+    const tc = add(unitCentre(t), m.aimOff ?? [0, 0, 0]);
     const tgo = len(sub(tc, m.p)) / speed;
     const a = t.air;
     const lead: Vec3 = a ? add(tc, [a.vx, a.vy, a.vz], tgo) : tc;
-    // steering authority follows airspeed: none off the rail, full once it has got up to speed
-    const bite = Math.min(1, Math.max(0, ((m.age ?? 0) - SIDEWINDER_COAST) / SIDEWINDER_BITE));
     dir = turnToward(dir, norm(sub(lead, m.p)), SIDEWINDER_TURN * bite * dt);
   }
   m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
@@ -1713,7 +1776,26 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
 }
 
-function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
+/** The point on the segment p0-p1 nearest to q, and how far it is from q. */
+function closestApproach(p0: Vec3, p1: Vec3, q: Vec3): { p: Vec3; d: number } {
+  const seg = sub(p1, p0);
+  const l2 = dot(seg, seg);
+  const t = l2 > 0 ? Math.max(0, Math.min(1, dot(sub(q, p0), seg) / l2)) : 0;
+  const p = add(p0, seg, t);
+  return { p, d: len(sub(q, p)) };
+}
+
+/**
+ * Share of an air-to-air missile's full damage at this miss distance (section 23): the Sidewinder's
+ * blast falls off from SIDEWINDER_FULL to the fuse's edge; the Stinger's strike depends on what it hits.
+ */
+export function aamHarm(miss: number, stinger: boolean, roll: number): number {
+  if (stinger) return STINGER_HARM + STINGER_LUCK * roll;
+  if (miss <= SIDEWINDER_FULL) return 1;
+  return 1 - (1 - SIDEWINDER_EDGE) * Math.min(1, (miss - SIDEWINDER_FULL) / (SIDEWINDER_FUSE - SIDEWINDER_FULL));
+}
+
+function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: number) {
   if (m.kind === 'hellfire' && m.travelled < HELLFIRE_ARM) {
     blast(c, 'dud', at);
     note(c, 'HELLFIRE DID NOT ARM');
@@ -1726,6 +1808,15 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null) {
     blast(c, 'earth', [at[0], at[1] + 1, at[2]]);
   }
   c.events.push({ sound: 'impact', p: at });
+  // air-to-air: only the target, by how close it came
+  if (m.kind === 'sidewinder') {
+    if (direct) {
+      const was = direct.hp;
+      damage(c, direct, 'sidewinder', aamHarm(miss ?? 0, !!m.stinger, c.rand()), m.by);
+      if (direct.alive && direct.hp < was && c.lock === direct.id && !m.by) note(c, 'TARGET DAMAGED');
+    }
+    return;
+  }
   const R = SPLASH[m.kind];
   for (const u of c.units) {
     if (!u.alive) continue;
@@ -1798,7 +1889,7 @@ export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops' | '
  * nose (radians, either side): 0 out of reach, 1 poor, 2 fair, 3 good. The TADS box gets
  * brighter with it, as in the original. Ranges as in PLAN.md section 5.
  */
-export function weaponAccuracy(weapon: Weapon, range: number, offNose: number, air: boolean): 0 | 1 | 2 | 3 {
+export function weaponAccuracy(weapon: Weapon, range: number, offNose: number, air: boolean, stinger = false): 0 | 1 | 2 | 3 {
   const off = Math.abs(offNose);
   const band = (good: number, max: number): 0 | 1 | 2 | 3 => (range <= good ? 3 : range <= (good + max) / 2 ? 2 : range <= max ? 1 : 0);
   switch (weapon) {
@@ -1815,7 +1906,7 @@ export function weaponAccuracy(weapon: Weapon, range: number, offNose: number, a
       return band(5000, 7000);
     case 'sidewinder':
       if (!air) return 0;
-      return range < 300 ? 1 : band(8000, 18000);
+      return range < 300 ? 1 : stinger ? band(2500, 4500) : band(3000, 5000);
   }
 }
 

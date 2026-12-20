@@ -175,6 +175,13 @@ export interface AirState {
   onScout?: boolean;
   /** Co-op: the last burst was at the other player (their mark id). */
   onMate?: number;
+  /** Flare salvos left (left out: a full load, HIND_FLARES). */
+  flares?: number;
+  /** Breaking away from a missile until this time, turning toward this heading (section 23). */
+  breakUntil?: number;
+  breakHeading?: number;
+  /** Seconds to its next puff of smoke, crippled. */
+  smoke?: number;
 }
 
 export interface Unit {
@@ -213,6 +220,8 @@ export interface Unit {
   /** Wear on a tank's sights from 30 mm hits (combat.ts wearSights), and blinded by it: it aims poorly, pulls back, and scores half until finished off. */
   sights?: number;
   blind?: boolean;
+  /** A Hind hurt to half its health (enemy.ts): it goes home trailing smoke, fights no more, and scores half until finished off. */
+  crippled?: boolean;
 }
 
 export interface UnitGroup {

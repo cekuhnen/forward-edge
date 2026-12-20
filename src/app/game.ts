@@ -425,7 +425,7 @@ export class Game {
       kills: this.kills(),
       wingKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'wing').map((u) => u.kind),
       artyKills: this.combat.units.filter((u) => !u.alive && u.enemy && u.killer === 'arty').map((u) => u.kind),
-      disabled: this.combat.units.filter((u) => u.alive && u.enemy && (u.immobile || u.blind)).map((u) => u.kind),
+      disabled: this.combat.units.filter((u) => u.alive && u.enemy && (u.immobile || u.blind || u.crippled)).map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
       quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten',
@@ -1805,7 +1805,7 @@ export class Game {
       const e = eyePos(h);
       const p = unitCentre(aim);
       const off = noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az;
-      accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air);
+      accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air, h.frame === 'kiowa');
     }
     // a small box on every spotted unit in sight (spotting.ts); easy flight shows our own in blue.
     // Any unit in sight can be clicked or tapped, spotted or not: finding it yourself counts
