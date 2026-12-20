@@ -159,6 +159,8 @@ export interface RadarPicture {
   hint: string;
   /** Says how to store the contacts, while there are some and nothing is locked. */
   storeHint: string;
+  /** Says how to pick one contact (a click, a tap, or the pad's LT and D-pad), while there are some. */
+  pickHint?: string;
 }
 
 export interface RadarBlip {
@@ -173,6 +175,8 @@ export interface RadarBlip {
   /** Its store slot, 1 to 4, or 0. */
   slot: number;
   locked: boolean;
+  /** The pad's brackets are on it (hold LT, LEFT / RIGHT): let go of LT to pick it. */
+  cursor?: boolean;
 }
 
 export interface Warnings {
@@ -597,6 +601,13 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
           g.line(kx, ky, kx, ky - sy * 2, TADS_GREEN, 0.6);
         }
       }
+      if (b.cursor) {
+        // the pad's pick: a white box round it, blinking, wider than the lock's brackets
+        if (Math.floor(s.clock * 4) % 2 === 0) {
+          const x0 = cx - 5.5, y0 = cy - 4.5, x1 = cx + 6.5, y1 = cy + 5.5;
+          g.polyline([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], '#ffffff', 0.6);
+        }
+      }
     }
   });
   g.text('8KM', r.x + 2, r.y + 2, RADAR_EDGE, 'small');
@@ -608,7 +619,8 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
     lines.forEach((l, i) => g.text(l, right ? r.x + r.w - 2 : r.x + 2, r.y + r.h - 7 - (lines.length - 1 - i) * 6, DIGITS, 'small', right ? 'right' : 'left'));
   };
   if (p.beam === null && !p.contacts.length && p.hint) corner(p.hint, false);
-  else if (p.storeHint) corner(p.storeHint, true);
+  else if (p.contacts.length && p.pickHint) corner(p.pickHint, false);
+  if (p.contacts.length && p.storeHint) corner(p.storeHint, true);
 }
 
 /** A radar contact's symbol, centred on (x, y), about 3 pixels across. */

@@ -61,3 +61,20 @@ export function radarBlipAt(blips: { id: number; ahead: number; right: number }[
   }
   return near[0].id;
 }
+
+/** Off the nose, radians (right positive): the page's left-to-right order. */
+const bearing = (b: { ahead: number; right: number }) => Math.atan2(b.right, b.ahead);
+
+/**
+ * The pad's brackets on the radar page (hold LT, LEFT / RIGHT; let go of LT to pick). With none
+ * yet they go on the lock if it is on the page, else the contact nearest the nose's line; then
+ * each press steps one contact left or right, round from the far end.
+ */
+export function stepRadarCursor(blips: { id: number; ahead: number; right: number }[], cursor: number | null, dir: 1 | -1, lock: number | null): number | null {
+  if (!blips.length) return null;
+  const order = [...blips].sort((a, b) => bearing(a) - bearing(b));
+  const i = order.findIndex((b) => b.id === cursor);
+  if (i >= 0) return order[(i + dir + order.length) % order.length].id;
+  if (order.some((b) => b.id === lock)) return lock;
+  return order.reduce((best, b) => (Math.abs(bearing(b)) < Math.abs(bearing(best)) ? b : best)).id;
+}

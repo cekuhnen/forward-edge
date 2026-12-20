@@ -192,7 +192,8 @@ describe('Input with a pad', () => {
     i.poll('flight', 0.6, [pad([BTN.LT, BTN.DOWN])]);
     i.poll('flight', 1 / 60, [pad([BTN.LT])]);
     i.poll('flight', 1 / 60, [pad()]);
-    expect(i.takePressed()).toEqual(['Slash', 'BracketLeft', 'BracketRight', 'Comma']);
+    // LT let go after the picks: the radar page's brackets pick (in flight only)
+    expect(i.takePressed()).toEqual(['Slash', 'BracketLeft', 'BracketRight', 'Comma', 'PadChordEnd']);
     // the D-pad alone looks again
     i.poll('flight', 1 / 60, [pad([BTN.LEFT])]);
     expect(i.takePressed()).toEqual(['KeyQ']);

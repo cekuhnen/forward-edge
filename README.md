@@ -80,12 +80,13 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | RT / LT | Lock target and fire / next target |
 | Hold LT, let go | Nearest target |
 | Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Theater map: a closer look at a brigade |
-| RB / LB | Next weapon / store the locked target |
+| Hold LT + D-pad left / right on the radar page | Brackets step from contact to contact, left to right, starting on the lock or the one nearest the nose. Let go of LT to pick it: locked, or stored if it is beyond the target camera's reach |
+| RB / LB | Next weapon / store the locked target (on the radar page with nothing locked: store all its contacts) |
 | A / B | Chaff / flare |
 | X | Hover hold |
 | Y | Height hold. On the ground: start engines, then engage rotor, then shut down |
 | L3 / R3 (click the sticks) | Spotter laser / scout helicopter |
-| D-pad | Look left / ahead / right; down turns the centre screen page |
+| D-pad | Look left / ahead / right; down turns the centre screen page. Hold UP: radar sweep (modern Apache, Realistic flight) |
 | Back | Sector map (the right stick moves the INS cross) |
 | Start | Pause (RB: next page; the first page shows these buttons). Hold: fast time (x2) |
 | In menus | Either stick moves a pointer, A picks, B goes back, D-pad moves |

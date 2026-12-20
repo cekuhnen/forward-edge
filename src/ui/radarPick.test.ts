@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MFD_SCREEN } from './cockpitLayout';
-import { AGAIN_TIME, onRadarScreen, radarBlipAt, radarScreenPos } from './radarPick';
+import { AGAIN_TIME, onRadarScreen, radarBlipAt, radarScreenPos, stepRadarCursor } from './radarPick';
 
 describe('picking on the radar page', () => {
   it('places the nose up, apex at the foot of the screen, 8 km at the top', () => {
@@ -35,5 +35,27 @@ describe('picking on the radar page', () => {
   it('counts only the picture, not the title line', () => {
     expect(onRadarScreen(MFD_SCREEN.x + 10, MFD_SCREEN.y + 10)).toBe(true);
     expect(onRadarScreen(MFD_SCREEN.x + 10, MFD_SCREEN.y - 4)).toBe(false);
+  });
+});
+
+describe('the pad brackets on the radar page', () => {
+  const blips = [{ id: 7, ahead: 4000, right: 1500 }, { id: 2, ahead: 5000, right: -2000 }, { id: 9, ahead: 3000, right: 100 }];
+
+  it('start on the lock if it is on the page, else nearest the nose', () => {
+    expect(stepRadarCursor(blips, null, 1, 7)).toBe(7);
+    expect(stepRadarCursor(blips, null, -1, null)).toBe(9);
+    expect(stepRadarCursor(blips, null, 1, 42)).toBe(9);
+    expect(stepRadarCursor([], null, 1, null)).toBeNull();
+  });
+
+  it('step left and right in the order on the page, round from the far end', () => {
+    expect(stepRadarCursor(blips, 9, 1, null)).toBe(7);
+    expect(stepRadarCursor(blips, 9, -1, null)).toBe(2);
+    expect(stepRadarCursor(blips, 7, 1, null)).toBe(2);
+    expect(stepRadarCursor(blips, 2, -1, null)).toBe(7);
+  });
+
+  it('start afresh when the contact under them is gone', () => {
+    expect(stepRadarCursor(blips, 55, 1, null)).toBe(9);
   });
 });

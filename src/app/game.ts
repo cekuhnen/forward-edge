@@ -68,7 +68,7 @@ import { troopChange, troopNews } from '../sim/troops';
 import { clamp, wrapPi } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type RadarPicture, type TargetMark, type Targeting } from '../ui/cockpit';
 import { beamAngle } from '../sim/radar';
-import { onRadarScreen, PICK_REACH, radarBlipAt, type PickedBlip } from '../ui/radarPick';
+import { onRadarScreen, PICK_REACH, radarBlipAt, stepRadarCursor, type PickedBlip } from '../ui/radarPick';
 import { drawHud, markBox } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
@@ -608,6 +608,15 @@ export class Game {
       // the challenge takes typed letters, so no other key works while it is open
       if (this.mode === 'challenge') {
         this.challengeKey(code, char);
+        continue;
+      }
+      // the pad on the radar page: hold LT and LEFT / RIGHT walk brackets over the contacts; LT let go picks
+      if (this.mode === 'flying' && key.direct && this.input.padActive && this.crtMode === 'radar' && (code === 'BracketLeft' || code === 'BracketRight')) {
+        this.radarCursorStep(code === 'BracketLeft' ? -1 : 1);
+        continue;
+      }
+      if (code === 'PadChordEnd') {
+        if (this.mode === 'flying') this.radarCursorPick();
         continue;
       }
       // the wingman's orders: . opens the menu on the radio, then a number
@@ -1186,6 +1195,8 @@ export class Game {
   /** A contact clicked on the radar page, for the next combat step; and the last such click. */
   private pendingRadarPick: number | null = null;
   private lastRadarPick: PickedBlip | null = null;
+  /** The pad's brackets on the radar page while LT is held (radarPick.ts stepRadarCursor). */
+  private radarCursor: number | null = null;
   /** Every unit's box on screen last frame, for clicks and taps. */
   private boxes: (TargetMark & { id: number })[] = [];
   /** The map's last pick run: pressed again within MAP_PICK_AGAIN it walks the same order on. */
@@ -1781,6 +1792,18 @@ export class Game {
     this.lastRadarPick = { x, y, at: this.clock, id };
   }
 
+  /** Hold LT, LEFT / RIGHT on the radar page: the brackets one contact over. */
+  private radarCursorStep(dir: 1 | -1) {
+    this.radarCursor = stepRadarCursor(this.radarPicture().contacts, this.radarCursor, dir, this.combat.lock);
+  }
+
+  /** LT let go: the bracketed contact is picked as a click on it would (locked, or stored past the camera's reach). */
+  private radarCursorPick() {
+    const id = this.radarCursor;
+    this.radarCursor = null;
+    if (id !== null && this.crtMode === 'radar' && this.combat.radar.contacts.has(id)) this.pendingRadarPick = id;
+  }
+
   /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */
   private boxAt(x: number, y: number): number | null {
     // in the cockpit only the window shows the world
@@ -1897,13 +1920,14 @@ export class Game {
     const beam = beamAngle(c);
     const contacts = [...r.contacts.values()].map((k) => {
       const dx = k.p[0] - e[0], dz = k.p[2] - e[2];
-      return { id: k.id, ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id };
+      return { id: k.id, ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id, cursor: this.radarCursor === k.id };
     });
     const free = c.stored.length < MAX_STORED && contacts.some((k) => !k.slot);
     return {
       beam: beam === null ? null : wrapPi(beam + r.axis - h.heading),
       contacts,
       hint: this.hint('SHIFT+{KeyR} SWEEPS', 'HOLD UP SWEEPS', 'RADAR SWEEPS'),
+      pickHint: this.hint('CLICK PICKS', 'LT < > PICKS', 'TAP PICKS'),
       storeHint: c.lock === null && free ? this.hint('{KeyT} STORES', 'LB STORES', 'TAP STORE') : '',
     };
   }

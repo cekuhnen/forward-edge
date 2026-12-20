@@ -251,6 +251,8 @@ export class Input {
         this.padHoldTime.delete(b);
         if (t === -2 && longCode) send(longCode);
         else if (t >= 0 && prev[b] && keys[b]) send(keys[b]!);
+        // the chord's modifier let go after a chord: in flight the radar page's brackets pick (game.ts)
+        else if (t === -1 && chord?.mod === b && mode === 'flight') send('PadChordEnd');
       }
     }
     for (const b of this.padHoldTime.keys()) if (!(b in long)) this.padHoldTime.delete(b);
