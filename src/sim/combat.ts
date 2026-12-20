@@ -323,6 +323,15 @@ export interface Combat {
   spot: Spotting;
   /** The mast radar's sweep and what it found (radar.ts, PLAN.md 22.4). */
   radar: Radar;
+  /** TADS tracking the lock: where it was last step and how fast it moves, for the gun's lead. */
+  lockTrack: LockTrack | null;
+}
+
+export interface LockTrack {
+  id: number;
+  p: Vec3;
+  /** Smoothed velocity, m/s. */
+  v: Vec3;
 }
 
 /** Calls for help: laser calls to the ground team or the scout, and sending the scout. */
@@ -765,6 +774,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     troops: createTroops(seed),
     spot: createSpotting(),
     radar: createRadar(),
+    lockTrack: null,
   };
   if (ground) startGround(c, ground);
   return c;
@@ -788,11 +798,12 @@ function gauss(rand: () => number): number {
  * Launch direction from p so a projectile leaving at `speed` (plus the carrier's velocity v)
  * and falling at `fall` m/s² passes through the point `at`.
  */
-function aimFrom(p: Vec3, at: Vec3, v: Vec3, speed: number, fall: number): Vec3 {
+function aimFrom(p: Vec3, at: Vec3, v: Vec3, speed: number, fall: number, tv: Vec3 = [0, 0, 0]): Vec3 {
   let t = len(sub(at, p)) / speed;
   let dir: Vec3 = norm(sub(at, p));
-  for (let i = 0; i < 3; i++) {
-    const need = sub(add(at, [0, 0.5 * fall * t * t, 0], 1), add(p, v, t));
+  for (let i = 0; i < 4; i++) {
+    // where the target will be when the round gets there (tv: its velocity), raised for the drop
+    const need = sub(add(add(at, tv, t), [0, 0.5 * fall * t * t, 0], 1), add(p, v, t));
     dir = norm(need);
     t = len(need) / speed;
   }
@@ -1005,6 +1016,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     note(c, n ? `RADAR: ${n} CONTACT${n === 1 ? '' : 'S'}` : 'RADAR: NO CONTACTS');
   }
   stepSpotting(c, h, input.look, !!input.realistic, dt);
+  trackLock(c, dt);
 
   const optics = c.damage.systems[SYS.optics];
   // damaged nose optics lose the lock now and then; destroyed ones lose it for good
@@ -1455,6 +1467,40 @@ export function hellfireStatus(c: Combat): HellfireStatus | null {
   };
 }
 
+/** Seconds over which TADS settles on a new rate as the lock moves (smooths jumps, e.g. co-op updates). */
+const TRACK_SETTLE = 0.25;
+/** Faster than this is a jump (a co-op correction), not movement, m/s. */
+const TRACK_MAX = 150;
+
+/**
+ * TADS tracks the lock as the real fire control does: its rate of movement, measured step by
+ * step and smoothed, from which the gun computes the lead. Ground vehicles and helicopters alike.
+ */
+function trackLock(c: Combat, dt: number) {
+  const u = c.lock !== null ? c.units[c.lock] : null;
+  if (!u || !u.alive || dt <= 0) {
+    c.lockTrack = null;
+    return;
+  }
+  const p = unitCentre(u);
+  const t = c.lockTrack;
+  if (!t || t.id !== u.id) {
+    // a new lock: a helicopter's own velocity to start from, a vehicle from rest
+    c.lockTrack = { id: u.id, p, v: u.air ? [u.air.vx, u.air.vy, u.air.vz] : [0, 0, 0] };
+    return;
+  }
+  const raw = sub(p, t.p).map((d) => d / dt) as Vec3;
+  t.p = p;
+  if (len(raw) > TRACK_MAX) return;
+  const k = Math.min(1, dt / TRACK_SETTLE);
+  t.v = [t.v[0] + (raw[0] - t.v[0]) * k, t.v[1] + (raw[1] - t.v[1]) * k, t.v[2] + (raw[2] - t.v[2]) * k];
+}
+
+/** The lock's tracked velocity (none for anything else). */
+export function lockVelocity(c: Combat, id: number): Vec3 {
+  return c.lockTrack?.id === id ? c.lockTrack.v : [0, 0, 0];
+}
+
 /** Angular spread of the burst at a given range; off-axis turret angles add to it (0..1 of the traverse). */
 export function gunSigma(range: number, offAxis = 0): number {
   const r = Math.min(1.5, Math.max(0, range / GUN_SIGMA_RANGE));
@@ -1474,7 +1520,8 @@ function spawnRound(c: Combat, h: Heli, world: World, look: -1 | 0 | 1) {
     const d = sub(tc, origin);
     const a = viewAngles(nose, d);
     if (Math.abs(a.h) <= GUN_AZIMUTH) {
-      dir = aimFrom(origin, tc, [h.vx, h.vy, h.vz], ROUND_SPEED, G);
+      // the fire control leads a moving target by its tracked velocity
+      dir = aimFrom(origin, tc, [h.vx, h.vy, h.vz], ROUND_SPEED, G, lockVelocity(c, target.id));
       sigma = gunSigma(len(d), Math.abs(a.h) / GUN_AZIMUTH);
     }
   } else if (look === 0) {

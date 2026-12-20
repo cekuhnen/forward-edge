@@ -271,6 +271,76 @@ describe('TADS', () => {
   });
 });
 
+/** A Hip 700 m out and 100 m up, crossing left to right at `speed` m/s (a Hip flies its own way, so the test moves it). */
+function crossing(speed: number) {
+  const world = flatWorld();
+  const { c, h } = setup(world, [['hip', -150, -700]]);
+  const u = c.units[0];
+  u.y = 100;
+  u.air = { vx: speed, vy: 0, vz: 0, mode: 'lift', modeTime: 0, gunCool: 0, falling: false };
+  aimAt(h, u);
+  const step = (input: Partial<CombatInput> = {}) => {
+    if (u.alive) u.x += speed * DT;
+    stepCombat(c, h, world, { ...idle(), ...input }, DT);
+  };
+  step();
+  step({ firePressed: true, fireHeld: true }); // lock
+  step();
+  return { c, u, step };
+}
+
+describe('the gun leads a moving target', () => {
+  it('TADS tracks the lock\'s speed and the gun brings down a Hip crossing at 60 m/s', () => {
+    const { c, u, step } = crossing(60);
+    expect(c.lock).toBe(0);
+    for (let i = 0; i < 30; i++) step();
+    expect(c.lockTrack?.v[0]).toBeCloseTo(60, 0);
+    for (let burst = 0; burst < 3 && u.alive; burst++) {
+      step({ firePressed: true, fireHeld: true });
+      for (let t = 0; t < 2.2; t += DT) step();
+    }
+    expect(u.alive).toBe(false);
+  });
+
+  it('aimed only where it is, the same bursts all pass behind it', () => {
+    const { c, u, step } = crossing(60);
+    // a fire control that sees no movement: the old gun
+    u.air!.vx = 0;
+    const blind = (input: Partial<CombatInput> = {}) => {
+      c.lockTrack = null;
+      step(input);
+    };
+    for (let i = 0; i < 30; i++) blind();
+    for (let burst = 0; burst < 3; burst++) {
+      blind({ firePressed: true, fireHeld: true });
+      for (let t = 0; t < 2.2; t += DT) blind();
+    }
+    expect(u.alive).toBe(true);
+    expect(u.hp).toBe(UNIT_TYPES.hip.hp);
+  });
+
+  it('leads a truck driving across too', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', -60, -600]]);
+    const u = c.units[0];
+    aimAt(h, u);
+    const step = (input: Partial<CombatInput> = {}) => {
+      if (u.alive) u.x += 15 * DT;
+      stepCombat(c, h, world, { ...idle(), ...input }, DT);
+    };
+    step();
+    step({ firePressed: true, fireHeld: true });
+    // a vehicle starts from rest and the rate settles in about a second
+    for (let i = 0; i < 90; i++) step();
+    expect(c.lockTrack?.v[0]).toBeCloseTo(15, 0);
+    for (let burst = 0; burst < 4 && u.alive; burst++) {
+      step({ firePressed: true, fireHeld: true });
+      for (let t = 0; t < 1.2; t += DT) step();
+    }
+    expect(u.alive).toBe(false);
+  });
+});
+
 describe('weapons', () => {
   it('cannon destroys a truck at 600 m', () => {
     const world = flatWorld();
