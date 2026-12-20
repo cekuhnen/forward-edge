@@ -61,6 +61,7 @@ import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, gauss, KT } from './math';
 import { mortarBurst } from './mortars';
+import { clearPath } from './lowfly';
 import { gridRef, inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
@@ -187,13 +188,12 @@ const MISSILE_LIFE = 16;
 const HIND_SPEED = 72;
 const HIND_TURN = 0.3;
 /**
- * Over the hills: it climbs at most this fast, looks this far along its way every this many
- * metres, slows to no less than this for a slope it can't climb at speed, and never comes lower
- * than HIND_FLOOR over the ground whatever happens.
+ * Over the hills: it climbs at most this fast, looks this far along its way, slows to no less
+ * than this for a slope it can't climb at speed, and never comes lower than HIND_FLOOR over the
+ * ground whatever happens.
  */
 const HIND_CLIMB = 20;
 const HIND_LOOK = 400;
-const HIND_LOOK_STEP = 40;
 const HIND_SLOW = 8;
 const HIND_FLOOR = 3;
 const HIND_SIGHT = 5000;
@@ -1104,16 +1104,8 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
  * the speed that still lets it climb over each rise in time: slower toward a steep hill.
  */
 function hindPath(world: World, u: Unit, speed: number, agl: number, reach: number): { wantY: number; speed: number } {
-  const sx = Math.sin(u.heading), sz = -Math.cos(u.heading);
-  let top = terrainHeight(world, u.x, u.z);
-  let v = speed;
-  for (let d = HIND_LOOK_STEP; d <= reach; d += HIND_LOOK_STEP) {
-    const g = terrainHeight(world, u.x + sx * d, u.z + sz * d);
-    top = Math.max(top, g);
-    const rise = g + agl - u.y;
-    if (rise > 0) v = Math.min(v, Math.max(HIND_SLOW, (d * HIND_CLIMB) / rise));
-  }
-  return { wantY: top + agl, speed: Math.min(speed, v) };
+  const p = clearPath(world, u.x, u.z, u.y, u.heading, agl, reach, HIND_CLIMB, HIND_SLOW);
+  return { wantY: p.wantY, speed: Math.min(speed, p.maxSpeed) };
 }
 
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {

@@ -19,6 +19,7 @@
 import type { Combat } from './combat';
 import { clearHeight, GUN_DUST_LIFE, gunAnySide, gunBites, gunHit, lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import type { Heli } from './flight';
+import { clearPath } from './lowfly';
 import { HALF, solidHeight, terrainHeight, type World } from './terrain';
 import { threatOf, unitName, type Unit } from './units';
 import { add, len, norm, sub, type Vec3 } from './vec';
@@ -61,6 +62,10 @@ export const WING_CALLSIGN = 'WOLF 2';
 const SPEED = 70;
 const TURN = 0.9; // rad/s
 const CRUISE_AGL = 25;
+/** Over the hills: it climbs at most this fast, looks this far ahead, and slows to no less than this for a slope. */
+const CLIMB = 15;
+const LOOK = 400;
+const SLOW_CLIMB = 6;
 const HOVER_AGL = 5;
 /** FOLLOW: where it holds, from you: a little behind, and out to the right (in sight from the right window). */
 const BEHIND = 120;
@@ -177,9 +182,13 @@ function cover(c: Combat, w: Wingman, world: World): [number, number] {
 function fly(w: Wingman, world: World, to: [number, number], speed: number, agl: number, dt: number): number {
   const dx = to[0] - w.x, dz = to[1] - w.z;
   const d = Math.hypot(dx, dz);
+  // over the hills and trees ahead, slower toward a steep one
+  const path = clearPath(world, w.x, w.z, w.y, w.heading, agl, w.speed > 10 ? LOOK : 0, CLIMB, SLOW_CLIMB, solidHeight);
   // slow down on the way in, so it settles on the point instead of circling it
   const want = Math.min(speed, d * 0.6);
   w.speed += Math.max(-10 * dt, Math.min(6 * dt, want - w.speed));
+  // a hill coming up: it flares harder
+  if (w.speed > path.maxSpeed) w.speed = Math.max(path.maxSpeed, w.speed - 25 * dt);
   if (d > 8) {
     let diff = Math.atan2(dx, -dz) - w.heading;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -191,11 +200,7 @@ function fly(w: Wingman, world: World, to: [number, number], speed: number, agl:
     w.x += Math.sin(w.heading) * w.speed * along * dt;
     w.z -= Math.cos(w.heading) * w.speed * along * dt;
   }
-  // over the hills and trees ahead
-  const ax = w.x + Math.sin(w.heading) * 200, az = w.z - Math.cos(w.heading) * 200;
-  const floor = Math.max(solidHeight(world, w.x, w.z), w.speed > 10 ? solidHeight(world, ax, az) : -Infinity);
-  const wantY = floor + agl;
-  w.y += Math.max(-8 * dt, Math.min(12 * dt, wantY - w.y));
+  w.y += Math.max(-8 * dt, Math.min(CLIMB * dt, path.wantY - w.y));
   w.y = Math.max(w.y, terrainHeight(world, w.x, w.z));
   return d;
 }

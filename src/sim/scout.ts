@@ -17,6 +17,7 @@
 import type { Combat } from './combat';
 import { lineOfSight, MAX_STORED, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import type { Heli } from './flight';
+import { clearPath } from './lowfly';
 import { gridRef, solidHeight, terrainHeight, HALF, type World } from './terrain';
 import type { Unit } from './units';
 import { loseTeam, say, sees, type Team } from './team';
@@ -49,6 +50,10 @@ export interface Scout {
 export const SCOUT_SPEED = 40;
 const EVADE_SPEED = 48;
 const CRUISE_AGL = 20;
+/** Over the hills: it climbs at most this fast, looks this far ahead, and slows to no less than this for a slope. */
+const CLIMB = 15;
+const LOOK = 300;
+const SLOW_CLIMB = 6;
 /** On station it hovers this low behind the crest; the sight is a few metres higher. */
 const HOVER_AGL = 3;
 const MAST = 3;
@@ -212,17 +217,15 @@ export function hindBurst(c: Combat) {
 function fly(s: Scout, world: World, to: [number, number], speed: number, agl: number, dt: number): number {
   const dx = to[0] - s.x, dz = to[1] - s.z;
   const d = Math.hypot(dx, dz);
-  const step = Math.min(d, speed * dt);
+  if (d > 1) s.heading = Math.atan2(dx, -dz);
+  // over the hills and trees ahead, slower toward a steep one, settling down to the hover at the end
+  const path = clearPath(world, s.x, s.z, s.y, s.heading, agl, d > 150 ? LOOK : 0, CLIMB, SLOW_CLIMB, solidHeight);
+  const step = Math.min(d, Math.min(speed, path.maxSpeed) * dt);
   if (d > 1) {
-    s.heading = Math.atan2(dx, -dz);
     s.x += (dx / d) * step;
     s.z += (dz / d) * step;
   }
-  // over the hills and trees ahead, settling down to the hover at the end
-  const ax = s.x + Math.sin(s.heading) * 150, az = s.z - Math.cos(s.heading) * 150;
-  const floor = Math.max(solidHeight(world, s.x, s.z), d > 150 ? solidHeight(world, ax, az) : -Infinity);
-  const want = floor + agl;
-  s.y += Math.max(-8 * dt, Math.min(12 * dt, want - s.y));
+  s.y += Math.max(-8 * dt, Math.min(CLIMB * dt, path.wantY - s.y));
   s.y = Math.max(s.y, terrainHeight(world, s.x, s.z));
   return d;
 }

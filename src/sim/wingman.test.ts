@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, type Combat, type CombatInput, stepCombat } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, createHeli, type Heli } from './flight';
-import { generateWorld, type World } from './terrain';
+import { generateWorld, makeHill, solidHeight, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { createWingman, orderWing, stepWingman, WING_BURST, wingSpot, hurtWing } from './wingman';
 import { FRIENDLY_PENALTY, HELP_COST, helpCost, DISABLED_SHARE, scoreMission, TARGET_VALUE, UNSEEN_BONUS } from './scoring';
@@ -40,6 +40,26 @@ function run(c: Combat, h: Heli, world: World, seconds: number) {
 }
 
 describe('wingman', () => {
+  it('climbs over a steep hill on its way to you, never into it', () => {
+    const world = flatWorld();
+    // a 250 m ridge with steep sides square across its way
+    const hill = makeHill(0, 2000, 250, 350, 4, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = 0; iz <= 8; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    expect(terrainHeight(world, 0, 2000)).toBeGreaterThan(200);
+    const { c, h } = setup(world, []);
+    const w = c.wing!;
+    Object.assign(w, { mode: 'fly', x: 60, z: 4000, y: 25, heading: 0, speed: 70 });
+    let lowest = Infinity;
+    for (let t = 0; t < 120; t += DT) {
+      stepWingman(c, w, h, world, DT);
+      if (w.z > 300) lowest = Math.min(lowest, w.y - solidHeight(world, w.x, w.z));
+    }
+    const [sx, sz] = wingSpot(h);
+    expect(Math.hypot(w.x - sx, w.z - sz)).toBeLessThan(40); // over it and with you
+    expect(lowest).toBeGreaterThan(5);
+  });
+
   it('waits on the pad until you lift, then takes its place off your wing', () => {
     const world = flatWorld();
     const h0 = createHeli(0, 0, 0, 0);

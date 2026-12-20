@@ -6,7 +6,7 @@ import { createTeam, teamSpot, TEAM_WINDOW } from './team';
 import { eta, HIND_SEES_SCOUT } from './scout';
 import { createWingman } from './wingman';
 import { rng } from './math';
-import { generateWorld, type World } from './terrain';
+import { generateWorld, makeHill, solidHeight, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 
 const DT = 1 / 60;
@@ -80,6 +80,25 @@ describe('scout helicopter', () => {
     step(c, h, world, { callTeam: true });
     expect(c.alert).toBe('KIOWA 2: ON THE PAD. {KeyJ} TO SEND ME FORWARD');
     expect(c.team!.state).toBe('ready');
+  });
+
+  it('climbs over a steep hill on its way to the station, never into it', () => {
+    const { c, h, world } = setup();
+    // a 200 m ridge with steep sides between the pad and the objective
+    const hill = makeHill(0, -700, 200, 300, 4, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 1; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    expect(terrainHeight(world, 0, -700)).toBeGreaterThan(150);
+    step(c, h, world, { sendScout: true });
+    const s = c.team!.scout!;
+    s.dest = [0, -1600]; // past the ridge
+    let lowest = Infinity;
+    for (let t = 0; t < 150 && s.mode !== 'station'; t += DT) {
+      step(c, h, world, {});
+      if (s.z < 300) lowest = Math.min(lowest, s.y - solidHeight(world, s.x, s.z));
+    }
+    expect(s.mode).toBe('station');
+    expect(lowest).toBeGreaterThan(4);
   });
 
   it('J: flies to a station on your side of the objective and stores what it sees', () => {
