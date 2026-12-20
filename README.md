@@ -170,6 +170,23 @@ Your gunner calls kills, Hinds that have seen you (by clock bearing), bingo fuel
 
 Each pilot has a front line in each region: a red dashed line across the map, with our bases south of it and the enemy north. Both objectives push it 2 km north, one objective 1 km, and a mission with neither lets it slip 1 km south. Forward bases the line falls back past are overrun: no landing or rearming there until you take the ground back. Push the line 8 km north and the region is won: an Air Medal, and a new offensive starts from the start line. Training ignores the front.
 
+## Bridges
+
+On RUGGED terrain every road over a river crosses on a concrete bridge. With the war on (**WAR (W)** on the assignment page, ZONES), a bridge is a choice with a price, because a bridge that is down is down for both sides. No supply crosses that river there, and attacks across it go in at half strength: theirs, and ours too.
+
+**Dropping one.** Two Hellfire hits drop a span; rockets take about a dozen; the gun does nothing to concrete. A bridge can't be locked: with Hellfires selected and nothing locked or stored, **Space** fires at the span under the crosshair, out to 7 km. Whatever stands on the span goes down with it. A pontoon sinks to one Hellfire or four rockets.
+
+**Between missions.** Falling back, the enemy blows the bridges behind it. Either side can lay a pontoon across a cut river (one lane, half the supply), and whoever holds both banks rebuilds a fallen span in 6 turns.
+
+**The missions:**
+
+- **DROP THE BRIDGE.** On the war map, in place of breaking up their attack, when it would cross by the last bridge on that river and going in at half would blunt it. The card says what dropping it costs us as well. At a 1st-line crossing, a pair of ZSUs guards it from their bank.
+- **TAKE THE BRIDGE INTACT.** Our attack goes over the last bridge on its river, and the column has to reach the far bank. Enemy sappers wait at the far end. When the column comes within 2 km they may wire the bridge: kill both of their trucks within 45 seconds (or before), or it goes up in front of our tanks.
+- **SAPPERS AT THE BRIDGE.** Flash traffic: a BTR and two engineer trucks drive to the bridge our next attack needs. Stop both trucks before the charges go off.
+- **HOLD IT.** Flash traffic: the Hind raid can go for that bridge instead of a forward base. Meet the two Hinds on their way in; over the bridge, they drop a span in about 3 minutes.
+
+**Traffic.** Convoys, supply trucks and columns stop short of a bridge that is down and bunch up there: an easy target. The enemy turns back after 2 minutes; our own columns hold at the river. Where there is a pontoon, they cross on it.
+
 ## Replay
 
 After a mission, press **M** on the debriefing (or click MAP) to see where you flew. The track is coloured by height: cyan low, yellow medium, red high, so you can see where you were exposed. Markers show where you were spotted, fired, were hit, made kills and landed. **Space** plays it back at 60x speed, the arrow keys step from one moment to the next, and **Esc** goes back.
