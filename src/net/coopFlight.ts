@@ -10,13 +10,14 @@
 // No three.js, no DOM, no network library: the Link is handed in, so tests run two of these
 // against each other in memory.
 
-import { damage, killUnit, pinUnit, wearSights, type Blast, type BlastKind, type Combat, type CombatEvent, type CombatSound, type Missile } from '../sim/combat';
+import { damage, killUnit, pinUnit, spanFalls, wearSights, type Blast, type BlastKind, type Combat, type CombatEvent, type CombatSound, type Missile } from '../sim/combat';
 import { newMate, type EnemyFire, type Mate, type MateHit, type MateLaunch } from '../sim/coop';
 import { enemyFire } from '../sim/enemy';
 import type { Heli } from '../sim/flight';
 import { SYS } from '../sim/damage';
 import { alarmGroup } from '../sim/react';
 import type { World } from '../sim/terrain';
+import { dropSpan, wearSpans, type SpanDrop, type SpanHit } from '../sim/bridges';
 import { unitName, type AirState, type Unit } from '../sim/units';
 
 /** Seconds between your helicopter's reports, and the host's unit snapshots. */
@@ -46,7 +47,7 @@ export type Gone = 'landed' | 'down' | 'left';
 export type FlightMsg =
   | { t: 'heli'; s: number[]; jam: number; chaff: number; fired: number; aft: number; kiowa?: 1; laser?: number }
   | { t: 'units'; u: number[]; see: number[]; smoke: number[]; gun?: number[]; shot?: number[] }
-  | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[]; launches?: MateLaunch[] }
+  | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[]; launches?: MateLaunch[]; spanHits?: SpanHit[]; spanDrops?: SpanDrop[] }
   | { t: 'gone'; why: Gone; seed: number }
   /** One pause for both: either player pauses the flight, and either continues it. */
   | { t: 'pause'; on: boolean }
@@ -128,6 +129,8 @@ export class CoopFlight {
           killUnit(this.c, u, ground ? 'troops' : 'mate');
           if (!ground) this.killCall(u);
         }
+        // bridge spans the host has seen fall, ours or theirs (PLAN.md 24.2)
+        for (const d of m.spanDrops ?? []) if (dropSpan(this.world, d.bridge, d.span)) spanFalls(this.c, this.world, d);
       } else {
         // the guest's missiles at a Hind: it may see them coming (enemy.ts defend)
         for (const l of m.launches ?? []) co.aams.push({ ...l, at: this.c.time });
@@ -141,6 +144,8 @@ export class CoopFlight {
           if (u.enemy) alarmGroup(this.c, this.world, u.group, [u.x, u.y, u.z]);
           if (!u.alive) this.killCall(u);
         }
+        // the guest's warheads on a bridge: the host's spans are the ones that fall
+        for (const d of wearSpans(this.world, m.spanHits ?? [])) spanFalls(this.c, this.world, d, 'mate');
       }
     } else if (m.t === 'gone' && m.seed === this.seed) this.end(m.why);
     else if (m.t === 'fx') this.takeFx(m);
@@ -272,7 +277,9 @@ export class CoopFlight {
     if (co.hits.length) shots.hits = co.hits.splice(0);
     if (co.launches.length) shots.launches = co.launches.splice(0);
     if (co.deaths.length) shots.deaths = co.deaths.splice(0);
-    if (shots.fire || shots.hits || shots.deaths || shots.launches) this.send(shots);
+    if (co.spanHits.length) shots.spanHits = co.spanHits.splice(0);
+    if (co.spanDrops.length) shots.spanDrops = co.spanDrops.splice(0);
+    if (shots.fire || shots.hits || shots.deaths || shots.launches || shots.spanHits || shots.spanDrops) this.send(shots);
   }
 
   /** Your flight is over: tell the other side, which fights on alone. */

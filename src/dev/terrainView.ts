@@ -70,6 +70,8 @@ function spots(): Spot[] {
   const home = world.home;
   const cross = crossing(world);
   const br = (world.bridges ?? []).find((b) => Math.abs(b.x) < 12000 && Math.abs(b.z) < 12000);
+  // ?drop=0,1: those spans of that bridge are down (PLAN.md 24.2)
+  if (br && q.has('drop')) br.fallen = q.get('drop')!.split(',').map(Number);
   // which way the river runs there, as a unit vector
   const ul = Math.hypot(next[0] - mid[0], next[1] - mid[1]) || 1, ux = (next[0] - mid[0]) / ul, uz = (next[1] - mid[1]) / ul;
   return [
@@ -87,6 +89,8 @@ function spots(): Spot[] {
     ...(cross ? [{ x: cross[0] - 110, z: cross[1] + 100, agl: 30, heading: bearing(cross[0] - 110, cross[1] + 100, cross[0], cross[1]), pitch: -0.18 }] : []),
     // RUGGED: low by a bridge, 60 m off to its side and a little along it
     ...(br ? [{ x: br.x + br.uz * 60 + br.ux * 12, z: br.z - br.ux * 60 + br.uz * 12, agl: 4, heading: bearing(br.x + br.uz * 60 + br.ux * 12, br.z - br.ux * 60 + br.uz * 12, br.x, br.z), pitch: 0 }] : []),
+    // RUGGED: the same bridge from above and to one side, close in (a span down shows best here)
+    ...(br ? [{ x: br.x + br.uz * 38 - br.ux * 30, z: br.z - br.ux * 38 - br.uz * 30, agl: 26, heading: bearing(br.x + br.uz * 38 - br.ux * 30, br.z - br.ux * 38 - br.uz * 30, br.x, br.z), pitch: -0.42 }] : []),
   ];
 }
 

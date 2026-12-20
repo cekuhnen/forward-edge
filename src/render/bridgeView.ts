@@ -1,21 +1,24 @@
 // RUGGED road bridges over the rivers (terrain.ts Bridge): a concrete deck from bank top to bank
 // top with low parapets, a pier in the river for a wide one, and abutments that hide the banks
 // under the deck. The deck's top is the road's colour: it is the road there (the road laid on the
-// ground is drawn under it).
+// ground is drawn under it). A span down (PLAN.md 24.2, sim/bridges.ts) leaves a gap in the deck
+// and its slab lies in the river below, one end on the bottom, the other still on its pier.
 
 import * as THREE from 'three';
 import { PAL } from './palette';
 import { flirAware } from './tiles';
-import type { Bridge, World } from '../sim/terrain';
+import { spanBounds, spanCount, type Bridge, type World } from '../sim/terrain';
 
 /** The deck slab's depth under its top, metres. */
 const DECK_DEPTH = 1.1;
 /** Parapets: height over the deck and thickness, metres. */
 const PARAPET_H = 0.9;
 const PARAPET_T = 0.4;
-/** About this many metres of water per span between piers; a pier is this thick along the road. */
-const SPAN = 12;
+/** A pier's thickness along the road, metres. */
 const PIER_T = 1.4;
+/** A fallen slab: its low end this far under the water, its high end this far under where the deck was, metres. */
+const SLAB_SUNK = 0.7;
+const SLAB_HANG = 1.6;
 /** On the infrared picture: the concrete's green, as a share of what its colour would give. */
 const FLIR_COOL = 0.7;
 /** How far below the water the piers and abutments reach (out of sight), metres. */
@@ -28,21 +31,43 @@ const SHADE_END = 0.62;
 const SHADE_UNDER = 0.45;
 const PIER = new THREE.Color('#99948a');
 
-/** All the bridges in one mesh: there are only a handful. */
-export function addBridges(scene: THREE.Scene, world: World) {
-  const list = world.bridges ?? [];
-  if (!list.length) return;
-  const pos: number[] = [], col: number[] = [];
-  const road = new THREE.Color(PAL.road);
-  for (const b of list) bridge(b, pos, col, road);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  // flat faces: each triangle its own normal
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, flirAware(bridgeMaterial()));
-  scene.add(mesh);
+/** All the bridges in one mesh (there are only a handful), built again when a span falls. */
+export class BridgeView {
+  private mesh: THREE.Mesh | null = null;
+  /** The spans down when the mesh was built. */
+  private down = '';
+
+  constructor(
+    private scene: THREE.Scene,
+    private world: World,
+  ) {
+    this.update();
+  }
+
+  /** Each frame: rebuilt only when the spans down have changed. */
+  update() {
+    const list = this.world.bridges ?? [];
+    if (!list.length) return;
+    const down = list.map((b) => (b.fallen ?? []).join(',')).join('|');
+    if (this.mesh && down === this.down) return;
+    this.down = down;
+    const pos: number[] = [], col: number[] = [];
+    const road = new THREE.Color(PAL.road);
+    for (const b of list) bridge(b, pos, col, road);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    // flat faces: each triangle its own normal
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    if (this.mesh) {
+      this.mesh.geometry.dispose();
+      this.mesh.geometry = g;
+    } else {
+      this.mesh = new THREE.Mesh(g, flirAware(bridgeMaterial()));
+      this.scene.add(this.mesh);
+    }
+  }
 }
 
 /**
@@ -82,14 +107,39 @@ function bridge(b: Bridge, pos: number[], col: number[], road: THREE.Color) {
     quad(3, 7, 4, 0, colour, SHADE_END);
   };
   const h = b.half, s = b.side;
-  const top: [number, number] = [deck(-h), deck(h)];
-  const under: [number, number] = [top[0] - DECK_DEPTH, top[1] - DECK_DEPTH];
-  // the deck, its top the road
-  block(-h, h, -s, s, under, top, CONCRETE, road);
-  // parapets along both sides
-  const rail: [number, number] = [top[0] + PARAPET_H, top[1] + PARAPET_H];
-  block(-h, h, s - PARAPET_T, s, top, rail, CONCRETE);
-  block(-h, h, -s, -s + PARAPET_T, top, rail, CONCRETE);
+  // the deck in the stretches still standing, between the spans down
+  const fallen = (b.fallen ?? []).map((k) => spanBounds(b, k)).sort((p, q) => p[0] - q[0]);
+  const stretches: [number, number][] = [];
+  let from = -h;
+  for (const [u0, u1] of fallen) {
+    if (u0 > from) stretches.push([from, u0]);
+    from = u1;
+  }
+  if (from < h) stretches.push([from, h]);
+  for (const [u0, u1] of stretches) {
+    const top: [number, number] = [deck(u0), deck(u1)];
+    const under: [number, number] = [top[0] - DECK_DEPTH, top[1] - DECK_DEPTH];
+    // the deck, its top the road
+    block(u0, u1, -s, s, under, top, CONCRETE, road);
+    // parapets along both sides
+    const rail: [number, number] = [top[0] + PARAPET_H, top[1] + PARAPET_H];
+    block(u0, u1, s - PARAPET_T, s, top, rail, CONCRETE);
+    block(u0, u1, -s, -s + PARAPET_T, top, rail, CONCRETE);
+  }
+  // a fallen span's slab: broken off at both ends, one end on the river's bottom, the other
+  // still hanging from its pier or abutment (the end nearer the bank, so it leans out from it)
+  for (const k of b.fallen ?? []) {
+    const [u0, u1] = spanBounds(b, k);
+    const a = u0 + 0.5, c = u1 - 0.5;
+    const lowAtStart = (u0 + u1) / 2 >= 0;
+    const sunk = b.water - SLAB_SUNK;
+    const top: [number, number] = lowAtStart ? [sunk, deck(c) - SLAB_HANG] : [deck(a) - SLAB_HANG, sunk];
+    const under: [number, number] = [top[0] - DECK_DEPTH, top[1] - DECK_DEPTH];
+    const wet = road.clone().multiplyScalar(0.8);
+    block(a, c, -s + 0.3, s - 0.3, under, top, CONCRETE, wet);
+    const rail: [number, number] = [top[0] + PARAPET_H, top[1] + PARAPET_H];
+    block(a, c, s - 0.3 - PARAPET_T, s - 0.3, top, rail, CONCRETE);
+  }
   // abutments: from the water's edge back into each bank, under the deck
   const foot = b.water - FOOTING;
   const inset = s - 0.6;
@@ -99,9 +149,8 @@ function bridge(b: Bridge, pos: number[], col: number[], road: THREE.Color) {
     block(a, c, -inset, inset, [foot, foot], [deck(a) - DECK_DEPTH, deck(c) - DECK_DEPTH], PIER);
   }
   // piers in the water, evenly between the abutments
-  const spans = Math.max(1, Math.round((2 * b.wet) / SPAN));
-  for (let k = 1; k < spans; k++) {
-    const u = -b.wet + (2 * b.wet * k) / spans;
+  for (let k = 1; k < spanCount(b); k++) {
+    const u = spanBounds(b, k)[0];
     const u0 = u - PIER_T / 2, u1 = u + PIER_T / 2;
     block(u0, u1, -inset, inset, [foot, foot], [deck(u0) - DECK_DEPTH, deck(u1) - DECK_DEPTH], PIER);
   }

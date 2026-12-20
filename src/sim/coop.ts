@@ -15,6 +15,7 @@ import type { Blast, CombatEvent, CombatSound, Missile, Round, Shell } from './c
 import type { FrameId } from './airframe';
 import type { Seeker } from './units';
 import type { Vec3 } from './vec';
+import type { SpanDrop, SpanHit } from './bridges';
 
 /** What the enemy needs to know of a helicopter to see it and aim at it. */
 export interface Body {
@@ -112,6 +113,10 @@ export interface Coop {
   aams: MateAam[];
   /** Host: units that died this step, to send to the guest. */
   deaths: number[];
+  /** Guest: our warheads' wear on bridge spans, to send to the host (bridges.ts). */
+  spanHits: SpanHit[];
+  /** Host: spans that fell, to send to the guest. */
+  spanDrops: SpanDrop[];
   /** What the other computer is showing: its pilot's weapons and the enemy fire at them. */
   ghosts: Ghosts;
   /** Our weapon sounds this frame, for the other player to hear. */
@@ -144,7 +149,7 @@ export function emptyGhosts(): Ghosts {
 }
 
 export function createCoop(role: 'host' | 'guest'): Coop {
-  return { role, mates: [], fire: [], hits: [], launches: [], launchNo: 0, aams: [], deaths: [], ghosts: emptyGhosts(), heard: [], guns: new Map(), gunShotAt: new Map() };
+  return { role, mates: [], fire: [], hits: [], launches: [], launchNo: 0, aams: [], deaths: [], spanHits: [], spanDrops: [], ghosts: emptyGhosts(), heard: [], guns: new Map(), gunShotAt: new Map() };
 }
 
 export function newMate(name: string, units: number): Mate {

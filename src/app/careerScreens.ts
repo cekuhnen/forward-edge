@@ -24,7 +24,8 @@ import { ReplayScreen } from './replay';
 import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, MAX_STRENGTH, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
-import { applyWar, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
+import { applyWar, bridgeStates, droppedNews, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
+import { bridgesAfter, droppedIn } from '../sim/bridges';
 import { markFlanks, theaterTurn, type NeighbourChange } from '../sim/theater';
 import { evolveOrbat } from '../sim/orbat';
 import { learn } from '../sim/learn';
@@ -365,6 +366,8 @@ export class DebriefScreen extends Menu {
   /** The company after this flight, for the narrative (companyScreens.ts). */
   private companyNews = '';
   private settled: { zones: Settlement; strength: number; change: number; theater: NeighbourChange[] } | null = null;
+  /** Bridges dropped in the flight, and HQ's word on them (PLAN.md 24.2). */
+  private bridgeNews: string[] = [];
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -400,6 +403,11 @@ export class DebriefScreen extends Menu {
       // the enemy's groups as the flight left them (orbat.ts); a co-op wingman flew the lead's
       const own = app.coop?.role !== 'guest';
       if (own && r.orbat) war.orbat = structuredClone(r.orbat);
+      // bridges dropped in the flight (PLAN.md 24.2): down in the war from now on
+      const before = bridgeStates(world, war);
+      const dropped = droppedIn(world, before);
+      war.bridges = bridgesAfter(world, before);
+      this.bridgeNews = droppedNews(world, dropped, war.plan, war.bridges);
       const zones = settleWar(world, war, {
         kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks,
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
@@ -487,7 +495,7 @@ export class DebriefScreen extends Menu {
     const tour = t ? ` This completes your {green:${ORDINAL[t - 1] ?? `${t}th`} tour} in ${REGIONS[regionFor(this.app.ctx.settings)].place}.` : '';
     const st = this.settled;
     const front = this.moved ? ' ' + moveNews(this.moved).join(' ')
-      : st ? ' ' + [...(r.troopNews ? [r.troopNews] : []), ...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
+      : st ? ' ' + [...this.bridgeNews, ...(r.troopNews ? [r.troopNews] : []), ...warNews(st.zones), ...(st.zones.won ? [] : [strengthNews(st.strength, st.change)])].join(' ') : '';
     const company = this.companyNews ? ` ${this.companyNews}` : '';
     return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}${front}${company}`;
   }

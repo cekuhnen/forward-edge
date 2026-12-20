@@ -16,7 +16,7 @@ import { fbm, valueNoise, type Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
 import { flirAware, GroundLayers, TILE } from './tiles';
 import { addChannels, channelCutGlsl, channelMask, type ChannelMask } from './riverView';
-import { addBridges } from './bridgeView';
+import { BridgeView } from './bridgeView';
 
 const EYE_HEIGHT = 2.4;
 /** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
@@ -415,6 +415,8 @@ export class WorldView {
   private stars = starField();
   private moon = moonSprite();
   private lights: NightLights;
+  /** The bridges, built again when a span falls (PLAN.md 24.2). */
+  private bridges: BridgeView;
 
   constructor(world: World) {
     const scene = this.scene;
@@ -514,7 +516,7 @@ export class WorldView {
     }
 
     addChannels(scene, world);
-    addBridges(scene, world);
+    this.bridges = new BridgeView(scene, world);
     addBuildings(scene, world);
     this.lights = new NightLights(world);
     scene.add(this.lights.group);
@@ -649,6 +651,8 @@ export class WorldView {
    * raises it so the gunsight sits in the middle of the window above the panel.
    */
   updateCamera(h: Heli, look: number, aspect: number, centre = 0.5) {
+    // each frame: a span that fell shows at once
+    this.bridges.update();
     const cam = this.camera;
     const hfov = 78 * (Math.PI / 180);
     // a taller virtual frame centred on the line of sight, of which the screen shows a part

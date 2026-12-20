@@ -280,6 +280,24 @@ export interface Bridge {
   water: number;
   /** How far along the road from the middle the water's edges lie, metres. */
   wet: number;
+  /** Spans down (PLAN.md 24.2): no deck over them. Set from the war (bridges.ts) and in flight. */
+  fallen?: number[];
+  /** Each span's wear in this flight, 1 drops it (bridges.ts). */
+  wear?: number[];
+}
+
+/** About this many metres of water per span between piers (the 3D bridge and its spans alike). */
+export const BRIDGE_SPAN = 12;
+
+/** How many spans a bridge has over its water, between the abutments: one, or more with piers. */
+export function spanCount(b: Bridge): number {
+  return Math.max(1, Math.round((2 * Math.min(b.wet, b.half)) / BRIDGE_SPAN));
+}
+
+/** Where span `k` runs along the road from the middle, metres: pier to pier, or to an abutment. */
+export function spanBounds(b: Bridge, k: number): [number, number] {
+  const w = Math.min(b.wet, b.half), n = spanCount(b);
+  return [-w + (2 * w * k) / n, -w + (2 * w * (k + 1)) / n];
 }
 
 /** A bridge's deck is the road's width and a metre a side for the parapets. */
@@ -296,6 +314,11 @@ export function deckAt(b: Bridge, x: number, z: number): number | null {
   const dx = x - b.x, dz = z - b.z;
   const u = dx * b.ux + dz * b.uz, v = -dx * b.uz + dz * b.ux;
   if (Math.abs(u) > b.half || Math.abs(v) > b.side) return null;
+  // a span down: the river's channel there
+  if (b.fallen?.some((k) => {
+    const [u0, u1] = spanBounds(b, k);
+    return u > u0 && u < u1;
+  })) return null;
   return b.ya + ((b.yb - b.ya) * (u / b.half + 1)) / 2;
 }
 

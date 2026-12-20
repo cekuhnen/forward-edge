@@ -49,7 +49,7 @@
 
 import type { Heli } from './flight';
 import { DEG, G, rng } from './math';
-import { solidHeight, terrainHeight, type World } from './terrain';
+import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
@@ -65,6 +65,7 @@ import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
+import { onSpan, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
 import { createRadar, startSweep, stepRadar, storeContacts, type Radar } from './radar';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
@@ -154,6 +155,8 @@ export interface Missile {
   reactAt?: number;
   /** Co-op guest: its number, sent to the host with the launch, so the Hind's answer comes back to it. */
   net?: number;
+  /** Hellfire: fired with no lock at a bridge's span under the crosshair (bridges.ts): it flies to this fixed point. */
+  point?: Vec3;
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
@@ -768,6 +771,8 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
   }
   for (const u of ours) units.push({ ...u, id: units.length });
   world.smoke = [];
+  // the bridges as the war has them: one dropped in a flight not scored stands again
+  setBridges(world, world.war?.bridges);
   const c: Combat = {
     units,
     groups,
@@ -1381,6 +1386,41 @@ function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
   return null;
 }
 
+/** Out to this far a Hellfire with no lock takes a bridge under the crosshair, metres, and this far off it (or within the span). */
+const HELLFIRE_BRIDGE_RANGE = 7000;
+const HELLFIRE_BRIDGE_AIM = 1.5 * DEG;
+
+/** Anything a Hellfire could go for besides the lock: a stored target, the team's or the other player's spot. */
+function hellfireHasTarget(c: Combat): boolean {
+  const team = c.team && (c.team.state === 'acquiring' || c.team.state === 'lasing') ? c.team.target : null;
+  return team !== null || mateSpot(c) !== null || c.stored.some((e) => c.units[e.id].alive);
+}
+
+/** A Hellfire at a bridge's span (PLAN.md 24.2): our laser holds the fixed point, or the seeker remembers it. */
+function fireAtSpan(c: Combat, h: Heli, world: World, realistic: boolean, at: Vec3): boolean {
+  const eye = eyePos(h);
+  const nose = viewAxes(h, 0);
+  if (launchMasked(world, eye, nose)) {
+    note(c, 'HELLFIRE MASKED. CLIMB');
+    return false;
+  }
+  c.stores.hellfire--;
+  c.spent.hellfire++;
+  c.firedAt = c.time;
+  shotFrom(c, eye, realistic);
+  c.hellfireAt = c.time;
+  c.nextSide = -c.nextSide;
+  const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
+  const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
+  c.missiles.push({
+    kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0, from: eye,
+    point: at, aim: at, laser: realistic, spotAt: c.time, code: 'own', ...clearHeight(world, p, at),
+  });
+  c.events.push({ sound: 'hellfire', p: eye });
+  note(c, 'HELLFIRE ON THE BRIDGE');
+  return true;
+}
+
 /** Units a Hellfire is on its way to. */
 function hellfireEngaged(c: Combat): Set<number | undefined> {
   return new Set(c.missiles.filter((m) => m.kind === 'hellfire').map((m) => m.target));
@@ -1409,6 +1449,11 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   if (c.stores.hellfire <= 0) {
     if (!ripple) note(c, 'NO HELLFIRES');
     return false;
+  }
+  // no lock and nothing else to go for: a bridge's span under the crosshair (PLAN.md 24.2)
+  if (c.lock === null && !ripple && !hellfireHasTarget(c)) {
+    const span = spanInSight(world, eyePos(h), viewAxes(h, 0).fwd, HELLFIRE_BRIDGE_RANGE, HELLFIRE_BRIDGE_AIM, (p) => lineOfSight(world, eyePos(h), p));
+    if (span) return fireAtSpan(c, h, world, realistic, span.p);
   }
   const target = hellfireTarget(c, h, ripple);
   if (target === null) return false;
@@ -1547,7 +1592,7 @@ export function hellfireStatus(c: Combat): HellfireStatus | null {
   return {
     inFlight: flying.length,
     tgo: timeToGo(m),
-    needsLaser: !!m.laser && (m.code === 'team' ? teamSpot(c)?.id !== m.target : m.code === 'mate' ? mateSpot(c)?.id !== m.target : c.lock === null || c.lock !== m.target),
+    needsLaser: !!m.laser && !m.point && (m.code === 'team' ? teamSpot(c)?.id !== m.target : m.code === 'mate' ? mateSpot(c)?.id !== m.target : c.lock === null || c.lock !== m.target),
     slot: c.stored.findIndex((e) => e.id === m.target) + 1,
     team: m.code === 'team' || m.code === 'mate',
   };
@@ -1720,7 +1765,7 @@ function stepMissiles(c: Combat, world: World, dt: number) {
         alarmAt(c, world, at, m.from);
         continue;
       }
-      explode(c, m, at, hit?.u ?? null, hit?.miss);
+      explode(c, m, at, hit?.u ?? null, hit?.miss, world);
       alarmAt(c, world, at, m.from);
       laserDone(c, m);
       continue;
@@ -1780,7 +1825,9 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   let dir = norm(m.v);
   const own = m.target !== undefined ? c.units[m.target] : null;
   let tc: Vec3 | null = null;
-  if (!m.laser) {
+  // at a bridge: the point stays where it is
+  if (m.point) tc = m.point;
+  else if (!m.laser) {
     // fire and forget: it keeps its target, or flies to where it was if something else got it
     if (own && own.alive && !m.blind) m.aim = unitCentre(own);
     tc = m.aim ?? null;
@@ -1915,7 +1962,7 @@ function dispense(c: Combat, m: Missile, world: World, direct: Unit | null) {
   }
 }
 
-function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: number) {
+function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: number, world?: World) {
   if (m.kind === 'hellfire' && m.travelled < HELLFIRE_ARM) {
     blast(c, 'dud', at);
     note(c, 'HELLFIRE DID NOT ARM');
@@ -1945,6 +1992,40 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: nu
     if (d > R) continue;
     damage(c, u, m.kind, 1 - d / R, m.by);
   }
+  // a bridge's span under it (PLAN.md 24.2): worn, and dropped when worn through
+  if (world?.bridges?.length) {
+    const hits = spanHits(world, at, m.kind);
+    if (!hits.length) return;
+    // a co-op guest's go to the host, whose bridges are the ones that count
+    if (c.coop?.role === 'guest') c.coop.spanHits.push(...hits);
+    else for (const d of wearSpans(world, hits)) spanFalls(c, world, d);
+  }
+}
+
+/** Dust and smoke over a fallen span hang this long, seconds. */
+const SPAN_PALL = 60;
+
+/**
+ * A bridge's span falls: a burst of concrete and water, a pall over it, and HQ on the radio.
+ * Whatever stood on it goes down with it (`by` the other player in co-op: theirs; on the guest the
+ * host sends those deaths).
+ */
+export function spanFalls(c: Combat, world: World, d: SpanDrop, by?: 'mate') {
+  const b = world.bridges![d.bridge];
+  const p = spanMiddle(b, d.span);
+  if (c.coop?.role !== 'guest') {
+    for (const u of c.units) if (u.alive && !u.air && onSpan(world, d, u.x, u.z)) killUnit(c, u, by);
+  }
+  const water: Vec3 = [p[0], b.water, p[2]];
+  blast(c, 'shell', water);
+  blast(c, 'earth', [p[0], p[1], p[2]]);
+  c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: SPAN_PALL });
+  c.events.push({ sound: 'explosion', p });
+  if (c.coop?.role === 'host') c.coop.spanDrops.push(d);
+  // said once for a bridge, at its first span
+  if ((b.fallen?.length ?? 0) > 1) return;
+  c.alert = `HQ: BRIDGE DOWN AT ${gridRef(b.x, b.z)}`;
+  c.alertAt = c.time;
 }
 
 /** Co-op: the unit the other player's laser is on (a Kiowa lasing for you), while it is alive. */

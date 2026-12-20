@@ -26,6 +26,7 @@ import { REGION, type RegionId } from './region';
 import { HALF, terrainHeight, type World, type XZ } from './terrain';
 import type { UnitKind } from './units';
 import { lessons, type Habits, type Lessons } from './learn';
+import { setBridges } from './bridges';
 import type { Orbat } from './orbat';
 import type { OfferKind } from './offers';
 import type { Flanks, Side } from './theater';
@@ -84,6 +85,8 @@ export interface BridgeRecord {
   state: BridgeState;
   /** War turns in this state (a pontoon being laid, a span being rebuilt). */
   turns?: number;
+  /** Down: the spans that fell (bridges.ts). Missing: the middle one. */
+  spans?: number[];
 }
 
 /** A river link with no bridge of its own uses the nearest on its river within this, metres. */
@@ -601,10 +604,13 @@ export function applyWar(world: World, war: War | null) {
   const layout = war ? zoneLayout(world) : null;
   if (!war || !layout || war.zones.length !== layout.zones.length) {
     world.war = undefined;
+    setBridges(world, undefined);
     return;
   }
   // the flanks come from the theater (theater.ts markFlanks), not the war: kept across a re-apply
   world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks, bridges: bridgeStates(world, war) };
+  // and the bridges stand or lie as the war has them
+  setBridges(world, world.war.bridges);
   world.front = undefined;
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
@@ -634,6 +640,28 @@ export function bridgeName(world: World, layout: ZoneLayout, i: number): string 
   const b = world.bridges![i];
   const zone = layout.zones[nearest(layout.zones, b.x, b.z)];
   return zone.kind === 'crossing' ? `THE ${zone.name} BRIDGE` : `THE BRIDGE NEAR ${zone.name}`;
+}
+
+/** A bridge's name in a sentence: "the bridge near BERGHEIM", "the RIVER CROSSING bridge". */
+export function bridgeTitle(world: World, layout: ZoneLayout, i: number): string {
+  return bridgeName(world, layout, i).replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge');
+}
+
+/**
+ * The debrief's word on bridges dropped in the flight (PLAN.md 24.2): which, and HQ's warning when
+ * one was on the way our own attack was to cross this turn (`plan`, as it stood in the flight).
+ * Not scored: its worth shows on the war map, where the river is cut.
+ */
+export function droppedNews(world: World, dropped: number[], plan: WarPlan | undefined, states: BridgeRecord[]): string[] {
+  if (!dropped.length || !world.bridges) return [];
+  const layout = zoneLayout(world);
+  const names = dropped.map((i) => `{blue:${bridgeTitle(world, layout, i)}}`);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  const out = [`You dropped ${list}.`];
+  const ours = plan?.ours;
+  const across = ours && (layout.rivers ?? []).find((l) => ((l.a === ours.from && l.b === ours.to) || (l.a === ours.to && l.b === ours.from)) && l.bridges.some((i) => dropped.includes(i)) && linkCut(l, states));
+  if (across) out.push(`{red:HQ: THAT WAS OUR WAY ACROSS.} Our attack on ${layout.zones[ours.to].name} has to cross the river without it.`);
+  return out;
 }
 
 /** A saved war fits this world's zones. */
