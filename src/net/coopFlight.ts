@@ -32,7 +32,7 @@ const FX_STALE = 0.35;
  */
 const FX_BLASTS: BlastKind[] = ['spark', 'dust', 'rocket', 'hellfire', 'smoke', 'trail', 'dud', 'flare', 'chaff', 'flash', 'flak', 'earth', 'shell', 'pall', 'hedp'];
 /** Weapon sounds that go across, heard by distance. Not 'explosion', which comes with the kill. */
-const FX_SOUNDS: CombatSound[] = ['cannon', 'rocket', 'hellfire', 'impact'];
+const FX_SOUNDS: CombatSound[] = ['cannon', 'rocket', 'hellfire', 'sidewinder', 'impact'];
 const MISSILE_KINDS: Missile['kind'][] = ['rocket', 'hellfire', 'sidewinder'];
 /** A unit that moved less than this (metres, radians) since the last snapshot is left out. */
 const MOVED = 0.05;

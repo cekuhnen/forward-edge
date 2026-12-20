@@ -54,7 +54,7 @@ describe('weapon sounds', () => {
   });
 
   it('rockets and missiles fall in pitch and fade as they go', () => {
-    for (const kind of ['rocket', 'hellfire', 'launch'] as const) {
+    for (const kind of ['rocket', 'hellfire', 'sidewinder', 'launch'] as const) {
       const d = b[kind][0].getChannelData(0);
       const early = window(d, 0.05, 0.25);
       const late = window(d, 0.8, 1.0);

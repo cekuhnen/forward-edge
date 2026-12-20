@@ -148,7 +148,7 @@ export interface Blast {
 }
 
 /** `cookoff`: an ammunition truck's load going off round by round (the combat view's cook-offs). */
-export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby' | 'incoming' | 'cookoff';
+export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'sidewinder' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby' | 'incoming' | 'cookoff';
 
 export interface CombatEvent {
   sound: CombatSound;
@@ -1058,7 +1058,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       const p = add(add(eye, nose.right, c.nextSide * 3), nose.up, -1.5);
       c.nextSide = -c.nextSide;
       c.missiles.push({ kind: 'sidewinder', target: t.id, p, v: add([h.vx, h.vy, h.vz], nose.fwd, 120), life: 25, travelled: 0, trail: 0 });
-      c.events.push({ sound: 'hellfire', p: eye });
+      c.events.push({ sound: 'sidewinder', p: eye });
       return;
     }
     case 'cannon':

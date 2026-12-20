@@ -61,6 +61,7 @@ button(weapons, 'Hydra ripple (4 pairs)', () => {
   for (let i = 0; i < 4; i++) later(i * 0.25, () => sound.sfx('rocket', 0));
 });
 button(weapons, 'Hellfire', () => sound.sfx('hellfire', 0));
+button(weapons, 'Sidewinder', () => sound.sfx('sidewinder', 0));
 button(weapons, 'Turret slew', () => sound.whir(0.8));
 
 const range = section('At range (metres)');

@@ -23,7 +23,7 @@
 //   third of a second and more after the report (a shared convolution). At range the echoes
 //   fall off more slowly than the report, so they make up more of what you hear. The chain gun
 //   has its own: separate echoes of ten rounds a second would sound like a second gun, so its
-//   echo is a smooth roll.
+//   echo is a smooth roll. Our own weapons, heard at the airframe, get none.
 // - The closed canopy: in the cockpit, outside sounds (bangs, enemy guns, launches) come through
 //   quieter and without their highs. Our own guns and rockets are on the airframe and stay loud.
 // - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
@@ -276,6 +276,10 @@ export function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioB
   const rocket = [motor(ctx, hydra, [0, 0.07], 22), motor(ctx, hydra, [0, 0.055], 33)].map((b) => fit(b, 0.45));
   // Hellfire: a heavier motor off the rail, a deeper, rougher roar that takes longer to go
   const hellfire = fit(motor(ctx, { seconds: 2.8, ignite: 3.5, boom: 1.6, roarHz: 700, crackle: 3.2, crackles: 1400, accel: 190, vmax: 450, burn: 2.4, r0: 25 }, [0], 23), 0.5);
+  // Sidewinder: a light, hot motor off the wingtip rail that tears away to twice the speed of sound,
+  // a sharp hiss falling fast in pitch and gone in a second and a half. No echo near us: the roar
+  // is long enough that the outdoor echoes smeared it into a hall.
+  const sidewinder = fit(motor(ctx, { seconds: 1.6, ignite: 3, boom: 1.1, roarHz: 950, crackle: 2, crackles: 1200, accel: 420, vmax: 850, burn: 1.3, r0: 15 }, [0], 29), 0.48);
   // enemy missile launches, heard from afar
   const launch = fit(motor(ctx, { seconds: 1.8, ignite: 2, boom: 1, roarHz: 800, crackle: 2.5, crackles: 1100, accel: 250, vmax: 600, burn: 1.6, r0: 15 }, [0], 28), 0.44);
   // bangs: low rumbling noise
@@ -324,6 +328,7 @@ export function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioB
     cannon,
     rocket,
     hellfire: [hellfire],
+    sidewinder: [sidewinder],
     impact: [impact],
     explosion: [bang(1.8, 25, 420)],
     cookoff,
@@ -653,7 +658,7 @@ export class Sound {
       return;
     }
     // our own guns, rockets and hits are on the airframe; a wingman's or the other crew's are out there
-    const near = kind === 'hit' || ((kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'decoy') && distance < 30);
+    const near = kind === 'hit' || ((kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'sidewinder' || kind === 'decoy') && distance < 30);
     g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300)) * (this.inside ? CANOPY_GAIN : 1);
     src.playbackRate.value = near ? 0.97 + Math.random() * 0.06 : 0.9 + Math.random() * 0.2;
     let out: AudioNode = src;
@@ -669,10 +674,12 @@ export class Sound {
     out.connect(g);
     g.connect(this.master);
     // the echo falls off far more slowly than the report, so a distant fight is mostly rumble
-    const wet = ECHO[kind];
+    // our own guns, rockets and missiles are dry: over the rotor and the roar, the echoes of a
+    // launch or a burst at our elbow blurred into a hall rather than sounding like open country
+    const wet = near ? 0 : ECHO[kind];
     if (wet) {
       const e = ctx.createGain();
-      e.gain.value = wet * (near ? 0.15 : Math.min(0.45, 0.45 / (1 + distance / 1500)) * (this.inside ? CANOPY_GAIN : 1));
+      e.gain.value = wet * Math.min(0.45, 0.45 / (1 + distance / 1500)) * (this.inside ? CANOPY_GAIN : 1);
       out.connect(e);
       e.connect(kind === 'cannon' ? this.gunEcho : this.echo);
     }
