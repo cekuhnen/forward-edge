@@ -22,6 +22,7 @@ import { createThreatStates } from './enemy';
 import { clockFrom, flashStep, flashTimer, noNews, type FlashNews, type FlashTimer } from './flash';
 import type { Heli } from './flight';
 import { armedForHinds, CRUISE, RAID_FAR, RAID_NEAR, raidClock, routeClear } from './raid';
+import { clamp } from './math';
 import { REGION } from './region';
 import { HALF, terrainHeight, type World, type XZ } from './terrain';
 import { parkNear } from './troops';
@@ -202,21 +203,69 @@ function launch(m: Airmobile, c: Combat, world: World, h: Heli, p: LandingZone):
   };
 }
 
-/** The Hip's place on its leg: low over the ground, down over the last DESCENT metres in, up over the first out. */
-function place(u: Unit, f: HipFlight, world: World, speed: number) {
+/**
+ * Over the hills the Hips climb and sink at most this fast, m/s, planning on HIP_PLAN of it, and
+ * look this far along the leg every this many metres. Their speed over the ground never changes:
+ * HQ's time calls and the clock go by it.
+ */
+const HIP_CLIMB = 15;
+const HIP_SINK = 10;
+const HIP_PLAN = 0.8;
+const HIP_LOOK = 2000;
+const HIP_LOOK_STEP = 40;
+/** Closer in it looks every this many metres out to this far, not to miss a sharp crest. */
+const HIP_NEAR_STEP = 10;
+const HIP_NEAR = 200;
+/** However the LZ lies, it stays this clear of the ground on the way, metres. */
+const HIP_CLEAR = 8;
+
+/**
+ * The Hip's height over the ground `s` metres along its leg: up over the first DESCENT metres
+ * out of the LZ, down over the last DESCENT metres of each leg (in onto the LZ, out onto home).
+ */
+function aglAt(f: HipFlight, len: number, s: number): number {
+  const up = f.leg === 'out' || f.fromGround ? s / DESCENT : 1;
+  return HIP_AGL * Math.max(0, Math.min(1, up, (len - s) / DESCENT));
+}
+
+/**
+ * The Hip's place on its leg: low over the ground, starting up a hill just soon enough to climb
+ * it at its rate (no jump up a cliff), and low enough to sink onto the end of its leg in time.
+ */
+function place(u: Unit, f: HipFlight, world: World, speed: number, dt: number) {
   const len = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]) || 1;
   const k = Math.min(1, f.s / len);
   const dx = (f.to[0] - f.from[0]) / len, dz = (f.to[1] - f.from[1]) / len;
   u.x = f.from[0] + (f.to[0] - f.from[0]) * k;
   u.z = f.from[1] + (f.to[1] - f.from[1]) * k;
-  const up = f.leg === 'out' || f.fromGround ? f.s / DESCENT : 1;
-  const agl = HIP_AGL * Math.min(1, up, f.leg === 'in' ? (len - f.s) / DESCENT : 1);
-  u.y = terrainHeight(world, u.x, u.z) + agl;
-  u.heading = headingTo(dx, dz);
+  const ground = terrainHeight(world, u.x, u.z);
+  // the height it wants over each rise ahead, less what it can climb on the way: the most of these
+  // is where to be now; `clear` likewise, just clear of the ground, which the LZ can't overrule;
+  // a rise too steep for its climb at its speed (the clock goes by that) it climbs harder
+  let up = HIP_CLIMB;
+  let want = ground + aglAt(f, len, f.s), clear = ground + Math.min(HIP_CLEAR, aglAt(f, len, f.s));
+  const reach = Math.min(HIP_LOOK, len - f.s);
+  for (let d = HIP_NEAR_STEP; d <= reach; d += d < HIP_NEAR ? HIP_NEAR_STEP : HIP_LOOK_STEP) {
+    const s = f.s + d;
+    const g = terrainHeight(world, f.from[0] + dx * s, f.from[1] + dz * s);
+    const climb = (HIP_CLIMB * HIP_PLAN * d) / speed;
+    want = Math.max(want, g + aglAt(f, len, s) - climb);
+    const top = g + Math.min(HIP_CLEAR, aglAt(f, len, s));
+    clear = Math.max(clear, top - climb);
+    up = Math.max(up, ((top - u.y) * speed) / d);
+  }
+  // low enough to come down onto the end of its leg at its sink rate; if the hills don't let it,
+  // a steeper straight glide down at the end
+  const end = terrainHeight(world, f.to[0], f.to[1]), left = Math.max(1, len - f.s);
+  want = Math.max(clear, Math.min(want, end + (HIP_SINK * HIP_PLAN * left) / speed));
+  const sink = Math.max(HIP_SINK, ((u.y - end) * speed) / left);
+  const y = Math.max(ground, u.y + clamp(want - u.y, -sink * dt, up * dt));
   const a = u.air!;
+  a.vy = dt > 0 ? (y - u.y) / dt : 0;
+  u.y = y;
+  u.heading = headingTo(dx, dz);
   a.vx = dx * speed;
   a.vz = dz * speed;
-  a.vy = 0;
 }
 
 /** Troops out of a Hip on the ground: around it, facing our way. */
@@ -256,7 +305,7 @@ function fly(m: Airmobile, c: Combat, world: World, dt: number): FlashNews {
 export function flyLeg(u: Unit, f: HipFlight, world: World, dt: number): boolean {
   const len = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]);
   f.s = Math.min(len, f.s + HIP_SPEED * dt);
-  place(u, f, world, HIP_SPEED);
+  place(u, f, world, HIP_SPEED, dt);
   if (f.s < len) return false;
   u.y = terrainHeight(world, u.x, u.z);
   u.air!.vx = u.air!.vz = 0;

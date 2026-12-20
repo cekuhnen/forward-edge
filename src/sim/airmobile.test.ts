@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  airmobilePass, createAirmobile, DESCENT, HIP_AGL, HIP_SPEED, HIPS, landingZone, LZ_CLEAR, stepAirmobile, TROOPS_PER_HIP, UNLOAD, type Airmobile,
+  airmobilePass, createAirmobile, DESCENT, flyLeg, HIP_AGL, HIP_SPEED, HIPS, landingZone, LZ_CLEAR, stepAirmobile, TROOPS_PER_HIP, UNLOAD, type Airmobile, type HipFlight,
 } from './airmobile';
 import { createCombat, killUnit, type Combat } from './combat';
 import { stepEnemies } from './enemy';
@@ -8,7 +8,8 @@ import { FLASH_QUIET } from './flash';
 import { createFlyingHeli, type Heli } from './flight';
 import { CRUISE, RAID_FAR, RAID_NEAR, raidClock } from './raid';
 import { setRegion } from './region';
-import { generateWorld, HALF, terrainHeight, type World } from './terrain';
+import { generateWorld, HALF, makeHill, terrainHeight, type World } from './terrain';
+import { UNIT_TYPES, type Unit } from './units';
 import { applyWar, newWar, zoneAt } from './war';
 
 let world: World;
@@ -56,6 +57,31 @@ function run(m: Airmobile, c: Combat, h: Heli, seconds: number, until: () => boo
 }
 
 describe('flash traffic: the airmobile drop', () => {
+  it('a Hip climbs a steep ridge in good time instead of jumping up it, and sinks onto the LZ', () => {
+    const w: World = { ...generateWorld(1986), hills: [], grid: new Map() };
+    // a 250 m ridge with 40 degree sides square across its way, 2 km short of the LZ
+    const hill = makeHill(0, -2000, 250, 300, 4, 0, 1, 0);
+    w.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -7; iz <= 1; iz++) w.grid.set(ix * 10007 + iz, [hill]);
+    expect(terrainHeight(w, 0, -2000)).toBeGreaterThan(200);
+    const u: Unit = { id: 0, kind: 'hip', x: 0, y: HIP_AGL, z: 0, heading: Math.PI, hp: UNIT_TYPES.hip.hp, alive: true, enemy: true, group: 0,
+      air: { vx: 0, vy: 0, vz: 0, mode: 'lift', modeTime: 0, gunCool: 0, falling: false } };
+    const f: HipFlight = { id: 0, from: [0, 0], to: [0, -4000], s: 0, ground: 0, leg: 'in' };
+    const dt = 1 / 60;
+    let t = 0, fastest = 0, lowest = Infinity, last = 0;
+    for (; t < 200; t += dt) {
+      const y = u.y;
+      if (flyLeg(u, f, w, dt)) break;
+      fastest = Math.max(fastest, (u.y - y) / dt);
+      last = u.y - terrainHeight(w, u.x, u.z);
+      if (f.s < 4000 - DESCENT) lowest = Math.min(lowest, last);
+    }
+    expect(t).toBeCloseTo(4000 / HIP_SPEED, 0); // on time: HQ's calls go by its speed
+    expect(fastest).toBeLessThan(16);
+    expect(lowest).toBeGreaterThan(5);
+    expect(last).toBeLessThan(1); // down onto the LZ, not dropped onto it
+  });
+
   it('needs the zones of a war', () => {
     const c = createCombat(world, 7);
     const saved = world.war;
