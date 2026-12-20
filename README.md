@@ -110,11 +110,12 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | Right thumb pad (lower right) | Cyclic; springs back when you let go. On the map it moves the INS cross |
 | START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
+| RADAR | Beside CHAFF, on the modern Apache in Realistic flight: one sweep of the mast radar, 90° wide and 8 km out (an engine must be running). The centre screen shows what it found. Tap a contact to lock it, or to store it if it is beyond the target camera's reach. STORE with nothing locked stores them all. The sweep tells enemy radar where you are |
 | WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the nearest |
 | AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours. On the map they jump the INS cross |
 | PAUSE, MAP, X2, LOOK L, FWD, LOOK R | Along the top. X2 is fast time, lit while it runs (also on the map) |
 
-A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else still work: a tap on a unit's box locks it, the centre screen turns its page, the map takes a spot. On the pause card, tap a line to use it.
+A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else still work: a tap on a unit's box locks it, the centre screen turns its page (on the radar page, tap its title; a tap on the picture picks a contact, and again on the same spot the next one there), the map takes a spot. On the pause card, tap a line to use it.
 
 ## Spotters
 
