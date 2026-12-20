@@ -55,8 +55,10 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | G | Spotter: lase / laser off |
 | J | Scout helicopter: go forward / move to a new station |
 | 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun |
-| F / C | Flare / chaff (with Shift: jammer) |
+| F / C | Flare / chaff |
+| Shift + F / Shift + C (or 0 / 8) | IR jammer / radar jammer, on until pressed again (the R and I lamps show a green square while one runs). Enemy radar hears the radar jammer and finds you if it stays on too long; by night the IR jammer shows in their night sights |
 | Q / R / E | Look left / ahead / right |
+| Shift + R | Radar sweep (modern Apache, Realistic flight, an engine running): once across 90° ahead, out to 8 km. It finds vehicles and helicopters, not infantry or bunkers, and tells enemy radar where you are. Its centre screen page shows what it found: click a contact to lock it (or store it, beyond the target camera's reach), or T with nothing locked to store them all |
 | N / Shift + N | Centre screen page forward / back: target camera, map, camera below, messages (or click the screen) |
 | 9 | Centre screen: swap between target camera and map |
 | = | Fast time (x2) in flight and on the map; drops back for a missile, a hit or a landing |
@@ -110,6 +112,7 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | Right thumb pad (lower right) | Cyclic; springs back when you let go. On the map it moves the INS cross |
 | START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
+| IR JAM, RDR JAM | Below CHAFF, in the same column: the IR and radar jammers, lit while on; tap again to turn off |
 | RADAR | Beside CHAFF, on the modern Apache in Realistic flight: one sweep of the mast radar, 90° wide and 8 km out (an engine must be running). The centre screen shows what it found. Tap a contact to lock it, or to store it if it is beyond the target camera's reach. STORE with nothing locked stores them all. The sweep tells enemy radar where you are |
 | WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the nearest |
 | AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours. On the map they jump the INS cross |
