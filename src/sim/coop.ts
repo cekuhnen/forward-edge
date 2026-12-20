@@ -95,7 +95,7 @@ export interface MateAam extends MateLaunch {
  * A guest's hit on a unit: id, weapon, share of its harm, and an effect on its own instead of harm:
  * 1 a round through a bunker's slit (pinUnit), 2 rounds on a tank's sights (wearSights).
  */
-export type MateHit = [number, 'round' | 'rocket' | 'hellfire' | 'sidewinder', number, (1 | 2)?];
+export type MateHit = [number, 'round' | 'rocket' | 'hellfire' | 'sidewinder' | 'flechette', number, (1 | 2)?];
 
 export interface Coop {
   role: 'host' | 'guest';

@@ -11,9 +11,18 @@ import { FUEL_LB_PER_GAL } from './flight';
 
 export type Pod = 'hellfire' | 'rockets19' | 'rockets7' | 'empty';
 
+/**
+ * A rocket pod pair's warheads: all high explosive (M151), all flechette (M255A1), or the 19-tube
+ * pod's zones split, 12 tubes of one and 7 of the other. The 7-tube pod has no zones: one or the other.
+ */
+export type RocketMix = 'he' | 'he12' | 'fl12' | 'fl';
+
 export interface Loadout {
   inner: Pod;
   outer: Pod;
+  /** The warheads in each pair's rocket pods (ignored for Hellfires or nothing). */
+  innerMix: RocketMix;
+  outerMix: RocketMix;
   sidewinders: boolean;
   rounds: number;
   /** Gallons, both tanks. */
@@ -44,7 +53,35 @@ export function maxWeight(tempF: number): number {
   return MAX_WEIGHT - Math.max(0, Math.round(tempF - 50)) * 40;
 }
 
-export const DEFAULT_LOADOUT: Loadout = { inner: 'hellfire', outer: 'rockets19', sidewinders: true, rounds: 1200, fuel: 374, chaff: 30, flares: 30 };
+export const DEFAULT_LOADOUT: Loadout = { inner: 'hellfire', outer: 'rockets19', innerMix: 'he', outerMix: 'he', sidewinders: true, rounds: 1200, fuel: 374, chaff: 30, flares: 30 };
+
+/** The warhead mixes a pod can take, in the order the arming screen steps through them. */
+export function mixesFor(p: Pod): RocketMix[] {
+  return p === 'rockets19' ? ['he', 'he12', 'fl12', 'fl'] : p === 'rockets7' ? ['he', 'fl'] : ['he'];
+}
+
+/** A mix the pod can take: a split asked of a 7-tube pod goes to its main warhead. */
+export function fitMix(p: Pod, m: RocketMix): RocketMix {
+  if (mixesFor(p).includes(m)) return m;
+  return m === 'fl12' || m === 'fl' ? (p === 'rockets7' ? 'fl' : 'he') : 'he';
+}
+
+/** Flechette rockets in one pod. */
+export function flechettesIn(p: Pod, m: RocketMix): number {
+  const tubes = p === 'rockets19' ? 19 : p === 'rockets7' ? 7 : 0;
+  const mix = fitMix(p, m);
+  return mix === 'fl' ? tubes : mix === 'fl12' ? 12 : mix === 'he12' ? 7 : 0;
+}
+
+/** How the arming screen names a pod's mix: "19 HE", "12 HE 7 FLE", "7 FLE". */
+export function mixName(p: Pod, m: RocketMix): string {
+  const tubes = p === 'rockets19' ? 19 : p === 'rockets7' ? 7 : 0;
+  const fl = flechettesIn(p, m), he = tubes - fl;
+  if (!tubes) return '';
+  if (!fl) return `${he} HE`;
+  if (!he) return `${fl} FLE`;
+  return fitMix(p, m) === 'he12' ? `${he} HE ${fl} FLE` : `${fl} FLE ${he} HE`;
+}
 
 function storesWeight(l: Loadout): number {
   return 2 * (POD_LB[l.inner] + POD_LB[l.outer]) + (l.sidewinders ? 2 * SIDEWINDER_LB : 0) + l.rounds * ROUND_LB + (l.chaff + l.flares) * CARTRIDGE_LB;
@@ -77,6 +114,7 @@ export function storesFor(l: AnyLoadout): Stores {
   return {
     sidewinder: l.sidewinders ? 2 : 0,
     rockets: 2 * (count(l.inner, 'rockets') + count(l.outer, 'rockets')),
+    flechette: 2 * (flechettesIn(l.inner, l.innerMix) + flechettesIn(l.outer, l.outerMix)),
     hellfire: 2 * (count(l.inner, 'hellfire') + count(l.outer, 'hellfire')),
     cannon: l.rounds,
     chaff: l.chaff,
@@ -147,6 +185,7 @@ function kiowaStores(l: KiowaLoadout): Stores {
   return {
     cannon: l.left === 'gun' || l.right === 'gun' ? l.rounds : 0,
     rockets: n('rockets7', 7),
+    flechette: 0,
     hellfire: n('hellfire', 2),
     sidewinder: n('stinger', 2),
     chaff: l.chaff,

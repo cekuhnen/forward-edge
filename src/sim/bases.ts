@@ -71,7 +71,10 @@ export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false) {
   const sides = 2 - c.damage.wingLost.filter(Boolean).length;
   const load = (full: number, now: number) => (hot ? Math.max(now, Math.floor((full / 2) * sides * 0.5)) : (full / 2) * sides);
   s.hellfire = load(s.hellfire, c.stores.hellfire);
+  const flechette = load(s.flechette, c.stores.flechette);
   s.rockets = load(s.rockets, c.stores.rockets);
+  // the flechettes come back in the same share of the pods (never more than the rockets aboard)
+  s.flechette = Math.min(s.rockets, flechette);
   s.sidewinder = load(s.sidewinder, c.stores.sidewinder);
   c.stores = s;
   h.fuel = fuelTanks(loadout);

@@ -130,13 +130,13 @@ const SMOKE_PUFFS: [number, number, number, number][] = [
   [0.25, 0.7, 0.2, 0.38], [-0.3, 0.65, -0.2, 0.36], [0.05, 0.95, 0, 0.3],
 ];
 
-const DARK_BY_NIGHT = new Set<BlastKind>(['dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
+const DARK_BY_NIGHT = new Set<BlastKind>(['darts', 'dust', 'dud', 'chaff', 'flak', 'earth', 'pall']);
 /**
  * The least radius of a shell's burst, per metre of distance, so a fire mission kilometres off
  * still shows: the fireball and the earth a pixel or two across, the pall it leaves a few. Past
  * 200 m it grows more slowly than distance (farLeast), so a farther one still looks smaller.
  */
-const BLAST_MIN: Partial<Record<BlastKind, number>> = { flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
+const BLAST_MIN: Partial<Record<BlastKind, number>> = { darts: 0.01, flare: 0.004, smoke: 0.001, dust: 0.016, shell: 0.014, earth: 0.012, pall: 0.012, rocket: 0.028, hellfire: 0.03, flash: 0.012 };
 /** Seconds a dust cloud takes to puff up to full size, and how much it spreads each second after. */
 const DUST_PUFF = 0.6;
 const DUST_SPREAD = 0.15;
@@ -166,7 +166,7 @@ const DRY_ONLY = new Set<BlastKind>(['dust', 'earth', 'dud', 'pall']);
  */
 const IR_HEAT: Partial<Record<BlastKind, 'hot' | 'warm' | 'smoke'>> = {
   spark: 'hot', rocket: 'hot', hellfire: 'hot', kill: 'hot', flash: 'hot', shell: 'hot', flare: 'hot',
-  dust: 'warm', dud: 'warm', earth: 'warm', pall: 'warm',
+  dust: 'warm', dud: 'warm', earth: 'warm', pall: 'warm', darts: 'warm',
   smoke: 'smoke', trail: 'smoke', flak: 'smoke',
 };
 const IR_WHITE = new THREE.Color('#f4fff4');
@@ -273,6 +273,8 @@ const SLEW_SEARCH = 0.8;
 const SEARCH_LOOK_UP = 60;
 
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
+  // a flechette warhead's expelling charge: a small sharp grey puff in the air
+  darts: { color: '#e8e4dc', end: '#9c988e', from: 0.8, to: 4, rise: 0.4, opacity: 0.75 },
   spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
   dust: { color: '#a89068', end: '#c8b090', from: 1.5, to: 6, rise: 1.5, opacity: 0.8 },
   rocket: { color: '#ffd060', end: '#4a4640', from: 4, to: 15, rise: 4, opacity: 0.95 },

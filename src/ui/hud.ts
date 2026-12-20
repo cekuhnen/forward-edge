@@ -10,7 +10,7 @@ import { PAL } from '../render/palette';
 import { airspeedKt, torque, vsiFpm } from '../sim/flight';
 import { FT, KT, wrapPi } from '../sim/math';
 import { gridRef } from '../sim/terrain';
-import type { Weapon } from '../sim/combat';
+import type { Stores, Warhead, Weapon } from '../sim/combat';
 import type { CockpitState, TargetMark } from './cockpit';
 import { wrapText, type FontName } from './font';
 import { Gfx, W, H } from './gfx';
@@ -34,6 +34,12 @@ const CLASSIC_WHITE = '#ffffff';
 export const LOCK_SHADES = ['#2c6a3a', '#3a9c52', '#48d064', '#90ffa0'];
 const CLASSIC_SHADES = ['#505050', '#8c8c8c', '#c8c8c8', '#ffffff'];
 const CLASSIC_RED = '#e0482a';
+
+/** What is left of a weapon; rockets by the warhead up (high explosive, or flechette). */
+export function weaponCount(st: Stores, w: Weapon, warhead: Warhead = 'he'): number {
+  if (w !== 'rockets') return st[w];
+  return warhead === 'flechette' ? st.flechette : st.rockets - st.flechette;
+}
 
 const SHORT: Record<Weapon, string> = { sidewinder: 'AIM-9', rockets: 'FFR', hellfire: 'HELL', cannon: 'GUN' };
 
@@ -160,8 +166,8 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   drawWind(g, s, f.speedRight - 22, f.cy - 17, f.speedRight - 4);
 
   // selected weapon and range to the lock, under the airspeed
-  const count = s.stores[s.selected];
-  const short = s.heli.frame === 'kiowa' && s.selected === 'sidewinder' ? 'STGR' : SHORT[s.selected];
+  const count = weaponCount(s.stores, s.selected, s.warhead);
+  const short = s.heli.frame === 'kiowa' && s.selected === 'sidewinder' ? 'STGR' : s.selected === 'rockets' && s.warhead === 'flechette' ? 'FLE' : SHORT[s.selected];
   hudText(g, `${short} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
   if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
 

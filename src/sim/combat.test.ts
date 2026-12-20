@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, easyRocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, easyRocketCue, gunSigma, sheafShare, FLECHETTE_STANDOFF, FLECHETTE_REACH, type Blast, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -7,6 +7,7 @@ import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } 
 import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { setRegion } from './region';
 import { spot } from './spotting';
+import { norm, type Vec3 } from './vec';
 
 const DT = 1 / 60;
 
@@ -667,6 +668,119 @@ describe('weapons', () => {
     run(c, h, world, 9);
     expect(c.missiles.filter((m) => m.kind === 'rocket')).toHaveLength(0);
     expect(c.blasts.filter((b) => b.kind === 'earth' && b.p[2] < -2500).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('flechettes: the rockets key again switches the warhead, when both are aboard', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800]]);
+    c.stores.flechette = 14;
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('he');
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('flechette');
+    expect(c.note).toBe('FLECHETTES');
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('he');
+    // with none aboard it stays on high explosive
+    c.stores.flechette = 0;
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('he');
+    // all flechettes: rockets come up with them
+    c.stores.flechette = c.stores.rockets;
+    select(c, h, world, 'cannon');
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('flechette');
+  });
+
+  it('a flechette pair bursts short of the aim point and clears soldiers and trucks spread over 40 m; armour shrugs it off', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800], ['infantry', -14, -790], ['infantry', 14, -810], ['truck', 10, -830], ['bmp', -10, -820], ['tank', 6, -790]]);
+    aimAt(h, c.units[0]);
+    c.stores.flechette = 38;
+    select(c, h, world, 'rockets');
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('flechette');
+    c.lock = 0;
+    press(c, h, world);
+    expect(c.stores.rockets).toBe(36);
+    expect(c.stores.flechette).toBe(36);
+    let puff: Blast | undefined;
+    for (let t = 0; t < 2 && !puff; t += DT) {
+      stepCombat(c, h, world, idle(), DT);
+      puff = c.blasts.find((b) => b.kind === 'darts');
+    }
+    run(c, h, world, 1);
+    // the expelling charge goes off about FLECHETTE_STANDOFF short, in the air
+    expect(puff).toBeDefined();
+    expect(-puff!.p[2]).toBeGreaterThan(800 - FLECHETTE_STANDOFF - 40);
+    expect(-puff!.p[2]).toBeLessThan(800 - FLECHETTE_STANDOFF + 40);
+    expect(puff!.p[1]).toBeGreaterThan(5);
+    expect(c.units.slice(0, 4).every((u) => !u.alive)).toBe(true);
+    expect(c.units[4].hp).toBe(UNIT_TYPES.bmp.hp);
+    expect(c.units[5].hp).toBe(UNIT_TYPES.tank.hp);
+  });
+
+  it('high explosive at the same spread group leaves men standing that flechettes would get', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800], ['infantry', -16, -790], ['infantry', 16, -812]]);
+    aimAt(h, c.units[0]);
+    select(c, h, world, 'rockets');
+    c.lock = 0;
+    press(c, h, world);
+    run(c, h, world, 2);
+    expect(c.units.slice(1).some((u) => u.alive)).toBe(true);
+  });
+
+  it('flechettes hurt a helicopter and the towed gun\'s crew, not a ZSU or a bunker', () => {
+    const world = flatWorld();
+    const sheaf = (kind: UnitKind) => {
+      const { c, h } = setup(world, [[kind, 0, -600]]);
+      c.units[0].hp = 100;
+      aimAt(h, c.units[0]);
+      c.stores.flechette = c.stores.rockets;
+      select(c, h, world, 'rockets');
+      c.lock = 0;
+      press(c, h, world);
+      run(c, h, world, 2);
+      return 100 - c.units[0].hp;
+    };
+    expect(sheaf('hind')).toBeGreaterThan(2);
+    expect(sheaf('s60')).toBeGreaterThan(2);
+    expect(sheaf('zsu')).toBe(0);
+    expect(sheaf('bunker')).toBe(0);
+  });
+
+  it('a hill between the burst and the target stops the darts', () => {
+    const world = flatWorld();
+    const { c } = setup(world, [['infantry', 0, -800]]);
+    const p: Vec3 = [0, 30, -680];
+    const dir = norm([0, UNIT_TYPES.infantry.height - 30, -120]);
+    expect(sheafShare(world, p, dir, c.units[0])).toBeGreaterThan(0.5);
+    const hill = makeHill(0, -740, 60, 40, 6, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -3; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    expect(sheafShare(world, p, dir, c.units[0])).toBe(0);
+    // behind the burst, or past the darts' reach: nothing
+    expect(sheafShare(flatWorld(), [0, 30, -900], [0, 0, -1], c.units[0])).toBe(0);
+    expect(sheafShare(flatWorld(), [0, 2, -800 + FLECHETTE_REACH + 50], [0, 0, -1], c.units[0])).toBe(0);
+  });
+
+  it('out of the warhead chosen, the trigger brings up the other', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800]]);
+    aimAt(h, c.units[0]);
+    c.stores.rockets = 2;
+    c.stores.flechette = 2;
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('flechette');
+    c.lock = 0;
+    press(c, h, world);
+    expect(c.stores.rockets).toBe(0);
+    c.stores.rockets = 2;
+    press(c, h, world);
+    expect(c.warhead).toBe('he');
+    expect(c.note).toBe('NO FLECHETTES. HE ROCKETS');
+    expect(c.stores.rockets).toBe(2);
   });
 
   it('rockets and Hellfires only fire looking ahead', () => {

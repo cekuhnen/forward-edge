@@ -350,8 +350,10 @@ export class Game {
     return ['Digit3', 'Digit1', 'Digit2'];
   }
 
-  /** Pad RB: the next weapon that has stores left, in the 4 to 7 key order. */
+  /** Pad RB: the next weapon that has stores left, in the 4 to 7 key order; rockets step HE, then flechettes. */
   private padWeapon(): string {
+    const c = this.combat;
+    if (c.selected === 'rockets' && c.warhead === 'he' && c.stores.flechette > 0) return 'Digit5';
     const order = ['Digit4', 'Digit5', 'Digit6', 'Digit7'];
     const now = order.findIndex((k) => WEAPON_KEYS[k] === this.combat.selected);
     for (let i = 1; i <= order.length; i++) {
@@ -1675,6 +1677,7 @@ export class Game {
       look: this.look,
       stores: this.combat.stores,
       selected: this.combat.selected,
+      warhead: this.combat.warhead,
       targeting,
       flash: this.flash,
       clock: h.time,

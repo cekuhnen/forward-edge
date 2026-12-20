@@ -8,12 +8,12 @@ import { medalLine } from '../sim/career';
 import { createCombat } from '../sim/combat';
 import { clamp } from '../sim/math';
 import {
-  loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Loadout, type Pod,
+  fitMix, loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, mixesFor, mixName, PODS, storesFor, type Loadout, type Pod,
 } from '../sim/loadout';
 import { chooseSupport, type SupportChoice } from '../sim/mission';
 import type { TeamPlan } from '../sim/team';
 import { riskFactor, riskName } from '../sim/scoring';
-import { gridRef } from '../sim/terrain';
+import { gridRef, type World } from '../sim/terrain';
 import { threatOf, unitName, type UnitKind } from '../sim/units';
 import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
@@ -30,7 +30,7 @@ import { depotLine, noWingman, shortOf, trimToDepot } from './companyScreens';
 import { cycle, LINE_NAMES, Menu, num, pilotLine } from './menu';
 import { REGION } from '../sim/region';
 import { frontStrength, frontTag, START_STRENGTH } from '../sim/front';
-import { newWar, warCount, warTag } from '../sim/war';
+import { bridgeName, newWar, warCount, warTag } from '../sim/war';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { HELP_COST } from '../sim/scoring';
 import { saveSettings } from './settings';
@@ -278,7 +278,7 @@ export class BriefingScreen extends Menu {
     y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector${at}:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
     // what the enemy has learnt of how you fight (learn.ts), below the list
     const learnt = this.app.ctx.world.war?.lessons;
-    const hints = learnt ? intelHints(learnt) : [];
+    const hints = [...(learnt ? intelHints(learnt) : []), ...bridgesDown(this.app.ctx.world)];
     const tall = (t: string) => wrapRich(parseRich(t, P.text, PAPER_COLORS), W - 20, 'body').length * lineHeight('body');
     const below = tall('Overall, G-2 rates this mission moderate.') + 3 + hints.reduce((a, h) => a + tall(h), 0);
     const kinds = order.filter((k) => counts.get(k));
@@ -429,10 +429,29 @@ export class ArmingScreen extends Menu {
     if (r === 'outer' || r === 'inner' || r === 'tips') this.station = r;
   }
 
+  /** W or the warhead button: the chosen rocket pod pair's next warhead mix (loadout.ts RocketMix). */
+  private cycleMix(dir: number) {
+    const st = this.station === 'tips' ? null : this.station;
+    if (!st) return;
+    const l = this.app.loadout;
+    const key = st === 'inner' ? 'innerMix' : 'outerMix';
+    const mixes = mixesFor(l[st]);
+    if (mixes.length < 2) return;
+    l[key] = cycle(mixes, fitMix(l[st], l[key]), dir);
+  }
+
+  /** A pod changed: its warheads still fit it (a 12/7 split on a 7-tube pod goes to its main warhead). */
+  private fitMixes() {
+    const l = this.app.loadout;
+    l.innerMix = fitMix(l.inner, l.innerMix);
+    l.outerMix = fitMix(l.outer, l.outerMix);
+  }
+
   private change(r: ArmRow, dir: number) {
     const l = this.app.loadout;
     const before = { ...l };
     if (r === 'outer' || r === 'inner') l[r] = cycle(PODS, l[r], dir);
+    this.fitMixes();
     if (r === 'tips') l.sidewinders = !l.sidewinders;
     if (r === 'rounds') l.rounds = clamp(l.rounds + dir * 100, 0, MAX_ROUNDS);
     if (r === 'fuel') l.fuel = clamp(l.fuel + dir * 20, 100, MAX_FUEL);
@@ -453,6 +472,7 @@ export class ArmingScreen extends Menu {
     if (this.station === 'tips') this.station = 'outer';
     this.setRow(ARM_ROWS.indexOf(this.station));
     l[this.station] = l[this.station] === t.pod ? 'empty' : t.pod;
+    this.fitMixes();
     this.depotCheck(before);
   }
 
@@ -476,6 +496,7 @@ export class ArmingScreen extends Menu {
     else if (code === 'Escape') this.app.briefing();
     else if (code === 'KeyS') this.sick();
     else if (code === 'KeyC') this.clear();
+    else if (code === 'KeyW') this.cycleMix(1);
     else if (code === 'Enter' || code === 'Space') this.accept();
     else if (dir) this.change(ARM_ROWS[this.row], dir);
   }
@@ -499,7 +520,13 @@ export class ArmingScreen extends Menu {
     // with the company: what the depot holds, red for a moment when it is short
     const company = this.app.company;
     const short = this.clock - this.shortAt < 2;
-    if (company) g.text(short ? 'NOT IN THE DEPOT' : depotLine(company), 57, 172, short ? '#ff4030' : METAL.hi, 'small', 'center');
+    // a rocket pod pair: its warheads, a click (or W) for the next mix
+    const pod = this.station === 'tips' ? 'empty' : l[this.station];
+    const mixes = mixesFor(pod);
+    if (!short && mixes.length > 1) {
+      const mix = this.station === 'inner' ? l.innerMix : l.outerMix;
+      button(g, this.hits, { x: 9, y: 169, w: 96, h: 9 }, `W: ${mixName(pod, mix)}`, () => this.cycleMix(1), { style: 'grey', font: 'small' });
+    } else if (company) g.text(short ? 'NOT IN THE DEPOT' : depotLine(company), 57, 172, short ? '#ff4030' : METAL.hi, 'small', 'center');
     else g.text('CLICK STATION THEN WEAPON', 57, 172, METAL.hi, 'small', 'center');
 
     // --- +/- bars on blue
@@ -548,10 +575,10 @@ export class ArmingScreen extends Menu {
     const rx = 116, ry = 110;
     inset(g, rx, ry, 198, 69);
     const st = storesFor(l);
-    const per = (p: Pod, n: number) => 2 * ((l.inner === p ? n : 0) + (l.outer === p ? n : 0));
     const pad = (v: number, n: number) => String(v).padStart(n, '0');
     const left: [string, string][] = [['30MM RDS', pad(l.rounds, 4)], ['FUEL', pad(l.fuel, 4)], ['CHAFF', pad(l.chaff, 4)], ['FLARES', pad(l.flares, 4)]];
-    const right: [string, string][] = [['HELLFIRE', pad(st.hellfire, 2)], ['FFAR X7', pad(per('rockets7', 7), 2)], ['FFAR X19', pad(per('rockets19', 19), 2)], ['AIM-9L', pad(st.sidewinder, 2)]];
+    // the rockets by warhead: high explosive and flechette
+    const right: [string, string][] = [['HELLFIRE', pad(st.hellfire, 2)], ['FFAR HE', pad(st.rockets - st.flechette, 2)], ['FFAR FLE', pad(st.flechette, 2)], ['AIM-9L', pad(st.sidewinder, 2)]];
     const col = (rows: [string, string][], lx: number) => rows.forEach(([k, v], i) => {
       const y = ry + 4 + i * 9;
       g.text(k, lx, y, '#ffffff', 'big', 'right');
@@ -727,3 +754,15 @@ export class ChecklistScreen extends Menu {
   }
 }
 
+/** The intel's line on bridges down in the sector (PLAN.md 24.1): none, or one naming up to three. */
+function bridgesDown(world: World): string[] {
+  const war = world.war;
+  if (!war?.bridges || !world.bridges) return [];
+  const down = world.bridges.map((b, i) => ({ b, i })).filter(({ i }) => war.bridges![i]?.state === 'down');
+  if (!down.length) return [];
+  // in the sentence's own case, the zone's name kept as the map has it
+  const name = (i: number) => bridgeName(world, war.layout, i).replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge');
+  const names = down.slice(0, 3).map(({ b, i }) => `${name(i)} ({blue:${gridRef(b.x, b.z)}})`);
+  const more = down.length > 3 ? ` and ${down.length - 3} more` : '';
+  return [`{red:${down.length > 1 ? 'Bridges' : 'Bridge'} down:} ${names.join(', ')}${more}. Nothing drives across there.`];
+}

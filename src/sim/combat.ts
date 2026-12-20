@@ -74,13 +74,18 @@ export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
 export interface Stores {
   sidewinder: number;
   rockets: number;
+  /** How many of the rockets are flechette (M255A1); the rest are high explosive. */
+  flechette: number;
   hellfire: number;
   cannon: number; // rounds
   chaff: number; // cartridges
   flares: number;
 }
 
-export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, hellfire: 8, cannon: 1200, chaff: 30, flares: 30 };
+export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, cannon: 1200, chaff: 30, flares: 30 };
+
+/** The rocket warhead fired next. */
+export type Warhead = 'he' | 'flechette';
 
 export type { Vec3 };
 
@@ -138,6 +143,8 @@ export interface Missile {
   from?: Vec3;
   /** Air-to-air: the Kiowa's Stinger, not a Sidewinder (section 23). */
   stinger?: boolean;
+  /** A flechette rocket: the distance flown at which it bursts and throws its darts on (dispense). */
+  burst?: number;
   /** Air-to-air: where on the target the seeker steers, off its centre (set at launch from the seeker quality). */
   aimOff?: Vec3;
   /** Air-to-air: it took a flare, and flies after it, here. */
@@ -150,7 +157,8 @@ export interface Missile {
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
-export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth' | 'shell' | 'pall' | 'hedp';
+/** `darts`: a flechette warhead's burst, the puff of its expelling charge. */
+export type BlastKind = 'darts' | 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak' | 'earth' | 'shell' | 'pall' | 'hedp';
 
 export interface Blast {
   kind: BlastKind;
@@ -245,6 +253,8 @@ export interface Combat {
   /** Missiles and rockets fired this flight, every rearm included: the company's depot pays (company.ts). */
   spent: { hellfire: number; rockets: number; sidewinder: number };
   selected: Weapon;
+  /** With rockets up: which warhead fires (5 again switches, when both are aboard). */
+  warhead: Warhead;
   /** Locked unit id, or null. */
   lock: number | null;
   /** Unit under the crosshair that Space would lock, or null. */
@@ -475,7 +485,7 @@ const SIDEWINDER_COAST = 0.35;
 const SIDEWINDER_BITE = 1.1;
 const GUN_AZIMUTH = 95 * DEG;
 
-export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
+export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder' | 'flechette';
 // The 30 mm HEDP round (M789) gets through 25 mm of armour plate at 50 degrees: the light carriers'
 // 15-20 mm sides, a tank's roof, engine deck and rear, never its front (gunAspect). From the front
 // quarters or above it shreds the sights and periscopes outside the armour (gunSights): enough of
@@ -487,6 +497,8 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   sidewinder: { soft: 0, light: 12, heavy: 0, bunker: 0, field: 0 },
   round: { soft: 1, light: 0.5, heavy: 0.5, bunker: 0, field: 0.3 },
   rocket: { soft: 8, light: 5, heavy: 2.5, bunker: 1.5, field: 1.5 },
+  // darts: men, trucks and open gun crews (FLECHETTE_EXPOSED); they glance off any armour and earthworks
+  flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
 };
 /** A round coming down at least this steeply strikes a tank's roof or engine deck. */
@@ -623,6 +635,23 @@ export function pinnedTrack(full: number): number {
   return full * PIN_TRACK;
 }
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
+
+// The M255A1 flechette warhead: its fuze, set from the aim range at launch, bursts it this far short
+// of the aim point (never closer to the helicopter than FLECHETTE_ARM), and its 1,179 darts fly on
+// in a cone that widens FLECHETTE_TAN metres a metre from FLECHETTE_CORE across, thinning as it
+// spreads: within FLECHETTE_DENSE of the axis a unit takes the full sheaf, farther out less.
+// They reach FLECHETTE_REACH. Soft targets and open crews only (DAMAGE.flechette). [A]
+export const FLECHETTE_STANDOFF = 120;
+const FLECHETTE_ARM = 100;
+export const FLECHETTE_REACH = 450;
+const FLECHETTE_CORE = 2;
+const FLECHETTE_TAN = Math.tan(7 * DEG);
+const FLECHETTE_DENSE = 16;
+/** Light armour the darts still hurt: the towed gun's open crew, and helicopters. */
+const FLECHETTE_EXPOSED: ReadonlySet<UnitKind> = new Set(['s60', 'hind', 'hip']);
+const FLECHETTE_EXPOSED_HARM = 3;
+/** Dust kicked up where the sheaf meets the ground. */
+const FLECHETTE_PUFFS = 14;
 /**
  * The chain gun fires high explosive (HEDP): a round bursting on the ground harms what is within
  * this many metres of it, up to this share of a direct hit at the point of the burst.
@@ -632,7 +661,7 @@ const GUN_SPLASH_HARM = 0.4;
 /** Seconds the dust a 30 mm round throws up hangs over where it burst: a walked burst leaves a haze. */
 export const GUN_DUST_LIFE = 4;
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
+const BLAST_LIFE: Record<BlastKind, number> = { darts: 0.9, spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 
@@ -756,6 +785,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     stores: { ...FULL_STORES },
     spent: { hellfire: 0, rockets: 0, sidewinder: 0 },
     selected: 'cannon',
+    warhead: 'he',
     lock: null,
     candidate: null,
     stored: [],
@@ -1069,7 +1099,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   }
 
   keepStored(c);
-  if (input.select) c.selected = input.select;
+  if (input.select) selectWeapon(c, input.select);
   // realistic: the laser moves on to the target of the next Hellfire on its way
   if (input.realistic && optics < 2 && (c.handoff || c.lock === null)) {
     const next = nextLaserTarget(c, h, world);
@@ -1293,11 +1323,19 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         note(c, 'NO ROCKETS');
         return;
       }
+      // out of the warhead chosen: the other one comes up
+      const fl = c.warhead === 'flechette';
+      if ((fl ? s.flechette : s.rockets - s.flechette) <= 0) {
+        c.warhead = fl ? 'he' : 'flechette';
+        note(c, fl ? 'NO FLECHETTES. HE ROCKETS' : 'NO HE ROCKETS. FLECHETTES');
+        return;
+      }
       c.firedAt = c.time;
       shotFrom(c, eye, realistic);
       for (const side of [-1, 1]) {
-        if (s.rockets <= 0) break;
+        if ((fl ? s.flechette : s.rockets - s.flechette) <= 0) break;
         s.rockets--;
+        if (fl) s.flechette--;
         c.spent.rockets++;
         // a damaged wing station throws its rockets wide
         const wing = c.damage.systems[side < 0 ? SYS.portWing : SYS.stbdWing];
@@ -1305,7 +1343,10 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
         // the pods are harmonised on the aim point, drop allowed for
         const aim = realistic ? pylonSolution(c, h, world) : { at: sightPoint(c, h, world), v: [h.vx, h.vy, h.vz] as Vec3 };
         const dir = scatter(c.rand, aimFrom(p, aim.at, aim.v, ROCKET_SPEED, G * 0.3), nose, wing ? 0.025 : ROCKET_SPREAD);
-        c.missiles.push({ kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0, from: eye });
+        const r: Missile = { kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0, from: eye };
+        // the fire control sets the flechette fuze to burst short of the aim point
+        if (fl) r.burst = Math.max(FLECHETTE_ARM, len(sub(aim.at, p)) - FLECHETTE_STANDOFF);
+        c.missiles.push(r);
       }
       c.events.push({ sound: 'rocket', p: eye });
       return;
@@ -1656,6 +1697,11 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     }
     // an air-to-air missile goes off only by its target: the Sidewinder's proximity fuse at the
     // closest point inside it, the Stinger when it strikes; a decoyed one goes nowhere near it
+    // a flechette rocket's fuze: at its set range the darts go on in a cone
+    if (m.burst !== undefined && m.travelled >= m.burst) {
+      dispense(c, m, world, null);
+      continue;
+    }
     let hit: { u: Unit; p: Vec3; miss?: number } | null = null;
     if (m.kind !== 'sidewinder') hit = hitUnit(c, m.p, p1);
     else if (m.target !== undefined && !m.lure) {
@@ -1667,6 +1713,13 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     const ground = solidHeight(world, p1[0], p1[2]);
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
+      // a flechette rocket that strikes before its fuze: the darts go off there
+      if (m.burst !== undefined) {
+        m.p = at;
+        dispense(c, m, world, hit?.u ?? null);
+        alarmAt(c, world, at, m.from);
+        continue;
+      }
       explode(c, m, at, hit?.u ?? null, hit?.miss);
       alarmAt(c, world, at, m.from);
       laserDone(c, m);
@@ -1801,6 +1854,67 @@ export function aamHarm(miss: number, stinger: boolean, roll: number): number {
   return 1 - (1 - SIDEWINDER_EDGE) * Math.min(1, (miss - SIDEWINDER_FULL) / (SIDEWINDER_FUSE - SIDEWINDER_FULL));
 }
 
+/**
+ * A weapon key: that weapon comes up. Rockets come up with high explosive when there is any;
+ * the rockets key again, with both aboard, switches the warhead.
+ */
+function selectWeapon(c: Combat, w: Weapon) {
+  const s = c.stores;
+  const he = s.rockets - s.flechette;
+  if (w === 'rockets' && c.selected === 'rockets') {
+    const next: Warhead = c.warhead === 'he' ? 'flechette' : 'he';
+    if ((next === 'he' ? he : s.flechette) > 0) {
+      c.warhead = next;
+      note(c, next === 'he' ? 'HE ROCKETS' : 'FLECHETTES');
+    }
+  } else if (w === 'rockets') c.warhead = he > 0 || s.flechette === 0 ? 'he' : 'flechette';
+  c.selected = w;
+}
+
+/** A unit's share of a flechette sheaf from p along dir (unit vector): 0 outside it or behind cover. */
+export function sheafShare(world: World, p: Vec3, dir: Vec3, u: Unit): number {
+  const q = unitCentre(u);
+  const rel = sub(q, p);
+  const along = dot(rel, dir);
+  if (along <= 0 || along > FLECHETTE_REACH) return 0;
+  const off = Math.max(0, len(sub(rel, [dir[0] * along, dir[1] * along, dir[2] * along])) - UNIT_TYPES[u.kind].radius * 0.6);
+  const cone = FLECHETTE_CORE + along * FLECHETTE_TAN;
+  if (off > cone || !lineOfSight(world, p, q)) return 0;
+  const dense = Math.min(1, (FLECHETTE_DENSE / cone) ** 2);
+  return dense * (1 - 0.5 * (off / cone));
+}
+
+/**
+ * A flechette rocket bursts (at its fuze range, or where it struck first): a puff, and the darts
+ * go on along its flight in a cone, into everything soft in it, kicking up dust where they land.
+ */
+function dispense(c: Combat, m: Missile, world: World, direct: Unit | null) {
+  const p = m.p;
+  const dir = norm(m.v);
+  blast(c, 'darts', [...p] as Vec3);
+  // the expelling charge: a pop like a flare cartridge's
+  c.events.push({ sound: 'decoy', p: [...p] as Vec3 });
+  for (const u of c.units) {
+    if (!u.alive) continue;
+    const f = u === direct ? 1 : sheafShare(world, p, dir, u);
+    if (f <= 0) continue;
+    if (armorOf(u.kind) !== 'soft' && !FLECHETTE_EXPOSED.has(u.kind)) blast(c, 'spark', unitCentre(u));
+    damage(c, u, 'flechette', f, m.by);
+  }
+  // where the sheaf meets the ground, a spatter of dust across it
+  for (let r = 20; r <= FLECHETTE_REACH; r += 20) {
+    const q = add(p, dir, r);
+    if (q[1] > solidHeight(world, q[0], q[2])) continue;
+    const cone = FLECHETTE_CORE + r * FLECHETTE_TAN;
+    for (let i = 0; i < FLECHETTE_PUFFS; i++) {
+      const a = c.rand() * Math.PI * 2, d = Math.sqrt(c.rand()) * cone;
+      const x = q[0] + Math.cos(a) * d, z = q[2] + Math.sin(a) * d * 1.6;
+      c.blasts.push({ kind: 'dust', p: [x, solidHeight(world, x, z), z], age: 0, life: 0.5 + 0.3 * c.rand() });
+    }
+    break;
+  }
+}
+
 function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: number) {
   if (m.kind === 'hellfire' && m.travelled < HELLFIRE_ARM) {
     blast(c, 'dud', at);
@@ -1849,6 +1963,8 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   if (u.enemy && hullDown(c, u)) f *= HULL_DOWN_HIT;
   const heavy = armorOf(u.kind) === 'heavy';
   let harm = DAMAGE[kind][armorOf(u.kind)] * f;
+  // darts find the towed gun's crew and a helicopter's skin, though both count as light armour
+  if (kind === 'flechette' && FLECHETTE_EXPOSED.has(u.kind)) harm = FLECHETTE_EXPOSED_HARM * f;
   // the 30 mm stops a tank but cannot destroy it
   if (kind === 'round' && heavy) harm = Math.min(harm, Math.max(0, u.hp - IMMOBILE_HP));
   u.hp -= harm;
@@ -1976,6 +2092,7 @@ function wingStations(c: Combat) {
     if (d.systems[sys] === 2 && !d.wingLost[i]) {
       d.wingLost[i] = true;
       c.stores.rockets = Math.floor(c.stores.rockets / 2);
+      c.stores.flechette = Math.min(c.stores.rockets, Math.floor(c.stores.flechette / 2));
       c.stores.hellfire = Math.floor(c.stores.hellfire / 2);
       note(c, i === 0 ? 'PORT WING STORES LOST' : 'STBD WING STORES LOST');
     }

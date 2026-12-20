@@ -125,7 +125,7 @@ export function flightStyle(
   const into = track.find((p) => enemyAt(p.x, p.z));
   return {
     far: mine.filter((u) => (u.downFrom ?? 0) >= FAR).length,
-    close: mine.filter((u) => u.downBy === 'round' || u.downBy === 'rocket').length,
+    close: mine.filter((u) => u.downBy === 'round' || u.downBy === 'rocket' || u.downBy === 'flechette').length,
     all: mine.length,
     cross: into ? [into.x, into.z] : null,
     won,

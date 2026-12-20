@@ -2,7 +2,7 @@
 // (cockpitArt.ts) into the slots defined in cockpitLayout.ts.
 
 import { PAL } from '../render/palette';
-import type { Blip, Stores, Weapon } from '../sim/combat';
+import type { Blip, Stores, Warhead, Weapon } from '../sim/combat';
 import { LAMP_LETTERS, type SystemState } from '../sim/damage';
 import { airspeedKt, groundTrack, torque, vsiFpm, type Env, type Heli } from '../sim/flight';
 import { FT, wrapPi } from '../sim/math';
@@ -14,7 +14,7 @@ import { paintKiowaArt } from './cockpitKiowaArt';
 import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
-import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
+import { drawCockpitHud, drawTargeting, LOCK_SHADES, weaponCount } from './hud';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, SIDE_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
@@ -105,6 +105,8 @@ export interface CockpitState {
   look: -1 | 0 | 1;
   stores: Stores;
   selected: Weapon;
+  /** The rocket warhead up: high explosive or flechette. */
+  warhead?: Warhead;
   targeting: Targeting;
   flash: number; // 0..1 red screen flash
   clock: number; // seconds
@@ -696,8 +698,11 @@ function drawStores(g: Gfx, s: CockpitState) {
     const y = STORES.y + Math.floor(i / 3) * 6.5;
     const lit = s.selected === (key as string);
     if (lit) g.rect(x + 0.5, y + 0.5, cw - 1, 5.5, col);
-    g.text(label, x + 1.5, y + 1, lit ? '#000' : col, 'small');
-    g.text(String(s.stores[key]), x + cw - 1.5, y + 1, lit ? '#000' : PAL.white, 'small', 'right');
+    // the rockets cell: the warhead up and how many of it (FLE for flechettes)
+    const fle = key === 'rockets' && s.warhead === 'flechette';
+    g.text(fle ? 'FLE' : label, x + 1.5, y + 1, lit ? '#000' : col, 'small');
+    const n = key === 'rockets' ? weaponCount(s.stores, 'rockets', s.warhead) : s.stores[key];
+    g.text(String(n), x + cw - 1.5, y + 1, lit ? '#000' : PAL.white, 'small', 'right');
   });
 }
 
