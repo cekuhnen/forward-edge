@@ -23,6 +23,7 @@ import type { Heli } from './flight';
 import { theirEnd } from './mission';
 import { RAID_FAR, RAID_NEAR, raidClock, routeClear } from './raid';
 import { spanCount, terrainHeight, type World } from './terrain';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { bridgeName, linkCut, type WarMap } from './war';
 
@@ -32,8 +33,11 @@ export const CHARGE_TIME = 45;
 /** HQ calls the column's time left at these seconds (to the bridge). */
 const CALLS = [120, 60];
 
-/** `moot`: the bridge fell some other way (your own hand) before the charges did. */
-export type SappersState = 'none' | 'pending' | 'on' | 'charging' | 'beaten' | 'blown' | 'moot' | 'dropped';
+/**
+ * `moot`: the bridge fell some other way (your own hand) before the charges did. `turned`: they
+ * turned back at another bridge down on their road (PLAN.md 24.6): it stands, no bonus.
+ */
+export type SappersState = 'none' | 'pending' | 'on' | 'charging' | 'beaten' | 'blown' | 'moot' | 'dropped' | 'turned';
 
 export interface Sappers extends FlashTimer {
   state: SappersState;
@@ -49,6 +53,8 @@ export interface Sappers extends FlashTimer {
   /** Seconds left setting the charges, once at the bridge. */
   charge: number;
   calls: number;
+  /** Held at a bridge down on their road (traffic.ts). */
+  jam?: Jam;
 }
 
 /** Decided at take-off: `on` when the flight's flash traffic is the sappers (flash.ts). */
@@ -81,7 +87,10 @@ export function sappersPlace(c: Combat, world: World, x: number, z: number, i: n
   const s = theirEnd(world, i);
   const { path } = routeFromNorth(world, [b.x + b.ux * s * b.half, b.z + b.uz * s * b.half]);
   const clock = Math.min(raidClock(d), path.length / COLUMN_SPEED);
-  return { path, s: path.length - COLUMN_SPEED * clock, clock };
+  const start = path.length - COLUMN_SPEED * clock;
+  // another bridge down on their road, no pontoon: they can't get there (PLAN.md 24.6)
+  if (routeCut(world, path, start)) return null;
+  return { path, s: start, clock };
 }
 
 function addUnit(c: Combat, world: World, kind: UnitKind, x: number, z: number, heading: number, group: number): Unit {
@@ -132,25 +141,36 @@ function blow(p: Sappers, c: Combat, world: World): FlashNews {
   return { ...noNews(), radio: [`HQ: SAPPERS DROPPED ${p.name}. OUR ATTACK MUST CROSS WITHOUT IT`], marks: [{ x: b.x, z: b.z, kind: 'hit', label: 'BRIDGE BLOWN' }], ins: 'restore' };
 }
 
-/** Move the column `dist` metres on, unless a vehicle is off to cover. True when the lead is there. */
-function drive(p: Sappers, c: Combat, world: World, dist: number): boolean {
+/**
+ * Move the column `dist` metres on in `dt` seconds, unless a vehicle is off to cover; held short
+ * of another bridge down, then back the way it came (traffic.ts). True when the lead is there.
+ */
+function drive(p: Sappers, c: Combat, world: World, dist: number, dt: number): boolean {
   const vehicles = p.ids.map((id) => c.units[id]);
   if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return false;
-  p.s = Math.min(p.path.length, p.s + dist);
+  const jam = (p.jam ??= newJam());
+  const r = driveOn(world, p.path, p.s, vehicles.length, COLUMN_GAP, dist, dt, jam, true);
+  p.s = r.s;
   vehicles.forEach((u, i) => {
     if (!u.alive || u.immobile) return;
-    const q = pointAt(p.path, p.s - i * COLUMN_GAP);
+    const q = placeAt(world, p.path, r.pos[i], !!jam.back);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
-  return p.s >= p.path.length;
+  if (r.turned) p.state = 'turned';
+  return !jam.back && p.s >= p.path.length;
 }
 
 /** `dt` seconds of the column on: driving, then setting the charges. */
 function onward(p: Sappers, c: Combat, world: World, dt: number): FlashNews {
   const news = noNews();
+  // turned back: home along the road
+  if (p.state === 'turned') {
+    drive(p, c, world, COLUMN_SPEED * dt, dt);
+    return news;
+  }
   // dropped some other way meanwhile: nothing left to do
   if (bridgeDown(world.bridges![p.bridge])) {
     p.state = 'moot';
@@ -159,7 +179,8 @@ function onward(p: Sappers, c: Combat, world: World, dt: number): FlashNews {
   if (trucksDown(p, c)) return beaten(p);
   if (p.state === 'on') {
     const left = (p.path.length - p.s) / COLUMN_SPEED;
-    if (!drive(p, c, world, COLUMN_SPEED * dt)) {
+    if (!drive(p, c, world, COLUMN_SPEED * dt, dt)) {
+      if ((p.state as SappersState) === 'turned') return { ...news, radio: [`HQ: SAPPERS TURNED BACK AT THE RIVER. ${p.name} STANDS`], ins: 'restore' };
       if (p.calls < CALLS.length && left <= CALLS[p.calls]) {
         while (p.calls < CALLS.length && left <= CALLS[p.calls]) p.calls++;
         const m = Math.round(left / 60);
@@ -196,12 +217,12 @@ export function stepSappers(p: Sappers, c: Combat, world: World, h: Heli, fuel: 
     p.bridge = i;
     return launch(p, c, world, h, place);
   }
-  if (p.state !== 'on' && p.state !== 'charging') return noNews();
+  if (p.state !== 'on' && p.state !== 'charging' && p.state !== 'turned') return noNews();
   return onward(p, c, world, dt);
 }
 
 /** Time on the ground (rearm, repair) while the sappers drive: they go on for `seconds`. */
 export function sappersPass(p: Sappers, c: Combat, world: World, seconds: number): FlashNews {
-  if (p.state !== 'on' && p.state !== 'charging') return noNews();
+  if (p.state !== 'on' && p.state !== 'charging' && p.state !== 'turned') return noNews();
   return onward(p, c, world, seconds);
 }

@@ -1593,6 +1593,8 @@ export class Game {
     const place = d ? `${d.on.split(' ')[0].toLowerCase()} ${d.name}` : '';
     if (d?.state === 'beaten') lines.push(`{blue:You stopped the column before it dug in ${place}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (d?.state === 'dug') lines.push(`{red:The enemy dug in ${place}.}`);
+    // stopped at a bridge down (PLAN.md 24.6): it worked, but no bonus
+    if (d?.state === 'turned') lines.push(`{ink:The column for ${d.name} turned back at a bridge down.}`);
     if (this.search?.state === 'beaten') lines.push(`{blue:You hunted down the raiders: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (this.search?.state === 'escaped') lines.push('{red:The raiders got back to their lines.}');
     const k = this.contact;
@@ -1609,6 +1611,8 @@ export class Game {
     const bridge = sa && sa.name ? sa.name.replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge') : '';
     if (sa?.state === 'beaten') lines.push(`{blue:You stopped the sappers at ${bridge}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
     if (sa?.state === 'blown') lines.push(`{red:Enemy sappers dropped ${bridge}. Our attack must cross without it.}`);
+    if (sa?.state === 'turned') lines.push(`{ink:The sappers for ${bridge} turned back at another bridge down.}`);
+    if (sp?.state === 'turned') lines.push(`{ink:The supply trucks for the ${sp.label} at ${sp.grid} turned back at a bridge down.}`);
     if (sp?.state === 'delivered') lines.push(`{red:Supplies got through: ${sp.back} of the ${sp.label} at ${sp.grid} back in action.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);

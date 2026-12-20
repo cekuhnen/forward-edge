@@ -28,7 +28,8 @@ import type { Heli } from './flight';
 import { objectiveDone } from './mission';
 import { armedForHinds, RAID_FAR, RAID_NEAR, raidClock, routeClear } from './raid';
 import { REGION } from './region';
-import { gridRef, terrainHeight, type World, type XZ } from './terrain';
+import { gridRef, type World, type XZ } from './terrain';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { UNIT_TYPES, type Unit } from './units';
 
 /** A group with this many of its ground units destroyed is worth resupplying. */
@@ -42,7 +43,8 @@ const PARK_SHORT = 100;
 /** HQ calls the carriers' time left at these seconds. */
 const CALLS = [120, 60];
 
-export type SupplyState = 'none' | 'pending' | 'on' | 'beaten' | 'delivered' | 'dropped';
+/** `turned`: the trucks turned back at a bridge down (PLAN.md 24.6): nothing delivered, no bonus. */
+export type SupplyState = 'none' | 'pending' | 'on' | 'beaten' | 'delivered' | 'dropped' | 'turned';
 export type Carrier = 'hips' | 'trucks';
 
 export interface Supply extends FlashTimer {
@@ -69,6 +71,8 @@ export interface Supply extends FlashTimer {
   back: number;
   clock: number;
   calls: number;
+  /** The trucks held at a bridge down (traffic.ts). */
+  jam?: Jam;
 }
 
 /** Decided at take-off: `on` when the flight's flash traffic is the supply run (flash.ts), and when. */
@@ -98,6 +102,8 @@ export interface SupplyPlace {
   /** Trucks: the road, the lead's start along it, and seconds loading there first. */
   path: Path;
   s: number;
+  /** A bridge down on the trucks' road (PLAN.md 24.6): only the Hips can go. */
+  cut: boolean;
   truckWait: number;
 }
 
@@ -131,7 +137,8 @@ export function supplyPlace(c: Combat, world: World, x: number, z: number): Supp
     const path = routeFromNorth(world, at).path;
     const end = Math.max(0, path.length - PARK_SHORT);
     const drive = Math.min(clock, end / COLUMN_SPEED);
-    return { to: g, at, clock, hipFrom, hipWait: clock - fly, path, s: end - COLUMN_SPEED * drive, truckWait: clock - drive };
+    const s = end - COLUMN_SPEED * drive;
+    return { to: g, at, clock, hipFrom, hipWait: clock - fly, path, s, truckWait: clock - drive, cut: routeCut(world, path, s) };
   }
   return null;
 }
@@ -242,20 +249,28 @@ function move(v: Supply, c: Combat, world: World, dt: number): FlashNews {
     }
     return news;
   }
-  if (v.s >= v.end) return news;
+  const jam = (v.jam ??= newJam());
+  if (v.s >= v.end && !jam.back) return news;
   const trucks = v.ids.map((id) => c.units[id]);
   // halted while one is off to cover (react.ts), as the convoy
   if (trucks.some((u) => u.alive && c.react.moves.has(u.id))) return news;
-  v.s = Math.min(v.end, v.s + COLUMN_SPEED * dt);
+  // held short of a bridge down; after a while they turn back (traffic.ts)
+  const d = driveOn(world, v.path, v.s, trucks.length, COLUMN_GAP, Math.min(v.end - v.s, COLUMN_SPEED * dt), dt, jam, true);
+  v.s = d.s;
   trucks.forEach((u, i) => {
     if (!u.alive) return;
-    const q = pointAt(v.path, v.s - i * COLUMN_GAP);
+    const q = placeAt(world, v.path, d.pos[i], !!jam.back);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
-  if (v.s >= v.end && !objectiveDone(c, v.to)) for (const u of trucks) if (u.alive) deliver(v, c, news);
+  if (d.turned && v.state === 'on') {
+    v.state = 'turned';
+    news.radio.push('HQ: SUPPLY TRUCKS TURNED BACK AT THE RIVER');
+    news.ins = 'restore';
+  }
+  if (!jam.back && v.s >= v.end && !objectiveDone(c, v.to)) for (const u of trucks) if (u.alive) deliver(v, c, news);
   return news;
 }
 
@@ -291,8 +306,11 @@ export function stepSupply(v: Supply, c: Combat, world: World, h: Heli, fuel: nu
     if (!carriers.length) return noNews();
     const p = supplyPlace(c, world, h.x, h.z);
     if (!p) return noNews();
+    // the trucks can't get there over a bridge down: the Hips, if you are armed for them
+    const can = p.cut ? carriers.filter((k) => k === 'hips') : carriers;
+    if (!can.length) return noNews();
     // what you are armed for; half and half when both
-    return launch(v, c, world, h, p, carriers.length > 1 && c.rand() < 0.5 ? carriers[1] : carriers[0]);
+    return launch(v, c, world, h, p, can.length > 1 && c.rand() < 0.5 ? can[1] : can[0]);
   }
   if (!v.ids.length) return noNews();
   const news = settle(v, c, move(v, c, world, dt));

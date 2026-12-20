@@ -23,6 +23,7 @@ import type { Heli } from './flight';
 import { CRUISE, RAID_FAR, RAID_MAX, RAID_NEAR, RAID_ROUNDS, raidClock, routeClear } from './raid';
 import { scoutFlying } from './scout';
 import { gridRef, terrainHeight, type World } from './terrain';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { enemySide, frontZones } from './war';
 
@@ -79,6 +80,10 @@ export interface Search extends FlashTimer {
   nextReport: number;
   contact: boolean;
   warned: boolean;
+  /** Held at a bridge down on their way home (traffic.ts): trapped, they don't turn back. */
+  jam?: Jam;
+  /** HQ has said they are trapped at the river. */
+  trapped?: boolean;
 }
 
 /** Decided at take-off: `on` when the flight's flash traffic is search and destroy (flash.ts), and when. */
@@ -139,6 +144,8 @@ export function searchPlace(c: Combat, world: World, x: number, z: number): Sear
     // near the fighting, not already in the enemy's ground
     if (enemySide(world, start.x, start.z, START_MARGIN)) continue;
     if (!routeClear(c, x, z, start.x, start.z)) continue;
+    // a bridge down on their way home, no pontoon: they would never get away (PLAN.md 24.6)
+    if (routeCut(world, path, s0)) continue;
     best = { zone: id, path, s: s0, escapeS, clock };
     bestD = d;
   }
@@ -193,19 +200,24 @@ function launch(f: Search, c: Combat, world: World, place: SearchPlace): FlashNe
   };
 }
 
-/** Drive on `dist` metres, unless a vehicle is off to cover; on to the north edge once home. */
-function drive(f: Search, c: Combat, world: World, dist: number) {
+/**
+ * Drive on `dist` metres in `dt` seconds, unless a vehicle is off to cover; on to the north edge
+ * once home. A bridge down in the way traps them at the river (traffic.ts). True when held there.
+ */
+function drive(f: Search, c: Combat, world: World, dist: number, dt: number): boolean {
   const vehicles = f.ids.map((id) => c.units[id]);
-  if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return;
-  f.s = Math.min(f.path.length, f.s + dist);
+  if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return false;
+  const r = driveOn(world, f.path, f.s, vehicles.length, RAIDER_GAP, dist, dt, (f.jam ??= newJam()), false);
+  f.s = r.s;
   vehicles.forEach((u, i) => {
     if (!u.alive || u.immobile) return;
-    const q = pointAt(f.path, f.s - i * RAIDER_GAP);
+    const q = placeAt(world, f.path, r.pos[i]);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
+  return r.held;
 }
 
 /** How the hunt ends, if it has: all destroyed, or home. */
@@ -236,13 +248,17 @@ export function stepSearch(f: Search, c: Combat, world: World, h: Heli, fuel: nu
     return place ? launch(f, c, world, place) : noNews();
   }
   // home, they drive on to the edge as ordinary units
-  if (f.state === 'escaped') drive(f, c, world, RAIDER_SPEED * dt);
+  if (f.state === 'escaped') drive(f, c, world, RAIDER_SPEED * dt, dt);
   if (f.state !== 'on') return noNews();
   f.time += dt;
-  drive(f, c, world, RAIDER_SPEED * dt);
+  const held = drive(f, c, world, RAIDER_SPEED * dt, dt);
   const end = settle(f, c);
   if (end) return end;
   const news = noNews();
+  if (held && !f.trapped) {
+    f.trapped = true;
+    news.radio.push('HQ: RAIDERS TRAPPED AT THE RIVER. THE BRIDGE IS DOWN');
+  }
   // in sight: the gunner calls it, once; HQ holds its reports meanwhile
   const sight = f.ids.find((id) => {
     const u = c.units[id];
@@ -268,10 +284,10 @@ export function stepSearch(f: Search, c: Combat, world: World, h: Heli, fuel: nu
 
 /** Time on the ground (rearm, repair) while the raiders drive: they go on for `seconds`; a fresh report on take-off. */
 export function searchPass(f: Search, c: Combat, world: World, seconds: number): FlashNews {
-  if (f.state === 'escaped') drive(f, c, world, RAIDER_SPEED * seconds);
+  if (f.state === 'escaped') drive(f, c, world, RAIDER_SPEED * seconds, seconds);
   if (f.state !== 'on') return noNews();
   f.time += seconds;
-  drive(f, c, world, RAIDER_SPEED * seconds);
+  drive(f, c, world, RAIDER_SPEED * seconds, seconds);
   f.nextReport = f.time;
   return settle(f, c) ?? noNews();
 }

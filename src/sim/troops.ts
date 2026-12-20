@@ -39,6 +39,7 @@ import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World, type 
 import { armorOf, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
 import { bridgeName, zoneAt, type WarMap } from './war';
 import { theirEnd } from './mission';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { enoughAcross, SEIZE_BEYOND, SEIZE_LATE, SEIZE_SAPPERS, stepSeize, sappersDown, type Seize, type SeizePlan } from './seize';
 import { add, len, scale, sub, type Vec3 } from './vec';
 
@@ -390,6 +391,9 @@ export interface Column {
   late: number;
   /** TAKE THE BRIDGE INTACT (seize.ts): the bridge on its way, and the sappers there. */
   seize?: Seize;
+  /** Held at a bridge down (traffic.ts, PLAN.md 24.6): it holds there, and says so once. */
+  jam?: Jam;
+  blocked?: boolean;
 }
 
 /** TROOPS IN CONTACT: the enemy's attack on one of our positions. */
@@ -828,15 +832,21 @@ function stepColumn(c: Combat, world: World, h: Heli, dt: number) {
     v.state = 'move';
     say(c, `${v.callsign}: MOVING ON`);
   }
-  v.s = Math.min(v.path.length, v.s + v.speed * dt);
+  // short of a bridge down it holds at the river, bunched; over a pontoon it crosses (traffic.ts)
+  const d = driveOn(world, v.path, v.s, units.length, v.gap, v.speed * dt, dt, (v.jam ??= newJam()), false);
+  v.s = d.s;
+  if (d.held && !v.blocked) {
+    v.blocked = true;
+    say(c, `${v.callsign}: BRIDGE DOWN AHEAD. HOLDING AT THE RIVER`);
+  }
   const held = v.seize?.held;
   units.forEach((u, i) => {
     // left on the near bank when the bridge fell
     if (!u.alive || held?.has(i)) return;
-    const q = pointAt(v.path, v.s - i * v.gap);
+    const q = placeAt(world, v.path, d.pos[i]);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
   if (v.s >= v.path.length) {
@@ -1100,7 +1110,8 @@ function planAttack(world: World, map: WarMap, id: number, rand: () => number, o
     // the column sets off out of the enemy's reach, as the positions stand: a longer drive if it must
     const road = roadRoute(world, start, goal);
     const route = [ATTACK_ROUTE, ATTACK_ROUTE * 1.5].map((max) => lastOf(road, max)).find(([[x, z]]) => !groups.some((g) => Math.hypot(g.x - x, g.z - z) < GROUP_CLEAR));
-    if (!route) continue;
+    // a bridge down on the way, no pontoon: the column would only reach the river (PLAN.md 24.6)
+    if (!route || routeCut(world, makePath(route))) continue;
     const enemy = ambushOn(world, route, AMBUSH_KINDS[REGION.id], id, rand, ours);
     if (!enemy) continue;
     const ax = enemy.reduce((s, u) => s + u.x, 0) / enemy.length, az = enemy.reduce((s, u) => s + u.z, 0) / enemy.length;
@@ -1164,7 +1175,7 @@ function planSeize(world: World, map: WarMap, id: number, rand: () => number, ou
   const road = roadRoute(world, start, approach).filter((p, k, all) => k === 0 || k === all.length - 1 || onNear(p));
   const full: XZ[] = [...road, nearEnd, farEnd, goal];
   const route = [ATTACK_ROUTE, ATTACK_ROUTE * 1.5].map((max) => lastOf(full, max)).find(([[x, z]]) => !groups.some((g) => Math.hypot(g.x - x, g.z - z) < GROUP_CLEAR));
-  if (!route) return null;
+  if (!route || routeCut(world, makePath(route))) return null;
   const enemy = ambushOn(world, route, AMBUSH_KINDS[REGION.id], id, rand, ours);
   if (!enemy) return null;
   // the sappers: off the road just past the far end, facing the bridge
@@ -1244,6 +1255,8 @@ function planEscort(world: World, map: WarMap, id: number, rand: () => number, o
   const d = Math.hypot(b.x - home.x, b.z - home.z) || 1;
   const ux = (b.x - home.x) / d, uz = (b.z - home.z) / d;
   const route = roadRoute(world, [home.x + ux * 400, home.z + uz * 400], [b.x - ux * 300, b.z - uz * 300]);
+  // not offered while its route is cut by a bridge down (PLAN.md 24.6)
+  if (routeCut(world, makePath(route))) return null;
   const enemy = ambushOn(world, route, ESCORT_AMBUSH, id, rand, ours);
   if (!enemy) return null;
   const p = makePath(route);

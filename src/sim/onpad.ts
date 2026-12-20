@@ -26,6 +26,7 @@ import { BASE_COVER, createThreatStates } from './enemy';
 import type { FlightLog } from './flightlog';
 import { enemySide } from './war';
 import { objectiveDone } from './mission';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { onLowland, terrainHeight, type World, type XZ } from './terrain';
 import { THREATS, UNIT_TYPES, type Unit, type UnitKind } from './units';
 import type { Vec3 } from './vec';
@@ -80,8 +81,10 @@ export interface Convoy {
   own: number;
   /** It came along a road (else straight across country). */
   road: boolean;
-  /** Done: arrived, or destroyed. */
+  /** Done: arrived, destroyed, or turned back at a bridge down and gone home. */
   over: boolean;
+  /** Held at a bridge down (traffic.ts, PLAN.md 24.6): it waits, then turns back. */
+  jam?: Jam;
 }
 
 export interface PadTurn {
@@ -308,6 +311,8 @@ function sendConvoy(c: Combat, world: World, lost: Map<number, number>): boolean
   const us = c.units.filter((u) => u.group === to && !u.air);
   const dest: XZ = [us.reduce((a, u) => a + u.x, 0) / us.length, us.reduce((a, u) => a + u.z, 0) / us.length];
   const { path, road } = routeFromNorth(world, dest);
+  // a bridge down on the way, no pontoon: it can't get there (PLAN.md 24.6)
+  if (routeCut(world, path)) return false;
   const own = c.groups.length;
   const start = pointAt(path, 0);
   c.groups.push({ id: own, x: start.x, z: start.z, label: 'CONVOY' });
@@ -334,17 +339,24 @@ export function stepConvoy(c: Combat, world: World, dt: number): number {
     return 0;
   }
   if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return 0;
-  v.s = Math.min(v.path.length, v.s + CONVOY_SPEED * dt);
+  // held short of a bridge down, bunched; after a while it turns back (traffic.ts)
+  const jam = (v.jam ??= newJam());
+  const d = driveOn(world, v.path, v.s, vehicles.length, CONVOY_GAP, CONVOY_SPEED * dt, dt, jam, true);
+  v.s = d.s;
   vehicles.forEach((u, i) => {
-    if (!u.alive) return;
-    const q = pointAt(v.path, v.s - i * CONVOY_GAP);
     // an immobilized tank stays where it was stopped
-    if (u.immobile) return;
+    if (!u.alive || u.immobile) return;
+    const q = placeAt(world, v.path, d.pos[i], !!jam.back);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
+  // turned back: home along the road, and nothing for the group it was sent to
+  if (jam.back) {
+    if (d.pos.every((p) => p <= 0)) v.over = true;
+    return 0;
+  }
   if (v.s < v.path.length) return 0;
   v.over = true;
   if (objectiveDone(c, v.to)) return 0;

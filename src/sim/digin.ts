@@ -17,6 +17,7 @@
 
 import type { Combat } from './combat';
 import { pointAt, routeFromNorth, type Path } from './drive';
+import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
 import { createThreatStates } from './enemy';
 import { clockFrom, flashStep, flashTimer, noNews, type FlashNews, type FlashTimer } from './flash';
 import type { Heli } from './flight';
@@ -39,7 +40,8 @@ const DIG_SPREAD = 70;
 /** HQ calls the column's time left at these seconds. */
 const CALLS = [120, 60];
 
-export type DigInState = 'none' | 'pending' | 'on' | 'beaten' | 'dug' | 'dropped';
+/** `turned`: the column turned back at a bridge down (PLAN.md 24.6): nobody digs in, no bonus. */
+export type DigInState = 'none' | 'pending' | 'on' | 'beaten' | 'dug' | 'dropped' | 'turned';
 
 export interface DigIn extends FlashTimer {
   state: DigInState;
@@ -58,6 +60,8 @@ export interface DigIn extends FlashTimer {
   /** The clock it was set, seconds, and the time calls made. */
   clock: number;
   calls: number;
+  /** Held at a bridge down (traffic.ts). */
+  jam?: Jam;
 }
 
 /** Decided at take-off: `on` when the flight's flash traffic is the dig-in race (flash.ts), and when. */
@@ -92,7 +96,10 @@ export function digInPlace(c: Combat, world: World, x: number, z: number): { zon
       clock = path.length / COLUMN_SPEED;
       if (clock < (TRIP_MARGIN * d) / CRUISE + TRIP_SPARE) continue;
     }
-    best = { zone: id, path, s: path.length - COLUMN_SPEED * clock, clock };
+    const s = path.length - COLUMN_SPEED * clock;
+    // a bridge down on the way, no pontoon: it can't get there (PLAN.md 24.6)
+    if (routeCut(world, path, s)) continue;
+    best = { zone: id, path, s, clock };
     bestD = d;
   }
   return best;
@@ -155,20 +162,32 @@ function digIn(d: DigIn, c: Combat, world: World): FlashNews {
   return news;
 }
 
-/** Move the column `dist` metres on, unless a vehicle is off to cover. True when the lead is there. */
-function drive(d: DigIn, c: Combat, world: World, dist: number): boolean {
+/**
+ * Move the column `dist` metres on in `dt` seconds, unless a vehicle is off to cover; held short
+ * of a bridge down, then back the way it came (traffic.ts). 'there' when the lead is there,
+ * 'turned' on the step it turns back.
+ */
+function drive(d: DigIn, c: Combat, world: World, dist: number, dt: number): 'there' | 'turned' | null {
   const vehicles = d.ids.map((id) => c.units[id]);
-  if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return false;
-  d.s = Math.min(d.path.length, d.s + dist);
+  if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return null;
+  const jam = (d.jam ??= newJam());
+  const r = driveOn(world, d.path, d.s, vehicles.length, COLUMN_GAP, dist, dt, jam, true);
+  d.s = r.s;
   vehicles.forEach((u, i) => {
     if (!u.alive || u.immobile) return;
-    const q = pointAt(d.path, d.s - i * COLUMN_GAP);
+    const q = placeAt(world, d.path, r.pos[i], !!jam.back);
     u.x = q.x;
     u.z = q.z;
-    u.y = terrainHeight(world, q.x, q.z);
+    u.y = q.y;
     u.heading = q.heading;
   });
-  return d.s >= d.path.length;
+  return r.turned ? 'turned' : !jam.back && d.s >= d.path.length ? 'there' : null;
+}
+
+/** Held at a bridge down too long: back the way it came. Nobody digs in. */
+function turned(d: DigIn): FlashNews {
+  d.state = 'turned';
+  return { ...noNews(), radio: ['HQ: COLUMN TURNED BACK AT THE RIVER'], ins: 'restore' };
 }
 
 /** Every truck destroyed before the place: the race is won. */
@@ -194,9 +213,13 @@ export function stepDigIn(d: DigIn, c: Combat, world: World, h: Heli, fuel: numb
     const place = digInPlace(c, world, h.x, h.z);
     return place ? launch(d, c, world, h, place) : news;
   }
+  // turned back: home along the road
+  if (d.state === 'turned') drive(d, c, world, COLUMN_SPEED * dt, dt);
   if (d.state !== 'on') return news;
   if (trucksDown(d, c)) return beaten(d);
-  if (drive(d, c, world, COLUMN_SPEED * dt)) return digIn(d, c, world);
+  const r = drive(d, c, world, COLUMN_SPEED * dt, dt);
+  if (r === 'there') return digIn(d, c, world);
+  if (r === 'turned') return turned(d);
   const left = (d.path.length - d.s) / COLUMN_SPEED;
   if (d.calls < CALLS.length && left <= CALLS[d.calls]) {
     // a call skipped by a short clock is not made late
@@ -208,7 +231,9 @@ export function stepDigIn(d: DigIn, c: Combat, world: World, h: Heli, fuel: numb
 
 /** Time on the ground (rearm, repair) while the column drives: it goes on for `seconds`. */
 export function digInPass(d: DigIn, c: Combat, world: World, seconds: number): FlashNews {
+  if (d.state === 'turned') drive(d, c, world, COLUMN_SPEED * seconds, seconds);
   if (d.state !== 'on') return noNews();
   if (trucksDown(d, c)) return beaten(d);
-  return drive(d, c, world, COLUMN_SPEED * seconds) ? digIn(d, c, world) : noNews();
+  const r = drive(d, c, world, COLUMN_SPEED * seconds, seconds);
+  return r === 'there' ? digIn(d, c, world) : r === 'turned' ? turned(d) : noNews();
 }
