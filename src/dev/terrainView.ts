@@ -1,6 +1,6 @@
 // Dev page (terrain.html): one sector's Rugged terrain from fixed viewpoints, to compare the
 // ground's look by eye and time it. ?region=europe|mideast|seasia|camerica  ?n=0 (which map of
-// the region)  ?v=1..4 (viewpoint)  ?terrain=rugged|classic  ?look=day|night|flir. Keys 1-4 switch viewpoint.
+// the region)  ?v=1..6 (viewpoint)  ?terrain=rugged|classic  ?look=day|night|flir. Keys 1-6 switch viewpoint.
 // window.terrainStats holds the build times, triangle count and frame time.
 
 import * as THREE from 'three';
@@ -43,11 +43,34 @@ type Spot = { x: number; z: number; agl: number; heading: number; pitch: number 
 /** Heading (radians, 0 north, clockwise) from a to b. */
 const bearing = (ax: number, az: number, bx: number, bz: number) => Math.atan2(bx - ax, -(bz - az));
 
+/** The first place a road crosses a river (with water), or null. */
+function crossing(w: World): [number, number] | null {
+  for (const r of w.rivers.filter((x) => !x.dry)) {
+    for (const rd of w.roads) {
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+        for (let j = 0; j < rd.pts.length - 1; j++) {
+          const [cx, cz] = rd.pts[j], [dx, dz] = rd.pts[j + 1];
+          const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx);
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den;
+          const u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+          if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && Math.abs(ax) < 12000 && Math.abs(az) < 12000) return [ax + (bx - ax) * t, az + (bz - az) * t];
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function spots(): Spot[] {
   const [px, pz] = peak(world);
   const r = world.rivers[0].pts;
   const mid = r[Math.floor(r.length / 2)], next = r[Math.floor(r.length / 2) + 6];
   const home = world.home;
+  const cross = crossing(world);
+  // which way the river runs there, as a unit vector
+  const ul = Math.hypot(next[0] - mid[0], next[1] - mid[1]) || 1, ux = (next[0] - mid[0]) / ul, uz = (next[1] - mid[1]) / ul;
   return [
     // the highest range from 4 km off, a little above its foot
     { x: px - 4000, z: pz + 2500, agl: 250, heading: bearing(px - 4000, pz + 2500, px, pz), pitch: 0.06 },
@@ -57,6 +80,10 @@ function spots(): Spot[] {
     { x: home.x, z: home.z, agl: 600, heading: 0, pitch: -0.2 },
     // close in on the peak's slopes
     { x: px - 2200, z: pz + 1300, agl: 300, heading: bearing(px - 2200, pz + 1300, px, pz), pitch: 0.02 },
+    // low beside the first river, 35 m off its line, looking across and down it
+    { x: mid[0] + uz * 35, z: mid[1] - ux * 35, agl: 12, heading: bearing(mid[0] + uz * 35, mid[1] - ux * 35, mid[0] + ux * 90, mid[1] + uz * 90), pitch: -0.1 },
+    // a road crossing a river, from 150 m off and 30 m up
+    ...(cross ? [{ x: cross[0] - 110, z: cross[1] + 100, agl: 30, heading: bearing(cross[0] - 110, cross[1] + 100, cross[0], cross[1]), pitch: -0.18 }] : []),
   ];
 }
 
@@ -74,7 +101,7 @@ function place() {
 place();
 addEventListener('keydown', (e) => {
   const k = Number(e.key);
-  if (k >= 1 && k <= 4) {
+  if (k >= 1 && k <= spots().length) {
     current = k - 1;
     place();
   }

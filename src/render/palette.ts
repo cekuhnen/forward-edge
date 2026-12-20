@@ -51,6 +51,8 @@ export const PAL = {
   // land extras: dry wadi beds, woods, the map's woods
   wadi: '#d8bc80',
   wadiMap: '#a07c48',
+  /** RUGGED: a river's banks, from the water up to the grass. */
+  bank: '#6e5a3e',
   forestFloor: '#2c7a2c',
   treeA: '#1f6428',
   treeB: '#2a7430',
@@ -78,6 +80,7 @@ const EUROPE: Land = Object.fromEntries(Object.entries(PAL)) as Land;
 const DESERT: Land = {
   sky: '#86aee0',
   grass: '#d6b47a',
+  bank: '#a8885a',
   grassDark: '#c8a468',
   grassLight: '#dcc088',
   fieldA: '#5aa838',
@@ -115,6 +118,7 @@ const DESERT: Land = {
 const JUNGLE: Land = {
   sky: '#7aa4d4',
   grass: '#3a8c30',
+  bank: '#7a5634',
   grassDark: '#2e7a28',
   grassLight: '#4a9c38',
   fieldA: '#78cc58',
@@ -152,6 +156,7 @@ const JUNGLE: Land = {
 const HIGHLAND: Land = {
   sky: '#88b0dc',
   grass: '#4a8a34',
+  bank: '#5e4a34',
   grassDark: '#3c7a2c',
   grassLight: '#5c9a40',
   fieldA: '#6aa83c',

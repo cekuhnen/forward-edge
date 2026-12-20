@@ -15,6 +15,7 @@ import { NightLights } from './nightLights';
 import { fbm, valueNoise, type Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
 import { flirAware, GroundLayers, TILE } from './tiles';
+import { addChannels, channelCutGlsl, channelMask, type ChannelMask } from './riverView';
 
 const EYE_HEIGHT = 2.4;
 /** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
@@ -114,18 +115,22 @@ function grainTexture(): THREE.DataTexture {
  * patchy grass and scree instead of a clean gradient. It fades out with distance, where it
  * would only shimmer.
  */
-function grainy<M extends THREE.MeshLambertMaterial>(m: M): M {
+function grainy<M extends THREE.MeshLambertMaterial>(m: M, cut: ChannelMask | null): M {
   const grain = { value: grainTexture() };
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uGrain = grain;
+    // the cut over the river channels (riverView.ts); off when there are none
+    shader.uniforms.uChanMask = { value: cut?.texture ?? null };
+    shader.uniforms.uChanBox = { value: cut?.box ?? new THREE.Vector4(0, 0, 0, 0) };
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'varying vec2 vGrainXZ;\nvoid main() {')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrainXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform sampler2D uGrain;\nvarying vec2 vGrainXZ;\nvoid main() {')
+      .replace('void main() {', 'uniform sampler2D uGrain;\nuniform sampler2D uChanMask;\nuniform vec4 uChanBox;\nvarying vec2 vGrainXZ;\nvoid main() {')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        ${channelCutGlsl('vGrainXZ')}
         {
           float g = texture2D(uGrain, vGrainXZ / 160.0).r * 0.6 + texture2D(uGrain, vGrainXZ / 37.0).r * 0.4;
           float fade = 1.0 - smoothstep(600.0, 2600.0, length(vViewPosition));
@@ -456,7 +461,8 @@ export class WorldView {
       g.translate(f.cx, 0, f.cz);
       lay(g.toNonIndexed(), fieldCols[f.shade], -90);
     }
-    for (const r of world.rivers) lay(stripGeometry(r), r.dry ? PAL.wadi : PAL.river, -80);
+    // RUGGED rivers lie in channels, drawn as banks and water of their own (riverView.ts)
+    if (!world.channels) for (const r of world.rivers) lay(stripGeometry(r), r.dry ? PAL.wadi : PAL.river, -80);
     for (const r of world.roads) lay(stripGeometry(r), PAL.road, -70);
     // footpaths to the camps in the woods: hidden under the trees, seen where they cross the open
     for (const t of world.trails ?? []) lay(stripGeometry(t), PAL.road, -71);
@@ -497,7 +503,7 @@ export class WorldView {
     scene.add(hills);
 
     if (world.heights) {
-      const mat = flirAware(grainy(new THREE.MeshLambertMaterial({ vertexColors: true })));
+      const mat = flirAware(grainy(new THREE.MeshLambertMaterial({ vertexColors: true }), channelMask(world)));
       // one mesh per tile, after the far plain, before the layers laid over it
       for (const g of ruggedTiles(world.heights)) {
         const mountains = new THREE.Mesh(g, mat);
@@ -506,6 +512,7 @@ export class WorldView {
       }
     }
 
+    addChannels(scene, world);
     addBuildings(scene, world);
     this.lights = new NightLights(world);
     scene.add(this.lights.group);

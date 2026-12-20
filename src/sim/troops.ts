@@ -35,7 +35,7 @@ import type { Heli } from './flight';
 import { gauss, rng } from './math';
 import type { ExtraUnit } from './mission';
 import { REGION, type RegionId } from './region';
-import { gridRef, HALF, onLowland, terrainHeight, type World, type XZ } from './terrain';
+import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World, type XZ } from './terrain';
 import { armorOf, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
 import { zoneAt, type WarMap } from './war';
 import { add, len, scale, sub, type Vec3 } from './vec';
@@ -133,6 +133,8 @@ const headingTo = (dx: number, dz: number) => Math.atan2(dx, -dz);
 
 /** Clear of the rivers' water, metres to spare. */
 function dry(world: World, x: number, z: number, spare = 40): boolean {
+  // RUGGED: the channels' buckets answer it without walking every river
+  if (world.channels && spare <= 40) return !nearChannel(world, x, z, spare, true);
   for (const r of world.rivers) {
     if (r.dry) continue;
     const reach = r.width / 2 + spare;

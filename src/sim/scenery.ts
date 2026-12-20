@@ -7,7 +7,7 @@
 
 import { REGION } from './region';
 import { rng } from './math';
-import { HALF, IRRIGATED, SECTOR, onLowland, type Building, type Strip, type World, type XZ } from './terrain';
+import { HALF, IRRIGATED, SECTOR, nearChannel, onLowland, type Building, type Strip, type World, type XZ } from './terrain';
 
 /** A flat four-cornered patch on the ground. */
 export interface Patch {
@@ -68,6 +68,8 @@ export function addScenery(world: World): Scenery {
   const free = (x: number, z: number, w: number, l: number) => {
     const reach = Math.hypot(w, l) / 2;
     if (nearBase(world, x, z, 350) || nearStrip(strips, x, z, reach + 2)) return false;
+    // RUGGED rivers sit in channels: keep off their banks and fords too
+    if (world.channels && nearChannel(world, x, z, reach + 2)) return false;
     if ([-1, 0, 1].some((i) => [-1, 0, 1].some((j) => !onLowland(world, x + i * reach, z + j * reach)))) return false;
     return !world.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < reach + Math.hypot(b.w, b.l) / 2 + 3);
   };
@@ -174,9 +176,24 @@ export function addScenery(world: World): Scenery {
   // hills simply cover them)
   if (world.heights) {
     const open = (p: Patch) => onLowland(world, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2);
-    scenery.tufts = scenery.tufts.filter(open);
-    scenery.parcels = scenery.parcels.filter(open);
-    scenery.rows = scenery.rows.filter(open);
+    // and no part of a patch over a river's channel: sampled across the whole patch, as a
+    // channel is narrower than most patches
+    const dry = (p: Patch) => {
+      if (!world.channels) return true;
+      const [a, b, c, d] = p.corners;
+      for (let i = 0; i <= 6; i++) {
+        for (let j = 0; j <= 6; j++) {
+          const u = i / 6, v = j / 6;
+          const x = (a[0] * (1 - u) + b[0] * u) * (1 - v) + (d[0] * (1 - u) + c[0] * u) * v;
+          const z = (a[1] * (1 - u) + b[1] * u) * (1 - v) + (d[1] * (1 - u) + c[1] * u) * v;
+          if (nearChannel(world, x, z, 3)) return false;
+        }
+      }
+      return true;
+    };
+    scenery.tufts = scenery.tufts.filter((p) => open(p) && dry(p));
+    scenery.parcels = scenery.parcels.filter((p) => open(p) && dry(p));
+    scenery.rows = scenery.rows.filter((p) => open(p) && dry(p));
   }
   // desert and jungle: crops only on the watered land along the rivers
   if (REGION.land === 'desert' || REGION.land === 'jungle') {

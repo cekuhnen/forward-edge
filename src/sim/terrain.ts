@@ -10,7 +10,7 @@
 import type { SmokeCloud } from './smoke';
 import type { WarMap } from './war';
 import { REGION } from './region';
-import { DEG, clamp, rng } from './math';
+import { DEG, clamp, rng, smoothstep } from './math';
 import { addScenery, nearStrip, type Scenery } from './scenery';
 import { buildClassicWoods, buildForest, buildRugged, woodGridOver, type WoodGrid, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
@@ -124,6 +124,8 @@ export interface World {
   scenery: Scenery;
   /** RUGGED: the mountain height grid. Null for CLASSIC, where the hills are the relief. */
   heights?: Heightfield | null;
+  /** RUGGED: the rivers' sunken channels, which the height grid is too coarse to hold. */
+  channels?: Channels | null;
   /** The woods, on either terrain (CLASSIC has them only in the jungle and highland regions). */
   woods?: WoodGrid | null;
   /** Jungle and highland: enemy camps in small clearings deep in the woods. */
@@ -235,9 +237,173 @@ function inBuilding(b: Building, x: number, z: number): boolean {
   return Math.abs(lx) <= b.w / 2 && Math.abs(lz) <= b.l / 2;
 }
 
+// ------------------------------------------------------------------------- river channels
+
+/**
+ * A river's channel on RUGGED: the water surface sunk below the bank tops, banks sloping up
+ * from the water's edge to the ground. Per point of the centreline: the water level, how deep
+ * it lies below the banks and how wide each bank is (gentle at a ford, where a road crosses).
+ */
+export interface Channel {
+  pts: XZ[];
+  /** Half the water's width, metres. */
+  half: number;
+  level: Float32Array;
+  depth: Float32Array;
+  bank: Float32Array;
+  /** A desert's dry wadi: a sandy bed, no water. */
+  dry: boolean;
+}
+
+/** The channels and a bucket grid of their segments, for quick lookups by position. */
+export interface Channels {
+  list: Channel[];
+  x0: number;
+  z0: number;
+  cell: number;
+  n: number;
+  /** Per bucket, where its entries start in `items` (n * n + 1 entries). */
+  start: Int32Array;
+  /** Channel index * 65536 + segment index. */
+  items: Int32Array;
+}
+
+/** Water below the bank tops, metres; a dry wadi is shallower. */
+const CHANNEL_DEPTH = 3.2;
+const WADI_DEPTH = 2.2;
+/** Bank width from the water's edge to the top, metres: steep for a river, wider for a wadi. */
+const CHANNEL_BANK = 5;
+const WADI_BANK = 8;
+/** At a ford the water is shallow and the banks are long ramps a vehicle can drive. */
+const FORD_DEPTH = 0.5;
+const FORD_BANK = 16;
+/** Bucket reach beyond the water's edge: the widest bank plus room for clearance queries. */
+const CHANNEL_REACH = 40;
+
+/** Where on a channel (x, z) is nearest: the channel, segment, along it (0..1) and how far off. */
+interface ChannelHit {
+  c: Channel;
+  s: number;
+  t: number;
+  d: number;
+}
+
+function channelHit(chs: Channels, x: number, z: number, wetOnly = false): ChannelHit | null {
+  const i = Math.floor((x - chs.x0) / chs.cell), j = Math.floor((z - chs.z0) / chs.cell);
+  if (i < 0 || j < 0 || i >= chs.n || j >= chs.n) return null;
+  const k = j * chs.n + i;
+  let best: ChannelHit | null = null;
+  for (let q = chs.start[k]; q < chs.start[k + 1]; q++) {
+    const c = chs.list[chs.items[q] >> 16], s = chs.items[q] & 0xffff;
+    if (wetOnly && c.dry) continue;
+    const [ax, az] = c.pts[s], [bx, bz] = c.pts[s + 1];
+    const dx = bx - ax, dz = bz - az;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+    if (!best || d < best.d) best = { c, s, t, d };
+  }
+  return best;
+}
+
+const along = (a: Float32Array, h: ChannelHit) => a[h.s] + (a[h.s + 1] - a[h.s]) * h.t;
+
+/** The ground in a channel, given the grid's height `g` there: the water, the bank, or `g`. */
+function channelHeight(chs: Channels, x: number, z: number, g: number): number {
+  const h = channelHit(chs, x, z);
+  if (!h) return g;
+  const bank = along(h.c.bank, h);
+  if (h.d >= h.c.half + bank) return g;
+  const level = along(h.c.level, h);
+  const u = Math.max(0, (h.d - h.c.half) / bank);
+  return Math.min(g, level + (g - level) * u);
+}
+
+/** Within `gap` metres of a channel's bank tops (or, with `wet`, of open water's edge only). */
+export function nearChannel(world: World, x: number, z: number, gap: number, wet = false): boolean {
+  const chs = world.channels;
+  if (!chs) return false;
+  const h = channelHit(chs, x, z, wet);
+  if (!h) return false;
+  return h.d < h.c.half + (wet ? 0 : along(h.c.bank, h)) + gap;
+}
+
+/** Smooth a polyline by cutting its corners `times` over; the ends stay put. */
+function chaikin(pts: XZ[], times: number): XZ[] {
+  let out = pts;
+  for (let k = 0; k < times; k++) {
+    const next: XZ[] = [out[0]];
+    for (let i = 0; i < out.length - 1; i++) {
+      const [ax, az] = out[i], [bx, bz] = out[i + 1];
+      next.push([ax * 0.75 + bx * 0.25, az * 0.75 + bz * 0.25], [ax * 0.25 + bx * 0.75, az * 0.25 + bz * 0.75]);
+    }
+    next.push(out[out.length - 1]);
+    out = next;
+  }
+  return out;
+}
+
+/** Where two polylines cross. */
+function crossingsOf(a: XZ[], b: XZ[]): XZ[] {
+  const out: XZ[] = [];
+  for (let i = 0; i < a.length - 1; i++) {
+    const [ax, az] = a[i], [bx, bz] = a[i + 1];
+    for (let j = 0; j < b.length - 1; j++) {
+      const [cx, cz] = b[j], [dx, dz] = b[j + 1];
+      if (Math.max(cx, dx) < Math.min(ax, bx) || Math.min(cx, dx) > Math.max(ax, bx) || Math.max(cz, dz) < Math.min(az, bz) || Math.min(cz, dz) > Math.max(az, bz)) continue;
+      const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx);
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den;
+      const u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The channels for the rivers, with the water `depth` below `floor` (the bank-top level the
+ * grid was carved to, one per point), shallow fords where a road crosses, and their buckets.
+ */
+function buildChannels(f: Heightfield, rivers: Strip[], floors: number[][], roads: Strip[]): Channels {
+  const list: Channel[] = rivers.map((r, ri) => {
+    const fords = roads.flatMap((rd) => crossingsOf(r.pts, rd.pts));
+    const n = r.pts.length;
+    const level = new Float32Array(n), depth = new Float32Array(n), bank = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const [x, z] = r.pts[i];
+      const near = fords.reduce((m, [fx, fz]) => Math.min(m, Math.hypot(fx - x, fz - z)), Infinity);
+      // full depth from 70 m out, shallowing to the ford over the last 45 m
+      const k = smoothstep(25, 70, near);
+      depth[i] = FORD_DEPTH + ((r.dry ? WADI_DEPTH : CHANNEL_DEPTH) - FORD_DEPTH) * k;
+      bank[i] = FORD_BANK + ((r.dry ? WADI_BANK : CHANNEL_BANK) - FORD_BANK) * k;
+      level[i] = floors[ri][i] - depth[i];
+    }
+    return { pts: r.pts, half: r.width / 2, level, depth, bank, dry: !!r.dry };
+  });
+  // buckets over the height grid's square, each listing the segments that reach into it
+  const cell = 64;
+  const x0 = f.x0, z0 = f.z0, n = Math.ceil((f.n * f.cell) / cell);
+  const lists: number[][] = Array.from({ length: n * n }, () => []);
+  list.forEach((c, ci) => {
+    const reach = c.half + CHANNEL_REACH;
+    for (let s = 0; s < c.pts.length - 1; s++) {
+      const [ax, az] = c.pts[s], [bx, bz] = c.pts[s + 1];
+      const i1 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - x0) / cell)), i2 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + reach - x0) / cell));
+      const j1 = Math.max(0, Math.floor((Math.min(az, bz) - reach - z0) / cell)), j2 = Math.min(n - 1, Math.floor((Math.max(az, bz) + reach - z0) / cell));
+      for (let j = j1; j <= j2; j++) for (let i = i1; i <= i2; i++) lists[j * n + i].push(ci * 65536 + s);
+    }
+  });
+  const start = new Int32Array(n * n + 1);
+  for (let k = 0; k < n * n; k++) start[k + 1] = start[k] + lists[k].length;
+  const items = new Int32Array(start[n * n]);
+  for (let k = 0; k < n * n; k++) items.set(lists[k], start[k]);
+  return { list, x0, z0, cell, n, start, items };
+}
+
 /** Height of the hills alone at (x, z), ignoring buildings. Cheap; used for line of sight. */
 /** Open water at (x, z): in a river, not a desert's dry wadi. */
 export function onWater(world: World, x: number, z: number): boolean {
+  if (world.channels) return nearChannel(world, x, z, 0, true);
   for (const r of world.rivers) {
     if (r.dry) continue;
     const h = r.width / 2;
@@ -253,7 +419,10 @@ export function onWater(world: World, x: number, z: number): boolean {
 }
 
 export function terrainHeight(world: World, x: number, z: number): number {
-  if (world.heights) return fieldHeight(world.heights, x, z);
+  if (world.heights) {
+    const g = fieldHeight(world.heights, x, z);
+    return world.channels ? channelHeight(world.channels, x, z, g) : g;
+  }
   let h = 0;
   const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
   if (list) for (const hill of list) h = Math.max(h, hillHeight(hill, x, z).h);
@@ -267,6 +436,13 @@ export function groundAt(world: World, x: number, z: number): Ground {
     const s = sampleField(world.heights, x, z);
     h = s.h;
     slope = Math.atan(Math.hypot(s.gx, s.gz));
+    // in a river's channel: its water or bank, the slope read across a metre either way
+    if (world.channels && nearChannel(world, x, z, 0)) {
+      h = terrainHeight(world, x, z);
+      const gx = (terrainHeight(world, x + 1, z) - terrainHeight(world, x - 1, z)) / 2;
+      const gz = (terrainHeight(world, x, z + 1) - terrainHeight(world, x, z - 1)) / 2;
+      slope = Math.atan(Math.hypot(gx, gz));
+    }
     if (world.woods && inForest(world.woods, x, z)) return { h: h + TREE_H, slope: 0, trees: true };
   } else if (world.woods && inForest(world.woods, x, z)) {
     // CLASSIC woods stand only on the flat, off the hills
@@ -293,6 +469,9 @@ export function groundAt(world: World, x: number, z: number): Ground {
   return { h, slope };
 }
 
+/** How far from a channel's bank tops open country starts, metres: room for a house's walls. */
+export const LOWLAND_CLEAR = 15;
+
 /**
  * Open, gently sloping country: somewhere to park a vehicle, build a house or plough a field.
  * CLASSIC: anywhere off the hills. RUGGED: off the mountains and not too steep.
@@ -301,7 +480,7 @@ export function onLowland(world: World, x: number, z: number): boolean {
   const f = world.heights;
   if (!f) return terrainHeight(world, x, z) <= 0 && !(world.woods && inForest(world.woods, x, z));
   const s = sampleField(f, x, z);
-  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !(world.woods && inForest(world.woods, x, z));
+  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !(world.woods && inForest(world.woods, x, z)) && !nearChannel(world, x, z, LOWLAND_CLEAR);
 }
 
 /**
@@ -471,7 +650,10 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   // rest of the map, stays the same as CLASSIC.
   let heights: Heightfield | null = null;
   let ruggedWoods: WoodGrid | null = null;
+  let channels: Channels | null = null;
   if (terrain === 'rugged') {
+    // smooth meanders: the 220 m legs cut into curves (CLASSIC keeps its straight legs)
+    for (const r of rivers) r.pts = chaikin(r.pts, 2);
     hills.length = 0;
     grid.clear();
     const f = buildRugged(seed, SECTOR, 1200, {
@@ -484,11 +666,13 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     for (const r of roads) r.pts = routeRoad(f, r.pts[0], r.pts[r.pts.length - 1]);
     // rivers first, in a smoothed bed a little below their banks, so a road beside a river is
     // levelled on the bank as it ends up
+    // (the bed is the bank-top level the grid is carved to; the channel is sunk below it)
     const beds = rivers.map((r) => {
-      // the lowest ground nearby along its course, smoothed, so it never rides over a swell
+      // the lowest ground nearby along its course (about 700 m each way), smoothed, so it never
+      // rides over a swell
       const raw = levelsAlong(f, r.pts);
-      const low = raw.map((_, i) => Math.min(...raw.slice(Math.max(0, i - 3), i + 4)));
-      return smoothLevels(low, 3).map((v) => Math.max(0, v - 2.5));
+      const low = raw.map((_, i) => Math.min(...raw.slice(Math.max(0, i - 12), i + 13)));
+      return smoothLevels(low, 12).map((v) => Math.max(0, v - 1));
     });
     rivers.forEach((r, i) => carveStrip(f, r.pts, beds[i], r.width / 2 + 25, 170));
     for (const r of roads) carveStrip(f, r.pts, limitGrade(r.pts, smoothLevels(levelsAlong(f, r.pts), 6), 0.12), r.width / 2 + 30, 90);
@@ -497,6 +681,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     // each base on a level pad
     for (const b of bases) levelSpot(f, b.x, b.z, Math.hypot(b.w, b.l) / 2 + 40, 260, fieldHeight(f, b.x, b.z));
     updateRise(f);
+    channels = buildChannels(f, rivers, beds, roads);
     // woods, clear of the rivers, roads and bases
     // jungle: thick, and up the mountainsides too
     ruggedWoods = buildForest(f, seed, {
@@ -508,7 +693,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
 
   // enough of a world for onLowland before the rest exists
-  const relief = { heights, hills, grid, woods: ruggedWoods } as World;
+  const relief = { heights, hills, grid, woods: ruggedWoods, channels, rivers } as World;
   // Fields (on RUGGED, only on open country)
   const fields: Field[] = [];
   for (let i = 0; i < 60 * AREA; i++) {
@@ -517,13 +702,15 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
     const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
     if (heights && fieldCorners(f).some(([x, z]) => !onLowland(relief, x, z))) continue;
+    // never across a river: no point of it inside the field, with room for its banks
+    if (heights && rivers.some((r) => r.pts.some(([x, z]) => inField(f, x, z, 30)))) continue;
     // desert and jungle: fields (paddies in the jungle) only where a river waters them
     if ((REGION.land === 'desert' || REGION.land === 'jungle') && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
     fields.push(f);
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, channels, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
   for (let c = 0; c < 14 * AREA; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
@@ -690,6 +877,15 @@ function addCamps(world: World, woods: WoodGrid, seed: number) {
 }
 
 /** A field's corners and centre, for checking it lies on level ground. */
+/** Is (x, z) inside the field, grown by `grow` metres each side? */
+function inField(f: Field, x: number, z: number, grow: number): boolean {
+  const c = Math.cos(f.rot), s = Math.sin(f.rot);
+  const dx = x - f.cx, dz = z - f.cz;
+  // the field's own axes (fieldCorners turns them by rot the same way)
+  const a = dx * c + dz * s, b = -dx * s + dz * c;
+  return Math.abs(a) <= f.w / 2 + grow && Math.abs(b) <= f.l / 2 + grow;
+}
+
 function fieldCorners(f: Field): XZ[] {
   const c = Math.cos(f.rot), s = Math.sin(f.rot);
   const pts: XZ[] = [[f.cx, f.cz]];

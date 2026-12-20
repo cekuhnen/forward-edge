@@ -136,6 +136,8 @@ describe('enemy strength and attrition', () => {
   it('a weak enemy fields fewer groups; a strong one an extra air defence group and Hind', () => {
     expect(groupShare(START_STRENGTH)).toBe(1);
     expect(groupShare(0)).toBe(0.5);
+    // a map with room for the whole enemy (on 1986 the usual groups already run short of open ground)
+    const world = generateWorld(1988, 'rugged');
     applyFront(world, 0);
     expect(world.enemyStrength).toBeUndefined();
     const usual = placeUnits(world, 77);

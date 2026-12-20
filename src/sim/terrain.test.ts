@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { generateWorld, gridRef, groundAt, hillHeight, makeHill, onLowland, terrainHeight, HALF } from './terrain';
-import { fieldValue } from './heightfield';
+import { generateWorld, gridRef, groundAt, hillHeight, makeHill, onLowland, onWater, terrainHeight, HALF } from './terrain';
+import { fieldHeight, fieldValue } from './heightfield';
+import { nearStrip } from './scenery';
 
 describe('pyramid hills', () => {
   it('peak at the centre, zero on the base edge and outside', () => {
@@ -55,7 +56,14 @@ describe('rugged terrain', () => {
     expect(Array.from(again.heights!.h)).toEqual(Array.from(rugged.heights!.h));
     expect(again.roads).toEqual(rugged.roads);
     expect(rugged.hills.length).toBe(0);
-    expect(rugged.rivers).toEqual(classic.rivers);
+    // the same rivers, their legs rounded into curves: same ends, never far from CLASSIC's course
+    rugged.rivers.forEach((r, i) => {
+      const c = classic.rivers[i];
+      expect([r.width, r.dry]).toEqual([c.width, c.dry]);
+      expect(r.pts[0]).toEqual(c.pts[0]);
+      expect(r.pts[r.pts.length - 1]).toEqual(c.pts[c.pts.length - 1]);
+      for (const [x, z] of r.pts) expect(nearStrip([{ ...c, width: 0 }], x, z, 60)).toBe(true);
+    });
     expect(rugged.bases).toEqual(classic.bases);
     rugged.roads.forEach((r, i) => {
       const c = classic.roads[i].pts;
@@ -142,4 +150,31 @@ describe('rugged terrain', () => {
       expect(groundAt(rugged, b.x, b.z).h).toBeCloseTo(b.y! + b.h, 3);
     }
   });
+
+  it('sinks every river into a channel: water below its banks, shallow fords at the roads', () => {
+    const chs = rugged.channels!;
+    expect(chs.list.length).toBe(rugged.rivers.length);
+    for (const c of chs.list) {
+      for (let i = 0; i < c.pts.length; i += 7) {
+        const [x, z] = c.pts[i];
+        const g = fieldHeight(rugged.heights!, x, z);
+        // the bed lies under the surrounding ground, by the full depth away from a ford
+        expect(terrainHeight(rugged, x, z)).toBeLessThanOrEqual(g + 1e-6);
+        expect(terrainHeight(rugged, x, z)).toBeCloseTo(Math.min(g, c.level[i]), 3);
+        expect(c.depth[i]).toBeGreaterThanOrEqual(FORD - 1e-6);
+      }
+      if (!c.dry) expect(onWater(rugged, c.pts[1][0], c.pts[1][1])).toBe(true);
+    }
+    // where a road crosses a wet river, a ford: the channel shallow there, deep a way off
+    const fords = chs.list.filter((c) => Math.min(...c.depth) < FORD + 0.01);
+    expect(fords.length).toBeGreaterThan(0);
+    for (const c of fords) expect(Math.max(...c.depth)).toBeGreaterThan(2);
+    // the river and its banks are not open country
+    const c0 = chs.list.find((c) => !c.dry)!;
+    const [mx, mz] = c0.pts[Math.floor(c0.pts.length / 2)];
+    expect(onLowland(rugged, mx, mz)).toBe(false);
+  });
 });
+
+/** A ford's depth (terrain.ts FORD_DEPTH). */
+const FORD = 0.5;

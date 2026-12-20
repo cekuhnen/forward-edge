@@ -177,7 +177,8 @@ describe('Western Europe', () => {
     setRegion('europe');
     const world = generateWorld(1986, 'rugged');
     expect(world.rivers.every((r) => !r.dry)).toBe(true);
-    expect(world.fields.length).toBeGreaterThan(30);
+    // (fewer on RUGGED, where none may lie across a river's channel)
+    expect(world.fields.length).toBeGreaterThan(25);
     expect(threatOf('s60', 3)?.track).toBe('radar');
     expect(threatOf('infantry', 3)?.seeker).toBe('poor');
   });
