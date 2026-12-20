@@ -284,6 +284,11 @@ export interface Bridge {
   fallen?: number[];
   /** Each span's wear in this flight, 1 drops it (bridges.ts). */
   wear?: number[];
+  /** A pontoon lies beside it (PLAN.md 24.4), and its wear in this flight, 1 sinks it. */
+  pontoon?: boolean;
+  /** Where along the road a pontoon beside it floats: the water on its line, which a bend can shift off the bridge's. */
+  float?: [number, number];
+  pontoonWear?: number;
 }
 
 /** About this many metres of water per span between piers (the 3D bridge and its spans alike). */
@@ -293,6 +298,35 @@ export const BRIDGE_SPAN = 12;
 export function spanCount(b: Bridge): number {
   return Math.max(1, Math.round((2 * Math.min(b.wet, b.half)) / BRIDGE_SPAN));
 }
+
+/**
+ * A pontoon beside a fallen bridge (PLAN.md 24.4): along the road from bank to bank, downstream
+ * of it on the road's left, floating; in the bridge's own frame, and its top's height.
+ */
+export function pontoonBounds(b: Bridge): { u0: number; u1: number; v0: number; v1: number; top: number } {
+  const w = Math.min(b.wet, b.half), v = b.side + PONTOON_OFF;
+  const [u0, u1] = b.float ?? [-w, w];
+  // a metre onto each bank
+  return { u0: u0 - 1, u1: u1 + 1, v0: v - PONTOON_HALF_W, v1: v + PONTOON_HALF_W, top: b.water + 0.45 };
+}
+
+/** The open water along a pontoon's line beside a bridge: the stretch nearest the bridge's middle. */
+function floatReach(world: World, b: Bridge): [number, number] | undefined {
+  const v = b.side + PONTOON_OFF;
+  const wet = (u: number) => nearChannel(world, b.x + b.ux * u - b.uz * v, b.z + b.uz * u + b.ux * v, 0, true);
+  const step = 0.5, reach = 80;
+  let start: number | null = null;
+  // the nearest wet point to the middle, then out each way to the water's edges
+  for (let d = 0; d <= reach && start === null; d += step) for (const u of [d, -d]) if (start === null && wet(u)) start = u;
+  if (start === null) return undefined;
+  let u0 = start, u1 = start;
+  while (u0 - step > -reach && wet(u0 - step)) u0 -= step;
+  while (u1 + step < reach && wet(u1 + step)) u1 += step;
+  return [u0, u1];
+}
+/** A pontoon lies this far off the bridge's side, and is this wide either side of its middle, metres. */
+const PONTOON_OFF = 14;
+const PONTOON_HALF_W = 2.2;
 
 /** Where span `k` runs along the road from the middle, metres: pier to pier, or to an abutment. */
 export function spanBounds(b: Bridge, k: number): [number, number] {
@@ -828,6 +862,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   // Scattered farm buildings in small clusters, kept off the hills.
   const bridges = channels ? channels.list.flatMap((c) => c.bridges) : [];
   const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, channels, bridges, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
+  // where a pontoon beside each bridge would float (PLAN.md 24.4): the water on its own line
+  for (const b of bridges) b.float = floatReach(world, b);
   for (let c = 0; c < 14 * AREA; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);

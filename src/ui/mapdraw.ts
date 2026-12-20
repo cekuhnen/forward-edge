@@ -180,7 +180,7 @@ function drawBridges(g: Gfx, world: World, v: MapView, lw: number) {
   const ctx = g.ctx;
   (world.bridges ?? []).forEach((b, i) => {
     // dropped in this flight, or as the war has it
-    const state = b.fallen?.length ? 'down' : (world.war?.bridges?.[i]?.state ?? 'up');
+    const state = b.pontoon ? 'pontoon' : b.fallen?.length ? 'down' : (world.war?.bridges?.[i]?.state ?? 'up');
     const [cx, cy] = toScreen(v, b.x, b.z);
     if (cx < v.x - 10 || cy < v.y - 10 || cx > v.x + v.w + 10 || cy > v.y + v.h + 10) return;
     // along the road and across it, on the screen

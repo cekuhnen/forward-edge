@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { PAL } from './palette';
 import { flirAware } from './tiles';
-import { spanBounds, spanCount, type Bridge, type World } from '../sim/terrain';
+import { pontoonBounds, spanBounds, spanCount, terrainHeight, type Bridge, type World } from '../sim/terrain';
 
 /** The deck slab's depth under its top, metres. */
 const DECK_DEPTH = 1.1;
@@ -30,6 +30,16 @@ const SHADE_SIDE = 0.72;
 const SHADE_END = 0.62;
 const SHADE_UNDER = 0.45;
 const PIER = new THREE.Color('#99948a');
+/** A pontoon (PLAN.md 24.4): olive-drab floats in sections, a darker deck, ramps to each bank. */
+const FLOAT = new THREE.Color('#5f6538');
+const FLOAT_DECK = new THREE.Color('#4b4f33');
+const FLOAT_SECTION = 6.5;
+const FLOAT_GAP = 0.35;
+const FLOAT_DEPTH = 0.9;
+const RAMP = 9;
+const RAMP_STEP = 1.5;
+/** Over the bank: the river's bank is drawn pulled toward the eye (riverView.ts), so a ramp lies a little proud of it. */
+const RAMP_LIFT = 0.6;
 
 /** All the bridges in one mesh (there are only a handful), built again when a span falls. */
 export class BridgeView {
@@ -48,12 +58,12 @@ export class BridgeView {
   update() {
     const list = this.world.bridges ?? [];
     if (!list.length) return;
-    const down = list.map((b) => (b.fallen ?? []).join(',')).join('|');
+    const down = list.map((b) => (b.fallen ?? []).join(',') + (b.pontoon ? 'p' : '')).join('|');
     if (this.mesh && down === this.down) return;
     this.down = down;
     const pos: number[] = [], col: number[] = [];
     const road = new THREE.Color(PAL.road);
-    for (const b of list) bridge(b, pos, col, road);
+    for (const b of list) bridge(b, pos, col, road, (x, z) => terrainHeight(this.world, x, z));
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -74,7 +84,7 @@ export class BridgeView {
  * One bridge in its own frame: u along the road, v across it (to the road's left, as deckAt in
  * terrain.ts has it), heights in world metres.
  */
-function bridge(b: Bridge, pos: number[], col: number[], road: THREE.Color) {
+function bridge(b: Bridge, pos: number[], col: number[], road: THREE.Color, ground: (x: number, z: number) => number) {
   const at = (u: number, v: number): [number, number] => [b.x + b.ux * u - b.uz * v, b.z + b.uz * u + b.ux * v];
   const deck = (u: number) => b.ya + ((b.yb - b.ya) * (u / b.half + 1)) / 2;
   /**
@@ -153,6 +163,31 @@ function bridge(b: Bridge, pos: number[], col: number[], road: THREE.Color) {
     const u = spanBounds(b, k)[0];
     const u0 = u - PIER_T / 2, u1 = u + PIER_T / 2;
     block(u0, u1, -inset, inset, [foot, foot], [deck(u0) - DECK_DEPTH, deck(u1) - DECK_DEPTH], PIER);
+  }
+  // a pontoon beside it: floats in sections across the water, a ramp up onto each bank
+  if (b.pontoon) {
+    const p = pontoonBounds(b);
+    const n = Math.max(2, Math.round((p.u1 - p.u0) / FLOAT_SECTION));
+    const len = (p.u1 - p.u0) / n;
+    for (let k = 0; k < n; k++) {
+      const a = p.u0 + k * len + FLOAT_GAP / 2, c = a + len - FLOAT_GAP;
+      block(a, c, p.v0, p.v1, [p.top - FLOAT_DEPTH, p.top - FLOAT_DEPTH], [p.top, p.top], FLOAT, FLOAT_DECK);
+    }
+    // the ramps lie on the bank, in short pieces that follow it up from the water
+    const vm = (p.v0 + p.v1) / 2;
+    const lay = (u: number) => {
+      const [x, z] = at(u, vm);
+      return Math.max(p.top, ground(x, z) + RAMP_LIFT);
+    };
+    for (const sign of [-1, 1]) {
+      const edge = sign < 0 ? p.u0 : p.u1;
+      for (let k = 0; k < RAMP / RAMP_STEP; k++) {
+        const u0 = edge + sign * k * RAMP_STEP, u1 = u0 + sign * RAMP_STEP;
+        const [a, c] = sign < 0 ? [u1, u0] : [u0, u1];
+        const tops: [number, number] = [lay(a), lay(c)];
+        block(a, c, p.v0 + 0.4, p.v1 - 0.4, [tops[0] - 0.3, tops[1] - 0.3], tops, FLOAT, FLOAT_DECK);
+      }
+    }
   }
 }
 

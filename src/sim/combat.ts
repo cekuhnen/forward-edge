@@ -65,7 +65,7 @@ import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
-import { onSpan, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
+import { onSpan, PONTOON, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
 import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar } from './radar';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
@@ -2033,6 +2033,11 @@ export function spanFalls(c: Combat, world: World, d: SpanDrop, by?: 'mate') {
   c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: SPAN_PALL });
   c.events.push({ sound: 'explosion', p });
   if (c.coop?.role === 'host') c.coop.spanDrops.push(d);
+  if (d.span === PONTOON) {
+    c.alert = `HQ: PONTOON SUNK AT ${gridRef(b.x, b.z)}`;
+    c.alertAt = c.time;
+    return;
+  }
   // said once for a bridge, at its first span
   if ((b.fallen?.length ?? 0) > 1) return;
   c.alert = `HQ: BRIDGE DOWN AT ${gridRef(b.x, b.z)}`;

@@ -240,7 +240,10 @@ export class WarScreen extends Menu {
     // (an attack broken up is told under the mission)
     const moves = s.moves.filter((m) => !(s.spoiled && m.side === 'enemy' && m.planned && m.result === 'held'));
     this.moves = moves;
-    this.beats.push({ at: t, title: 'THE ATTACKS', lines: moves.length ? moves.map((m) => moveLine(layout, m)).slice(0, 6) : ['THE FRONT IS QUIET'] });
+    // bridges blown as they fell back (PLAN.md 24.4)
+    const blown = s.engineers.filter((e) => e.kind === 'blown').map((e) => `{red:THEY BLEW THE BRIDGE AT ${shortName(e.name)}}`);
+    const attacks = [...(moves.length ? moves.map((m) => moveLine(layout, m)) : blown.length ? [] : ['THE FRONT IS QUIET']), ...blown];
+    this.beats.push({ at: t, title: 'THE ATTACKS', lines: attacks.slice(0, 6) });
     t += Math.max(1, moves.length) * ARROW;
     this.steps.push({ at: t, zones: f.attacks });
     t += TICK + 0.8;
@@ -252,6 +255,15 @@ export class WarScreen extends Menu {
     for (const c of s.cut) supply.push(c.side === 'enemy' ? `{green:${shortName(c.name)}} IS CUT OFF${by(c)}` : `{red:${shortName(c.name)}} IS CUT OFF${by(c)}`);
     if (s.interdicted) supply.push(`{green:${s.interdicted} OF THEIR ZONES} SHORT OF TRUCKS`);
     if (s.wave.held) supply.push(`{green:FRESH FORMATIONS HELD AT THE RIVER}`);
+    // the engineers (PLAN.md 24.4), first: a turn's warning before their pontoon opens
+    const works: string[] = [];
+    for (const e of s.engineers) {
+      const at = shortName(e.name);
+      if (e.kind === 'bridging') works.push(e.side === 'enemy' ? `{red:ENEMY ENGINEERS BRIDGING AT ${at}}` : `{blue:OUR ENGINEERS BRIDGING AT ${at}}`);
+      else if (e.kind === 'pontoon') works.push(e.side === 'enemy' ? `{red:THEIR PONTOON AT ${at} IS OPEN}` : `{green:OUR PONTOON AT ${at} IS OPEN}`);
+      else if (e.kind === 'rebuilt') works.push(`{blue:THE BRIDGE AT ${at} STANDS AGAIN}`);
+    }
+    supply.unshift(...works);
     if (s.wave.strength) supply.push(`{red:FRESH ENEMY FORMATIONS COME UP}`);
     else if (s.nextWave === 1) supply.push(`{red:MORE OF THEM EXPECTED NEXT TURN}`);
     if (s.thickened.length) supply.push(`{red:MORE AIR DEFENCE AT ${shortName(s.thickened[0])}}`);

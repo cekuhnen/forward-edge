@@ -87,6 +87,10 @@ export interface BridgeRecord {
   turns?: number;
   /** Down: the spans that fell (bridges.ts). Missing: the middle one. */
   spans?: number[];
+  /** Down: a side's engineers laying a pontoon beside it, and the turns before it opens (PLAN.md 24.4). */
+  laying?: { side: 'us' | 'enemy'; left: number };
+  /** Down or a pontoon: turns a side holding both banks has spent rebuilding the span (REBUILD_TURNS to stand again). */
+  rebuild?: number;
 }
 
 /** A river link with no bridge of its own uses the nearest on its river within this, metres. */
@@ -238,6 +242,15 @@ export const COVER_REGROW = 1;
 export const SIEGE = 1;
 /** An attack across a cut river goes in at this share of its strength (boats, swimming tanks, a ford in the dark). */
 export const RIVER_HALF = 0.5;
+/** Engineers (PLAN.md 24.4): how often a falling-back enemy blows the bridge behind it, by its line. */
+export const BLOW_CHANCE: Record<1 | 2 | 3, number> = { 1: 0.8, 2: 0.5, 3: 0.2 };
+/** Turns to lay a pontoon: ours (a ribbon bridge company), the enemy's by line (the PMP). */
+export const PONTOON_OURS = 2;
+export const PONTOON_THEIRS: Record<1 | 2 | 3, number> = { 1: 1, 2: 2, 3: 3 };
+/** Turns for a side holding both banks to rebuild a fallen span. */
+export const REBUILD_TURNS = 6;
+/** A zone fed only over a pontoon regrows at this share (one lane). */
+export const PONTOON_SUPPLY = 0.5;
 /** At the start, enemy zones next to ours this far north of the old line, or less, are contested, metres. */
 const CONTESTED_BAND = 5000;
 
@@ -768,6 +781,8 @@ export interface Settlement {
   surrendered: { name: string; side: 'us' | 'enemy' }[];
   /** The planned attacks that had to cross a cut river, at half strength (PLAN.md 24.3): the zone attacked. */
   river: { name: string; side: 'us' | 'enemy' }[];
+  /** The engineers' work this turn (PLAN.md 24.4), each at the zone its bridge is in: bridges blown in the retreat, pontoons begun and open, spans rebuilt. */
+  engineers: { kind: 'blown' | 'bridging' | 'pontoon' | 'rebuilt'; side: 'us' | 'enemy'; name: string }[];
   /** Zones cut off from their side's rear after the attacks: they lose strength each turn. `river`: a cut river did it (PLAN.md 24.3). */
   cut: { name: string; side: 'us' | 'enemy'; river?: boolean }[];
   /** Enemy zones that got no supply because trucks were destroyed. */
@@ -811,7 +826,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // the plans made last turn (none in an older save: nothing massed this time)
   const plan: WarPlan = war.plan ?? { enemy: null, ours: null };
   // the rivers cut by bridges down, those dropped in this flight too (PLAN.md 24.3): the same for both sides
-  const cuts = warCuts(world, war);
+  const bridges = (war.bridges = bridgeStates(world, war));
+  let cuts = cutsOf(layout, bridges);
   const river = (a: number, b: number) => (acrossCut(cuts, a, b) ? RIVER_HALF : 1);
   const zs = war.zones;
   const start = snapshot(zs);
@@ -870,7 +886,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const before = zs.map((s) => ({ ...s }));
   const out: Settlement = {
     taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
-    moves: [], spoiled, surrendered: [], river: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
+    moves: [], spoiled, surrendered: [], river: [], engineers: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
     elsewhere: [], shaken: [...shaken].map((i) => layout.zones[i].name), regionLost: false, thickened: [], openFlanks: [], coveredFlanks: [],
     frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
   };
@@ -938,6 +954,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true, ...(acrossCut(cuts, t.from, t.to) ? { river: true } : {}) });
   }
   for (const m of out.moves) if (m.river && m.planned && !(spoiled && m.side === 'enemy' && m.result === 'held')) out.river.push({ name: layout.zones[m.to].name, side: m.side });
+  // falling back over a river, the enemy blows the bridge behind it (PLAN.md 24.4): the cut counts from now
+  if (blowBridges(world, layout, zs, before, bridges, b.line ?? 2, war.turn ?? 0, out)) cuts = cutsOf(layout, bridges);
   out.frames.attacks = snapshot(zs);
   // how the missions not flown went
   const went = (side: 'us' | 'enemy', to: number) => out.moves.find((m) => m.side === side && m.to === to)?.result ?? 'held';
@@ -952,6 +970,10 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   out.openFlanks = open;
   out.coveredFlanks = covered;
   const fed = { us: supplied(layout, zs, 'us', [], cuts), enemy: supplied(layout, zs, 'enemy', open, cuts) };
+  // fed only over a pontoon (one lane): half the regrowth
+  const bridged = cutsOf(layout, bridges.map((r) => (r.state === 'pontoon' ? { ...r, state: 'down' as const } : r)));
+  const lane = bridged.size > cuts.size ? { us: supplied(layout, zs, 'us', [], bridged), enemy: supplied(layout, zs, 'enemy', open, bridged) } : fed;
+  const share = (i: number, side: 'us' | 'enemy') => (lane[side][i] ? 1 : PONTOON_SUPPLY);
   // what a cut river alone cuts off: supplied but for it
   const fedDry = cuts.size ? { us: supplied(layout, zs, 'us'), enemy: supplied(layout, zs, 'enemy', open) } : fed;
   const cutOff = (i: number, side: 'us' | 'enemy') => out.cut.push({ name: layout.zones[i].name, side, ...(fedDry[side][i] && !fed[side][i] ? { river: true } : {}) });
@@ -975,8 +997,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
           out.surrendered.push({ name: layout.zones[i].name, side: 'us' });
           note(out.lost, i);
         }
-      } else if (quiet) s.us = Math.min(GARRISON, s.us + regrowUs(i));
-    } else if (s.owner === 'us' && quiet) s.us = Math.min(GARRISON, s.us + regrowUs(i));
+      } else if (quiet) s.us = tenth(Math.min(GARRISON, s.us + regrowUs(i) * share(i, 'us')));
+    } else if (s.owner === 'us' && quiet) s.us = tenth(Math.min(GARRISON, s.us + regrowUs(i) * share(i, 'us')));
     else if (s.owner === 'contested') {
       // a fight cut off from one side's rear: that side withers in it (their HQ, alone, is under siege)
       const name = layout.zones[i].name;
@@ -1019,7 +1041,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
         if (s.enemy < cap && trucks > 0) {
           trucks--;
           out.interdicted++;
-        } else s.enemy = s.enemy < cap ? tenth(Math.min(cap, s.enemy + (b.line ? REGROW_BY[b.line] : 1))) : Math.max(cap, s.enemy - 1);
+        } else s.enemy = s.enemy < cap ? tenth(Math.min(cap, s.enemy + (b.line ? REGROW_BY[b.line] : 1) * share(i, 'enemy'))) : Math.max(cap, s.enemy - 1);
       }
     }
   }
@@ -1101,6 +1123,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     out.wave.strength = tenth(brought);
     out.nextWave = every - (turn % every);
   }
+  // the engineers' turn: pontoons laid over cut rivers, spans rebuilt where one side holds both banks
+  engineerTurn(world, layout, zs, bridges, b.line ?? 2, out);
   out.frames.supply = snapshot(zs);
 
   const forward = world.bases.filter((b) => b.forward);
@@ -1134,6 +1158,86 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   out.plan = ensurePlan(world, war, b.line);
   out.frames.plans = snapshot(war.zones);
   return out;
+}
+
+/** The river links a bridge serves. */
+function linksOf(layout: ZoneLayout, i: number): RiverLink[] {
+  return (layout.rivers ?? []).filter((l) => l.bridges.includes(i));
+}
+
+/** The zone a bridge is in, by name, for the war screen and the debrief. */
+function bridgeZone(world: World, layout: ZoneLayout, i: number): string {
+  const b = world.bridges![i];
+  return layout.zones[nearest(layout.zones, b.x, b.z)].name;
+}
+
+/**
+ * Falling back over a river, the enemy blows the bridges behind it (PLAN.md 24.4): for each zone
+ * it lost this turn, each river link from it to a zone it still holds, each bridge still standing
+ * there, by its line's chance. We never blow our own on the war board. True if any went.
+ */
+function blowBridges(world: World, layout: ZoneLayout, zs: ZoneState[], before: ZoneState[], bridges: BridgeRecord[], line: 1 | 2 | 3, turn: number, out: Settlement): boolean {
+  let any = false;
+  zs.forEach((s, i) => {
+    if (before[i].owner === 'us' || s.owner !== 'us') return;
+    for (const l of layout.rivers ?? []) {
+      const n = l.a === i ? l.b : l.b === i ? l.a : -1;
+      if (n < 0 || zs[n].owner !== 'enemy') continue;
+      for (const j of l.bridges) {
+        if (bridges[j].state === 'down') continue;
+        if (rng(turn * 1009 + j * 97 + i * 13 + 7)() >= BLOW_CHANCE[line]) continue;
+        bridges[j] = { state: 'down', turns: 0 };
+        out.engineers.push({ kind: 'blown', side: 'enemy', name: bridgeZone(world, layout, j) });
+        any = true;
+      }
+    }
+  });
+  return any;
+}
+
+/**
+ * The engineers between missions (PLAN.md 24.4). A side holding both banks of every link a
+ * fallen bridge serves rebuilds its span in REBUILD_TURNS. A side holding one bank of a cut link,
+ * the other its own or contested, lays a pontoon beside it (when only one side can): ours in
+ * PONTOON_OURS turns, theirs by line. Losing the bank stops the work.
+ */
+function engineerTurn(world: World, layout: ZoneLayout, zs: ZoneState[], bridges: BridgeRecord[], line: 1 | 2 | 3, out: Settlement) {
+  bridges.forEach((r, j) => {
+    const links = linksOf(layout, j);
+    if (r.state === 'up' || !links.length) return;
+    r.turns = (r.turns ?? 0) + 1;
+    const name = bridgeZone(world, layout, j);
+    // one side on both banks: the span goes back up
+    const holder = (['us', 'enemy'] as const).find((side) => links.every((l) => zs[l.a].owner === side && zs[l.b].owner === side));
+    if (holder) {
+      r.rebuild = (r.rebuild ?? 0) + 1;
+      if (r.rebuild >= REBUILD_TURNS) {
+        bridges[j] = { state: 'up' };
+        out.engineers.push({ kind: 'rebuilt', side: holder, name });
+        return;
+      }
+    } else r.rebuild = undefined;
+    if (r.state !== 'down') return;
+    // who can bridge it: a side on one bank, the far one its own or contested
+    const sides = new Set<'us' | 'enemy'>();
+    for (const l of links) {
+      for (const [near, far] of [[l.a, l.b], [l.b, l.a]]) {
+        const side = zs[near].owner;
+        if (side !== 'contested' && (zs[far].owner === side || zs[far].owner === 'contested')) sides.add(side);
+      }
+    }
+    if (r.laying) {
+      if (!sides.has(r.laying.side)) r.laying = undefined;
+      else if (--r.laying.left <= 0) {
+        out.engineers.push({ kind: 'pontoon', side: r.laying.side, name });
+        bridges[j] = { state: 'pontoon', turns: 0, spans: r.spans, ...(r.rebuild ? { rebuild: r.rebuild } : {}) };
+      }
+    } else if (sides.size === 1) {
+      const side = [...sides][0];
+      r.laying = { side, left: side === 'us' ? PONTOON_OURS : PONTOON_THEIRS[line] };
+      out.engineers.push({ kind: 'bridging', side, name });
+    }
+  });
 }
 
 const snapshot = (zs: ZoneState[]): ZoneState[] => zs.map((s) => ({ ...s }));
@@ -1259,7 +1363,7 @@ export function warCount(war: War): { ours: number; contested: number; all: numb
 
 /** What the debrief says about the turn: the lists, and the war turn's news where there is any. */
 export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'basesLost' | 'basesAttacked' | 'basesRetaken' | 'won' | 'collapsed'>
-  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave' | 'elsewhere' | 'shaken' | 'regionLost' | 'thickened' | 'river' | 'cut'>>;
+  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave' | 'elsewhere' | 'shaken' | 'regionLost' | 'thickened' | 'river' | 'cut' | 'engineers'>>;
 
 /** One mission not flown, as it went: for the debrief (sentence case) and the war map (upper case). */
 export function elsewhereLine(e: Elsewhere, name = e.name): string {
@@ -1277,6 +1381,12 @@ export function warNews(s: WarNewsOf): string[] {
   // a cut river (PLAN.md 24.3): the planned attacks that had to cross it, and the pockets it made
   for (const r of s.river ?? []) {
     out.push(r.side === 'enemy' ? `Their attack across the river at {blue:${r.name}} went in at {green:half strength}.` : `Our attack across the river at {blue:${r.name}} went in at {red:half strength}.`);
+  }
+  for (const e of s.engineers ?? []) {
+    if (e.kind === 'blown') out.push(`Falling back, {red:they blew the bridge at ${e.name}}.`);
+    else if (e.kind === 'bridging') out.push(e.side === 'enemy' ? `{red:Enemy engineers are bridging the river at ${e.name}.}` : `Our engineers are bridging the river at {blue:${e.name}}.`);
+    else if (e.kind === 'pontoon') out.push(e.side === 'enemy' ? `{red:Their pontoon at ${e.name} is open.}` : `{green:Our pontoon at ${e.name} is open.}`);
+    else out.push(`The bridge at {blue:${e.name}} stands again.`);
   }
   for (const c of (s.cut ?? []).filter((x) => x.river)) out.push(c.side === 'enemy' ? `The river cuts {green:${c.name}} off from their rear.` : `The river cuts {red:${c.name}} off from our rear.`);
   for (const e of s.elsewhere ?? []) out.push(elsewhereLine(e));

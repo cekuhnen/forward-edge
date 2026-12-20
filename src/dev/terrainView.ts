@@ -72,6 +72,8 @@ function spots(): Spot[] {
   const br = (world.bridges ?? []).find((b) => Math.abs(b.x) < 12000 && Math.abs(b.z) < 12000);
   // ?drop=0,1: those spans of that bridge are down (PLAN.md 24.2)
   if (br && q.has('drop')) br.fallen = q.get('drop')!.split(',').map(Number);
+  // &pontoon: a pontoon beside it (PLAN.md 24.4)
+  if (br && q.has('pontoon')) br.pontoon = true;
   // which way the river runs there, as a unit vector
   const ul = Math.hypot(next[0] - mid[0], next[1] - mid[1]) || 1, ux = (next[0] - mid[0]) / ul, uz = (next[1] - mid[1]) / ul;
   return [

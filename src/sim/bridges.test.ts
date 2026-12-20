@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { bridgeDown, bridgesAfter, droppedIn, onSpan, setBridges, spanHits, spanInSight, spanMiddle, wearSpans } from './bridges';
+import { bridgeDown, bridgesAfter, droppedIn, onSpan, PONTOON, setBridges, spanHits, spanInSight, spanMiddle, wearSpans } from './bridges';
 import { createCombat, eyePos, stepCombat, type CombatInput } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli } from './flight';
@@ -172,6 +172,60 @@ describe('dropping a span in flight', () => {
     expect(bridgeDown(b)).toBe(true);
     expect(c.units[0].alive).toBe(false);
     expect(c.alert).toMatch(/^HQ: BRIDGE DOWN AT \d\d-\d\d$/);
+    fresh();
+  });
+});
+
+describe('a pontoon in flight (PLAN.md 24.4)', () => {
+  const withPontoon = () => {
+    const states = bridgeStates(world, null);
+    states[0] = { state: 'pontoon', spans: [0] };
+    setBridges(world, states);
+    return states;
+  };
+
+  it('lies beside its fallen bridge, the span still down', () => {
+    withPontoon();
+    const b = world.bridges![0];
+    expect(b.pontoon).toBe(true);
+    expect(b.fallen).toEqual([0]);
+    expect(bridgeDown(b)).toBe(true);
+    // its middle is on the water, off the bridge's side
+    const p = spanMiddle(b, PONTOON);
+    expect(p[1]).toBeLessThan(b.water + 1.5);
+    expect(Math.hypot(p[0] - b.x, p[2] - b.z)).toBeGreaterThan(b.side + 5);
+    fresh();
+  });
+
+  it('sinks to one Hellfire, or four rockets; then the river is cut and the war has it down', () => {
+    const before = withPontoon();
+    const b = world.bridges![0];
+    const p = spanMiddle(b, PONTOON);
+    for (let i = 0; i < 3; i++) expect(wearSpans(world, spanHits(world, p, 'rocket'))).toEqual([]);
+    expect(wearSpans(world, spanHits(world, p, 'rocket'))).toEqual([{ bridge: 0, span: PONTOON }]);
+    expect(b.pontoon).toBe(false);
+    expect(droppedIn(world, before)).toEqual([0]);
+    expect(bridgesAfter(world, before)[0]).toEqual({ state: 'down', turns: 0, spans: [0] });
+    withPontoon();
+    expect(wearSpans(world, spanHits(world, p, 'hellfire'))).toEqual([{ bridge: 0, span: PONTOON }]);
+    fresh();
+  });
+
+  it('left afloat, it stays a pontoon in the war', () => {
+    const before = withPontoon();
+    expect(droppedIn(world, before)).toEqual([]);
+    expect(bridgesAfter(world, before)[0].state).toBe('pontoon');
+    fresh();
+  });
+
+  it('is what a Hellfire with no lock takes when the crosshair is on it', () => {
+    withPontoon();
+    const b = world.bridges![0];
+    const p = spanMiddle(b, PONTOON);
+    const eye: Vec3 = [p[0] - b.uz * 1500, p[1] + 100, p[2] + b.ux * 1500];
+    const d: Vec3 = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    const l = Math.hypot(...d);
+    expect(spanInSight(world, eye, [d[0] / l, d[1] / l, d[2] / l], 7000, 0.026, () => true)).toMatchObject({ bridge: 0, span: PONTOON });
     fresh();
   });
 });

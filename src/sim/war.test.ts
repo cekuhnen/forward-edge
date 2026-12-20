@@ -6,7 +6,7 @@ import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
   supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
-  bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink, acrossCut, cutsOf, WAVE_EACH,
+  bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink, acrossCut, cutsOf, WAVE_EACH, PONTOON_OURS, REBUILD_TURNS,
 } from './war';
 
 let world: World;
@@ -744,5 +744,86 @@ describe('a cut river in the war turn (PLAN.md 24.3)', () => {
     const s = settleWar(rugged, war, quiet());
     expect(s.cut).toContainEqual({ name: 'HOHENFELD', side: 'enemy', river: true });
     expect(warNews(s).join(' ')).toContain('The river cuts {green:HOHENFELD} off from their rear.');
+  });
+});
+
+describe('engineers (PLAN.md 24.4)', () => {
+  let rugged: World;
+  beforeAll(() => {
+    setRegion('europe');
+    rugged = generateWorld(1986, 'rugged');
+  });
+  // as in the cut river's tests: bridge 3 carries ALPHA-BERGHEIM, BERGHEIM-HOHENFELD (with 0, 2) and BERGHEIM-HILL 852
+  const ALPHA = 1, BERGHEIM = 4, HILL_852 = 9;
+  const board = (us: number, theirs: Record<number, number>): ZoneState[] =>
+    zoneLayout(rugged).zones.map((z) => (z.id in theirs ? { owner: 'enemy', us: 0, enemy: theirs[z.id] } : { owner: 'us', us, enemy: 0 }));
+  const states = (over: Record<number, BridgeRecord>) => bridgeStates(rugged, null).map((b, i) => over[i] ?? b);
+
+  it('the enemy blows the bridge behind it as it falls back, a 1st line far more often than a 3rd', () => {
+    const blown = (line: 1 | 2 | 3) => {
+      let n = 0;
+      for (let turn = 0; turn < 40; turn++) {
+        const war: War = { ...newWar(rugged, 0), zones: board(7, { [BERGHEIM]: 2, [HILL_852]: 6, 6: 6, 12: 6, 17: 6 }), plan: { enemy: null, ours: null }, turn };
+        const s = settleWar(rugged, war, quiet({ line }));
+        expect(war.zones[BERGHEIM].owner).toBe('us');
+        if (s.engineers.some((e) => e.kind === 'blown')) {
+          n++;
+          expect(war.bridges![3].state).toBe('down');
+          expect(warNews(s).join(' ')).toContain('they blew the bridge at');
+        }
+      }
+      return n / 40;
+    };
+    const first = blown(1), third = blown(3);
+    expect(first).toBeGreaterThan(0.6);
+    expect(third).toBeLessThan(0.4);
+  });
+
+  it('never blows a bridge for us, and leaves one with nothing of theirs behind it', () => {
+    // BERGHEIM falls, but every zone across its rivers is ours
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { [BERGHEIM]: 2, 12: 6 }), plan: { enemy: null, ours: null }, turn: 3 };
+    const s = settleWar(rugged, war, quiet({ line: 1 }));
+    expect(s.engineers.filter((e) => e.kind === 'blown')).toEqual([]);
+  });
+
+  it('their engineers bridge a cut river in a turn at 1st line: a warning, then the pontoon opens it', () => {
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { [BERGHEIM]: 6, [HILL_852]: 6, 6: 6, 12: 6, 17: 6 }), plan: { enemy: null, ours: null }, bridges: states({ 3: { state: 'down' } }) };
+    const first = settleWar(rugged, war, quiet({ line: 1 }));
+    expect(first.engineers).toContainEqual({ kind: 'bridging', side: 'enemy', name: 'BERGHEIM' });
+    expect(war.bridges![3]).toMatchObject({ state: 'down', laying: { side: 'enemy', left: 1 } });
+    war.plan = { enemy: null, ours: null };
+    const second = settleWar(rugged, war, quiet({ line: 1 }));
+    expect(second.engineers).toContainEqual({ kind: 'pontoon', side: 'enemy', name: 'BERGHEIM' });
+    expect(war.bridges![3].state).toBe('pontoon');
+    // the river between ALPHA and BERGHEIM is open again
+    expect(acrossCut(cutsOf(zoneLayout(rugged), war.bridges), ALPHA, BERGHEIM)).toBe(false);
+  });
+
+  it('ours take two turns, and holding both banks we rebuild the span in six', () => {
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { 6: 6, 8: 6, 11: 6, 12: 6, 16: 6, 17: 6 }), plan: { enemy: null, ours: null }, bridges: states({ 3: { state: 'down', spans: [0] } }) };
+    const kinds: string[][] = [];
+    for (let t = 0; t < REBUILD_TURNS; t++) {
+      war.plan = { enemy: null, ours: null };
+      // the same ground each turn: only the engineers at work
+      war.zones = board(7, { 6: 6, 8: 6, 11: 6, 12: 6, 16: 6, 17: 6 });
+      kinds.push(settleWar(rugged, war, quiet()).engineers.map((e) => `${e.kind} ${e.side} ${e.name}`));
+      if (t === 0) expect(war.bridges![3].laying).toEqual({ side: 'us', left: PONTOON_OURS });
+    }
+    expect(kinds[0]).toEqual(['bridging us BERGHEIM']);
+    expect(kinds[PONTOON_OURS]).toEqual(['pontoon us BERGHEIM']);
+    expect(kinds[REBUILD_TURNS - 1]).toEqual(['rebuilt us BERGHEIM']);
+    expect(war.bridges![3]).toEqual({ state: 'up' });
+  });
+
+  it('stops laying when the side loses its bank', () => {
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { [BERGHEIM]: 6, [HILL_852]: 6, 6: 6, 12: 6, 17: 6 }), plan: { enemy: null, ours: null }, bridges: states({ 3: { state: 'down' } }) };
+    settleWar(rugged, war, quiet({ line: 3 }));
+    expect(war.bridges![3].laying?.side).toBe('enemy');
+    // both banks ours now
+    war.zones[BERGHEIM] = { owner: 'us', us: 7, enemy: 0 };
+    war.zones[HILL_852] = { owner: 'us', us: 7, enemy: 0 };
+    war.plan = { enemy: null, ours: null };
+    settleWar(rugged, war, quiet({ line: 3 }));
+    expect(war.bridges![3].laying?.side).not.toBe('enemy');
   });
 });
