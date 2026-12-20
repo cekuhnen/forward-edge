@@ -11,7 +11,7 @@ import type { Mission } from '../sim/mission';
 import type { FrameId } from '../sim/airframe';
 import type { RegionId } from '../sim/region';
 import type { TerrainKind } from '../sim/terrain';
-import type { WarPlan, ZoneState } from '../sim/war';
+import type { BridgeRecord, WarPlan, ZoneState } from '../sim/war';
 import type { Orbat } from '../sim/orbat';
 import type { Habits } from '../sim/learn';
 import { isFlightMsg, type FlightMsg } from './coopFlight';
@@ -45,6 +45,8 @@ export interface MissionMsg {
   /** The host's enemy groups (orbat.ts) and what its enemy has learnt (learn.ts). Missing from older hosts. */
   orbat?: Orbat | null;
   habits?: Habits | null;
+  /** The host's bridges standing or down (war.ts, PLAN.md 24.1). Missing from older hosts: all standing. */
+  bridges?: BridgeRecord[] | null;
 }
 
 export type LobbyMsg =

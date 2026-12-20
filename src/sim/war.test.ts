@@ -6,6 +6,7 @@ import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
   supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
+  bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink,
 } from './war';
 
 let world: World;
@@ -591,3 +592,69 @@ describe('the enemy line runs the enemy war', () => {
   });
 });
 
+
+describe('bridges on the war board (PLAN.md 24.1)', () => {
+  let rugged: World;
+  beforeAll(() => {
+    setRegion('europe');
+    rugged = generateWorld(1986, 'rugged');
+  });
+
+  it('links zones across a wet river, each with the bridges on that river it uses', () => {
+    const layout = zoneLayout(rugged);
+    const links = layout.rivers!;
+    expect(links.length).toBeGreaterThan(3);
+    // which river each bridge spans, as the world lists them
+    const riverOf = rugged.channels!.list.flatMap((c, ri) => c.bridges.map(() => ri));
+    for (const l of links) {
+      expect(l.a).toBeLessThan(l.b);
+      expect(layout.zones[l.a].neighbours).toContain(l.b);
+      expect(rugged.rivers[l.river].dry).toBeFalsy();
+      for (const i of l.bridges) expect(riverOf[i]).toBe(l.river);
+    }
+    // most bridges serve a link, and some links have none (a river no road crosses: fordable)
+    const used = new Set(links.flatMap((l) => l.bridges));
+    expect(used.size).toBeGreaterThanOrEqual(rugged.bridges!.length - 1);
+    expect(links.some((l) => l.bridges.length === 0)).toBe(true);
+  });
+
+  it('has no river links on CLASSIC, which has no bridges', () => {
+    expect(zoneLayout(world).rivers).toEqual([]);
+  });
+
+  it('keeps each bridge standing until the war says otherwise; an old or mismatched save reads as all standing', () => {
+    const n = rugged.bridges!.length;
+    expect(bridgeStates(rugged, null)).toEqual(Array.from({ length: n }, () => ({ state: 'up' })));
+    const saved = bridgeStates(rugged, null);
+    saved[1] = { state: 'down' };
+    expect(bridgeStates(rugged, { bridges: saved })[1].state).toBe('down');
+    expect(bridgeStates(rugged, { bridges: saved.slice(1) }).every((b) => b.state === 'up')).toBe(true);
+    // the war on the world carries them
+    const war = { ...newWar(rugged, 0), bridges: saved };
+    applyWar(rugged, war);
+    expect(rugged.war!.bridges![1].state).toBe('down');
+    applyWar(rugged, null);
+  });
+
+  it('cuts a river link only when every bridge it uses is down; a pontoon keeps it open; a ford never cuts', () => {
+    const link = (bridges: number[]): RiverLink => ({ a: 0, b: 1, river: 0, at: [0, 0], bridges });
+    const up: BridgeRecord = { state: 'up' }, down: BridgeRecord = { state: 'down' }, pontoon: BridgeRecord = { state: 'pontoon', turns: 1 };
+    expect(linkCut(link([0, 1]), [down, up])).toBe(false);
+    expect(linkCut(link([0, 1]), [down, down])).toBe(true);
+    expect(linkCut(link([0, 1]), [down, pontoon])).toBe(false);
+    expect(linkCut(link([]), [down, down])).toBe(false);
+    // on the map: the links of a dropped bridge, and no others
+    const layout = zoneLayout(rugged);
+    const target = layout.rivers!.find((l) => l.bridges.length === 1)!;
+    const states = bridgeStates(rugged, null);
+    states[target.bridges[0]] = down;
+    const cut = cutLinks({ layout, bridges: states });
+    expect(cut).toContain(target);
+    for (const l of cut) expect(l.bridges.every((i) => states[i].state === 'down')).toBe(true);
+  });
+
+  it('names a bridge by its zone', () => {
+    const layout = zoneLayout(rugged);
+    for (let i = 0; i < rugged.bridges!.length; i++) expect(bridgeName(rugged, layout, i)).toMatch(/^THE (BRIDGE NEAR [A-Z0-9 ]+|[A-Z ]+ BRIDGE)$/);
+  });
+});

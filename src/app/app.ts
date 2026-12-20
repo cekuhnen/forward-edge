@@ -300,7 +300,7 @@ export class App {
     const war = this.war;
     const frontKm = this.front?.km ?? null;
     const strength = this.front ? frontStrength(this.front) : null;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, sector: this.built.sector, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null });
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, sector: this.built.sector, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null, bridges: war?.bridges ?? null });
     this.briefing();
   }
 
@@ -336,7 +336,7 @@ export class App {
     }
     applyFront(this.ctx.world, m.frontKm, m.strength ?? null);
     // an older lead sends no zones: the straight line then
-    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined, orbat: m.orbat ?? undefined, habits: m.habits ?? undefined } : null);
+    applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined, orbat: m.orbat ?? undefined, habits: m.habits ?? undefined, bridges: m.bridges ?? undefined } : null);
     this.ctx.world.enemyLine = m.mission.line;
     this.mission = m.mission;
     this.briefing();

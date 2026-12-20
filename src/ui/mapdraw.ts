@@ -151,6 +151,7 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
       // a darker ridge line from each corner to the peak gives the pyramid shape
       for (const p of pts) g.line(p[0], p[1], px, py, '#a87840', 0.5);
     }
+    drawBridges(g, world, v, lw);
     for (const b of world.buildings) {
       const [bx, by] = toScreen(v, b.x, b.z);
       g.rect(bx - 0.75, by - 0.75, 1.5, 1.5, PAL.black);
@@ -166,6 +167,44 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
       }
       g.rect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1), b.friendly ? PAL.white : PAL.red);
       g.rect(x2 - Math.max(1, (x2 - x1) / 3), y1, Math.max(1, (x2 - x1) / 3), Math.max(1, (y2 - y1) / 3), PAL.black);
+    }
+  });
+}
+
+/**
+ * The bridges (PLAN.md 24.1), as a map draws them: the road between two brackets that flare at
+ * their ends. Down: a red cross over it. A pontoon: dashed brackets. The war's states, or all
+ * standing without a war.
+ */
+function drawBridges(g: Gfx, world: World, v: MapView, lw: number) {
+  const ctx = g.ctx;
+  (world.bridges ?? []).forEach((b, i) => {
+    const state = world.war?.bridges?.[i]?.state ?? 'up';
+    const [cx, cy] = toScreen(v, b.x, b.z);
+    if (cx < v.x - 10 || cy < v.y - 10 || cx > v.x + v.w + 10 || cy > v.y + v.h + 10) return;
+    // along the road and across it, on the screen
+    const [ex, ey] = toScreen(v, b.x + b.ux * 100, b.z + b.uz * 100);
+    const l = Math.hypot(ex - cx, ey - cy) || 1;
+    const ux = (ex - cx) / l, uy = (ey - cy) / l, vx = -uy, vy = ux;
+    const half = Math.max(2.5, b.half / v.scale), off = Math.max(1.6, b.side / v.scale + lw / 2), flare = 1.3;
+    const w = Math.max(0.7, lw * 0.8);
+    ctx.save();
+    if (state === 'pontoon') ctx.setLineDash([1, 1]);
+    for (const side of [-1, 1]) {
+      const px = cx + vx * off * side, py = cy + vy * off * side;
+      g.line(px - ux * half, py - uy * half, px + ux * half, py + uy * half, PAL.black, w);
+      for (const end of [-1, 1]) {
+        const qx = px + ux * half * end, qy = py + uy * half * end;
+        g.line(qx, qy, qx + (ux * end + vx * side) * flare, qy + (uy * end + vy * side) * flare, PAL.black, w);
+      }
+    }
+    ctx.restore();
+    if (state === 'down') {
+      const r = off + 1.2;
+      for (const [o, colour] of [[0.5, PAL.black], [0, '#ff3030']] as const) {
+        g.line(cx - r + o, cy - r + o, cx + r + o, cy + r + o, colour, 1.2);
+        g.line(cx - r + o, cy + r + o, cx + r + o, cy - r + o, colour, 1.2);
+      }
     }
   });
 }

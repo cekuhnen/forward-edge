@@ -5,7 +5,7 @@
 import { PAL } from '../render/palette';
 import { shortName } from '../sim/offers';
 import { SECTOR, type World } from '../sim/terrain';
-import type { ZoneLayout, ZoneState } from '../sim/war';
+import { cutLinks, type ZoneLayout, type ZoneState } from '../sim/war';
 import type { Gfx } from './gfx';
 import { drawTerrainMap, toScreen, type MapView } from './mapdraw';
 import { drawZones } from './zonemap';
@@ -71,6 +71,7 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
     ctx.lineWidth = 1.2;
     ctx.stroke();
   }
+  drawCutRivers(g, v, layout, world);
   for (const a of o.arrows ?? []) drawArrow(g, v, layout, a);
   // the strength is in the pieces (21.1); figures only on the zones named (the offers', the turn's) and their HQ:
   // ours blue, theirs red, both where it is contested
@@ -117,6 +118,28 @@ export function drawWarMap(g: Gfx, world: World, v: MapView, layout: ZoneLayout,
   g.rect(v.x + 2, v.y + v.h - 10, sheet.length * 4 + 3, 8, 'rgba(0,0,0,0.65)');
   g.text(sheet, v.x + 4, v.y + v.h - 9, PAL.white, 'small');
   ctx.restore();
+}
+
+/**
+ * A river link cut by its bridges falling (PLAN.md 24.1): a red barrier across the line between
+ * the two zones, where it meets the river, as a broken link.
+ */
+function drawCutRivers(g: Gfx, v: MapView, layout: ZoneLayout, world: World) {
+  if (!world.war?.bridges) return;
+  for (const l of cutLinks({ layout, bridges: world.war.bridges })) {
+    const [x, y] = toScreen(v, l.at[0], l.at[1]);
+    const a = layout.zones[l.a], b = layout.zones[l.b];
+    const [ax, ay] = toScreen(v, a.x, a.z), [bx, by] = toScreen(v, b.x, b.z);
+    const d = Math.hypot(bx - ax, by - ay) || 1;
+    // along the link and across it
+    const ux = (bx - ax) / d, uy = (by - ay) / d, nx = -uy, ny = ux;
+    for (const [o, colour, w] of [[0.6, 'rgba(0,0,0,0.7)', 2.2], [0, WAR_RED, 1.4]] as const) {
+      for (const k of [-1.5, 1.5]) {
+        const px = x + ux * k + o, py = y + uy * k + o;
+        g.line(px - nx * 4, py - ny * 4, px + nx * 4, py + ny * 4, colour, w);
+      }
+    }
+  }
 }
 
 /** Pixels of red hatching along an open flank's edge (PLAN.md 21.4). */

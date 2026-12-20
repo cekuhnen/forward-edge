@@ -56,7 +56,38 @@ export interface ZoneLayout {
   forward: number[];
   /** Tells layouts apart, so a saved war is only used on the zones it was made for. */
   key: string;
+  /** Borders across a wet river (PLAN.md 24.1); missing or empty without bridges (CLASSIC, training layouts). */
+  rivers?: RiverLink[];
 }
+
+/**
+ * A border between two neighbouring zones on opposite banks of a wet river (PLAN.md 24.1).
+ * The bridges it uses are those in its two zones, else the nearest on that river within
+ * LINK_REACH; with none at all it is fordable and never cut.
+ */
+export interface RiverLink {
+  /** The two zones, a < b. */
+  a: number;
+  b: number;
+  /** The river, as an index into `world.rivers`. */
+  river: number;
+  /** Where the line between the zones crosses the river. */
+  at: XZ;
+  /** Indices into `world.bridges`. */
+  bridges: number[];
+}
+
+/** A road bridge in the war (PLAN.md 24): standing, dropped, or replaced by a pontoon (24.4). */
+export type BridgeState = 'up' | 'down' | 'pontoon';
+
+export interface BridgeRecord {
+  state: BridgeState;
+  /** War turns in this state (a pontoon being laid, a span being rebuilt). */
+  turns?: number;
+}
+
+/** A river link with no bridge of its own uses the nearest on its river within this, metres. */
+const LINK_REACH = 4000;
 
 export type Owner = 'us' | 'enemy' | 'contested';
 
@@ -102,6 +133,8 @@ export interface War {
   adBoost?: number[];
   /** The pilot's company: Apaches, crews and the depot (company.ts, PLAN.md 20.4). Made on first use. */
   company?: Company;
+  /** Each of `world.bridges` (PLAN.md 24.1), in its order. Missing in older saves, or not matching the bridges: all standing. */
+  bridges?: BridgeRecord[];
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
@@ -116,6 +149,8 @@ export interface WarMap {
   lessons?: Lessons;
   /** The brigades either side against us (theater.ts, PLAN.md 21.4): an open flank lets the enemy in from that edge. */
   flanks?: Flanks;
+  /** Each of `world.bridges`, in its order (PLAN.md 24.1). Missing: all standing. */
+  bridges?: BridgeRecord[];
 }
 
 export const MIN_ZONES = 12;
@@ -411,9 +446,63 @@ export function zoneLayout(world: World): ZoneLayout {
     zones, home: at(world.home.x, world.home.z), hq,
     forward: world.bases.filter((b) => b.forward).map((b) => at(b.x, b.z)),
     key: hash(zones.map((z) => z.name).join('|')),
+    rivers: riverLinks(world, zones),
   };
   layouts.set(world, layout);
   return layout;
+}
+
+/** A convex cell's centroid: clear of the river even where the zone is named after a crossing on it. */
+function centroid(poly: XZ[]): XZ {
+  let a = 0, cx = 0, cz = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x0, z0] = poly[i], [x1, z1] = poly[(i + 1) % poly.length];
+    const c = x0 * z1 - x1 * z0;
+    a += c;
+    cx += (x0 + x1) * c;
+    cz += (z0 + z1) * c;
+  }
+  return Math.abs(a) < 1e-6 ? poly[0] : [cx / (3 * a), cz / (3 * a)];
+}
+
+/** Which river each of `world.bridges` spans, as an index into `world.rivers`. */
+function bridgeRivers(world: World): number[] {
+  const out: number[] = [];
+  world.channels?.list.forEach((c, ri) => c.bridges.forEach(() => out.push(ri)));
+  return out;
+}
+
+/**
+ * The borders across wet rivers: neighbouring zones whose cells' middles lie on opposite banks
+ * (the line between them crosses the river an odd number of times), each with the bridges it
+ * uses. Only where the world has bridges (RUGGED).
+ */
+function riverLinks(world: World, zones: Zone[]): RiverLink[] {
+  const bridges = world.bridges ?? [];
+  if (!bridges.length) return [];
+  const riverOf = bridgeRivers(world);
+  const mids = zones.map((z) => centroid(z.poly));
+  const rivers = world.rivers.map((r) => (r.dry ? null : thin(r.pts, 60)));
+  const out: RiverLink[] = [];
+  for (const za of zones) {
+    for (const b of za.neighbours) {
+      if (b <= za.id) continue;
+      rivers.forEach((pts, ri) => {
+        if (!pts) return;
+        const hits = crossings([mids[za.id], mids[b]], pts);
+        if (hits.length % 2 === 0) return;
+        const at = hits[0];
+        const on = riverOf.map((_, i) => i).filter((i) => riverOf[i] === ri);
+        let use = on.filter((i) => [za.id, b].includes(nearest(zones, bridges[i].x, bridges[i].z)));
+        if (!use.length) {
+          const near = on.filter((i) => Math.hypot(bridges[i].x - at[0], bridges[i].z - at[1]) <= LINK_REACH);
+          if (near.length) use = [near.reduce((p, i) => (Math.hypot(bridges[i].x - at[0], bridges[i].z - at[1]) < Math.hypot(bridges[p].x - at[0], bridges[p].z - at[1]) ? i : p))];
+        }
+        out.push({ a: za.id, b, river: ri, at, bridges: use });
+      });
+    }
+  }
+  return out;
 }
 
 function nearest(zones: { x: number; z: number }[], x: number, z: number): number {
@@ -515,10 +604,36 @@ export function applyWar(world: World, war: War | null) {
     return;
   }
   // the flanks come from the theater (theater.ts markFlanks), not the war: kept across a re-apply
-  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks };
+  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks, bridges: bridgeStates(world, war) };
   world.front = undefined;
   const forward = world.bases.filter((b) => b.forward);
   layout.forward.forEach((id, i) => (forward[i].friendly = war.zones[id].owner === 'us'));
+}
+
+/** Every bridge's state on this world, in `world.bridges`' order: the war's, or all standing where it has none that fit. */
+export function bridgeStates(world: World, war: { bridges?: BridgeRecord[] } | null | undefined): BridgeRecord[] {
+  const n = world.bridges?.length ?? 0;
+  const saved = war?.bridges;
+  if (saved && saved.length === n) return saved.map((b) => ({ ...b }));
+  return Array.from({ length: n }, () => ({ state: 'up' }));
+}
+
+/** A river link is cut when it has bridges and all of them are down (a pontoon keeps it open). */
+export function linkCut(link: RiverLink, states: BridgeRecord[]): boolean {
+  return link.bridges.length > 0 && link.bridges.every((i) => states[i]?.state === 'down');
+}
+
+/** The river links cut on this map. */
+export function cutLinks(map: { layout: ZoneLayout; bridges?: BridgeRecord[] }): RiverLink[] {
+  const states = map.bridges ?? [];
+  return (map.layout.rivers ?? []).filter((l) => linkCut(l, states));
+}
+
+/** How a bridge is named on the radio and in the intel: by its zone, at its grid square. */
+export function bridgeName(world: World, layout: ZoneLayout, i: number): string {
+  const b = world.bridges![i];
+  const zone = layout.zones[nearest(layout.zones, b.x, b.z)];
+  return zone.kind === 'crossing' ? `THE ${zone.name} BRIDGE` : `THE BRIDGE NEAR ${zone.name}`;
 }
 
 /** A saved war fits this world's zones. */
@@ -909,6 +1024,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     // a new enemy line: its groups are placed afresh (what it learnt of you it keeps)
     war.orbat = undefined;
     war.adBoost = undefined;
+    // and the bridges stand again
+    war.bridges = undefined;
     if (out.collapsed) war.collapsed = (war.collapsed ?? 0) + 1;
     // collapsed once too often: the sector is given up, and the count starts again on the next
     if (out.collapsed && war.collapsed! >= COLLAPSES_TO_LOSE) {
