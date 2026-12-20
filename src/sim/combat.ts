@@ -764,6 +764,8 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
   if (ground) {
     // its group's id was the next one when the orders were written, from the same seed
     groups.push({ ...ground.group });
+    // TAKE THE BRIDGE INTACT's sappers: the next id (troops.ts planSeize)
+    if (ground.seize) groups.push({ ...ground.seize.group });
     for (const e of ground.enemy) {
       const y = terrainHeight(world, e.x, e.z);
       units.push({

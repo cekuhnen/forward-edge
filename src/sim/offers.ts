@@ -2,7 +2,8 @@
 // strategy. Three at most, each about a zone, with what rides on it:
 //
 //   attack  support our attack on the zone HQ means to take next (a ground mission when one
-//           fits; otherwise a strike on what holds the zone)
+//           fits; otherwise a strike on what holds the zone). Over the last bridge on a river it
+//           is TAKE THE BRIDGE INTACT (PLAN.md 24.5, seize.ts): the column's goal is the far bank.
 //   spoil   hit the enemy massing for its attack: hit hard enough, the attack is called off
 //   bridge  in place of spoil, when their attack crosses by the last bridge on that river and
 //           dropping it would change how it goes (PLAN.md 24.5): drop the bridge, the massing
@@ -16,6 +17,7 @@
 // the front.
 
 import { planGround, type GroundWant } from './troops';
+import { takeBridge } from './seize';
 import { targetable, type UnitGroup } from './units';
 import { acrossCut, bridgeName, CONTEST, cutsOf, edgeZones, flankSides, frontZones, linkCut, RIVER_HALF, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
 import type { World } from './terrain';
@@ -142,12 +144,17 @@ export function warOffers(world: World, seed: number, all: UnitGroup[]): Offer[]
   if (plan?.ours) {
     const to = plan.ours.to;
     const name = shortName(layout.zones[to].name);
-    const want: GroundWant = { task: 'attack', zone: to };
+    // over the last bridge on the river: take it intact (PLAN.md 24.5), else the attack as it comes
+    const take = world.bridges ? takeBridge(world, map) : -1;
+    let want: GroundWant = take >= 0 ? { task: 'attack', zone: to, bridge: take } : { task: 'attack', zone: to };
+    let ground = planGround(world, seed, all, want);
+    if (!ground && take >= 0) ground = planGround(world, seed, all, (want = { task: 'attack', zone: to }));
     // across a cut river our attack goes in at half (PLAN.md 24.3)
-    const stake = acrossCut(cutsOf(layout, map.bridges), plan.ours.from, to) ? `NO BRIDGE: OUR ATTACK ON {red:${name}} CROSSES AT HALF STRENGTH` : ourStake(map, to);
-    const ground = planGround(world, seed, all, want);
+    const stake = ground?.seize ? `IF THEY BLOW IT, OUR ATTACK ON {red:${name}} CROSSES AT HALF. INTACT, IT CARRIES OUR SUPPLY`
+      : acrossCut(cutsOf(layout, map.bridges), plan.ours.from, to) ? `NO BRIDGE: OUR ATTACK ON {red:${name}} CROSSES AT HALF STRENGTH` : ourStake(map, to);
     const g = ground ? null : groupIn(map, groups, to, used);
-    if (ground) out.push({ kind: 'attack', zone: to, title: `SUPPORT THE ATTACK ON ${name}`, stake, aim: { group: null, ground: want }, x: ground.x, z: ground.z });
+    const title = ground?.seize ? `TAKE ${ground.seize.name} INTACT` : `SUPPORT THE ATTACK ON ${name}`;
+    if (ground) out.push({ kind: 'attack', zone: to, title, stake, aim: { group: null, ground: want }, x: ground.x, z: ground.z });
     else if (g) out.push(strike('attack', g, `CLEAR ${name} FOR OUR ATTACK`, stake));
   }
 

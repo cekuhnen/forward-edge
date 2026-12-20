@@ -66,6 +66,7 @@ export function drawOrders(g: Gfx, m: Mission, world: World, o: OrdersInfo = {})
 function groundOrder(m: Mission): string {
   const gp = m.ground;
   if (!gp) return '';
+  if (gp.seize) return ` {red:Kill the sappers before they blow it. Get half of} {blue:${gp.callsign}} {red:across.}`;
   return gp.task === 'contact'
     ? ` Armor reaches {blue:${gp.callsign}} {red:in 8 minutes.}`
     : ` {red:Get half of} {blue:${gp.callsign}} {red:there.}`;

@@ -37,7 +37,9 @@ import type { ExtraUnit } from './mission';
 import { REGION, type RegionId } from './region';
 import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World, type XZ } from './terrain';
 import { armorOf, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
-import { zoneAt, type WarMap } from './war';
+import { bridgeName, zoneAt, type WarMap } from './war';
+import { theirEnd } from './mission';
+import { enoughAcross, SEIZE_BEYOND, SEIZE_LATE, SEIZE_SAPPERS, stepSeize, sappersDown, type Seize, type SeizePlan } from './seize';
 import { add, len, scale, sub, type Vec3 } from './vec';
 
 // ---------------------------------------------------------------- what we field
@@ -384,6 +386,10 @@ export interface Column {
   halts: boolean;
   callsign: string;
   dest: string;
+  /** It moves out at this combat time, if you haven't come near before. */
+  late: number;
+  /** TAKE THE BRIDGE INTACT (seize.ts): the bridge on its way, and the sappers there. */
+  seize?: Seize;
 }
 
 /** TROOPS IN CONTACT: the enemy's attack on one of our positions. */
@@ -800,9 +806,14 @@ function stepColumn(c: Combat, world: World, h: Heli, dt: number) {
     say(c, `${v.callsign}: TOO MANY LOSSES. WE CAN'T GO ON`);
     return;
   }
+  // TAKE THE BRIDGE INTACT: the roll, the charges, a bridge down in front
+  if (v.seize) {
+    stepSeize(c, world, v, dt);
+    if ((v.state as Column['state']) === 'failed') return;
+  }
   if (v.state === 'wait') {
     const lead = alive[0];
-    if (c.time < SET_OFF_LATE && Math.hypot(h.x - lead.x, h.z - lead.z) > SET_OFF_NEAR) return;
+    if (c.time < v.late && Math.hypot(h.x - lead.x, h.z - lead.z) > SET_OFF_NEAR) return;
     v.state = 'move';
     say(c, `${v.callsign}: MOVING OUT`);
   }
@@ -818,8 +829,10 @@ function stepColumn(c: Combat, world: World, h: Heli, dt: number) {
     say(c, `${v.callsign}: MOVING ON`);
   }
   v.s = Math.min(v.path.length, v.s + v.speed * dt);
+  const held = v.seize?.held;
   units.forEach((u, i) => {
-    if (!u.alive) return;
+    // left on the near bank when the bridge fell
+    if (!u.alive || held?.has(i)) return;
     const q = pointAt(v.path, v.s - i * v.gap);
     u.x = q.x;
     u.z = q.z;
@@ -827,6 +840,11 @@ function stepColumn(c: Combat, world: World, h: Heli, dt: number) {
     u.heading = q.heading;
   });
   if (v.s >= v.path.length) {
+    if (!enoughAcross(c, v)) {
+      v.state = 'failed';
+      say(c, `${v.callsign}: TOO FEW OF US GOT ACROSS`);
+      return;
+    }
     v.state = 'arrived';
     say(c, v.halts ? `${v.callsign}: ON THE OBJECTIVE AT ${v.dest}` : `${v.callsign}: ARRIVED AT ${v.dest}. THANKS FOR THE COVER`);
   }
@@ -919,6 +937,8 @@ export interface GroundPlan {
   callsign: string;
   /** Where to: the zone or base's name. */
   dest: string;
+  /** TAKE THE BRIDGE INTACT (seize.ts): the bridge, and the sappers' group (its units in `enemy`, the id after `group`'s). */
+  seize?: SeizePlan;
   /** The objective point: the zone's centre, the base, or where the attack comes from. */
   x: number;
   z: number;
@@ -1019,6 +1039,8 @@ function ambushOn(world: World, route: XZ[], kinds: UnitKind[], group: number, r
 export interface GroundWant {
   task: 'attack' | 'contact';
   zone: number;
+  /** TAKE THE BRIDGE INTACT (seize.ts `takeBridge`): the attack goes over this bridge. */
+  bridge?: number;
 }
 
 /**
@@ -1038,7 +1060,8 @@ export function planGround(world: World, seed: number, groups: UnitGroup[], want
   const id = groups.length;
   for (const task of order) {
     const ours = positions(world, map, seed, groups);
-    const plan = task === 'attack' ? planAttack(world, map, id, rand, ours, groups, want?.zone)
+    const plan = task === 'attack' && want?.bridge != null ? planSeize(world, map, id, rand, ours, groups, want.zone, want.bridge)
+      : task === 'attack' ? planAttack(world, map, id, rand, ours, groups, want?.zone)
       : task === 'contact' ? planContact(world, map, want ? ours.filter((p) => p.zone === want.zone) : ours, id, rand)
       : planEscort(world, map, id, rand, ours);
     if (plan) return { ...plan, callsign };
@@ -1094,6 +1117,79 @@ function planAttack(world: World, map: WarMap, id: number, rand: () => number, o
     };
   }
   return null;
+}
+
+/** TAKE THE BRIDGE INTACT: the sappers wait this far past the bridge's far end, and this far off the road, metres. */
+const SAPPERS_BEYOND = [30, 70];
+/** It starts at least this far back from the bridge, at most this far, searched on a grid this fine, metres. */
+const SEIZE_BACK = 1000;
+const SEIZE_REACH = 6000;
+const SEIZE_GRID = 200;
+const SAPPERS_SIDE = [20, 45];
+
+/**
+ * TAKE THE BRIDGE INTACT (seize.ts): from our bank over the bridge to SEIZE_BEYOND past its far
+ * end in the zone attacked, the ambush on the way, the sappers at the far end.
+ */
+function planSeize(world: World, map: WarMap, id: number, rand: () => number, ours: Position[], groups: UnitGroup[], zone: number, i: number): Planned | null {
+  const b = world.bridges?.[i];
+  if (!b) return null;
+  const s = theirEnd(world, i);
+  const ux = b.ux * s, uz = b.uz * s;
+  const at = (k: number, side = 0): XZ => [b.x + ux * k - uz * side, b.z + uz * k + ux * side];
+  const nearEnd = at(-b.half - 8), farEnd = at(b.half + 8), goal = at(b.half + SEIZE_BEYOND);
+  const { layout, zones } = map;
+  const near = zoneAt(layout, ...nearEnd);
+  if (zoneAt(layout, ...goal) !== zone || (near !== zone && zones[near]?.owner !== 'us')) return null;
+  if (Math.abs(goal[0]) > HALF - 300 || Math.abs(goal[1]) > HALF - 300) return null;
+  // start on the open ground of ours nearest the bridge, on our side of it, a kilometre or more back
+  // (a RIVER CROSSING zone reaches well back from the river, and the road may wind away from ours)
+  const [nx, nz] = nearEnd;
+  let start: XZ | null = null;
+  let best = SEIZE_REACH;
+  for (let gx = -SEIZE_REACH; gx <= SEIZE_REACH; gx += SEIZE_GRID) {
+    for (let gz = -SEIZE_REACH; gz <= SEIZE_REACH; gz += SEIZE_GRID) {
+      const d = Math.hypot(gx, gz);
+      if (d < SEIZE_BACK || d >= best) continue;
+      const x = nx + gx, z = nz + gz;
+      if ((x - b.x) * ux + (z - b.z) * uz > 0 || zones[zoneAt(layout, x, z)]?.owner !== 'us' || !parkable(world, x, z)) continue;
+      best = d;
+      start = [x, z];
+    }
+  }
+  if (!start) return null;
+  // by road to a point short of the bridge (none of the road on or past it), then over it
+  const approach = at(-b.half - 40);
+  const onNear = ([x, z]: XZ) => (x - b.x) * ux + (z - b.z) * uz < -b.half - 20;
+  const road = roadRoute(world, start, approach).filter((p, k, all) => k === 0 || k === all.length - 1 || onNear(p));
+  const full: XZ[] = [...road, nearEnd, farEnd, goal];
+  const route = [ATTACK_ROUTE, ATTACK_ROUTE * 1.5].map((max) => lastOf(full, max)).find(([[x, z]]) => !groups.some((g) => Math.hypot(g.x - x, g.z - z) < GROUP_CLEAR));
+  if (!route) return null;
+  const enemy = ambushOn(world, route, AMBUSH_KINDS[REGION.id], id, rand, ours);
+  if (!enemy) return null;
+  // the sappers: off the road just past the far end, facing the bridge
+  const sid = id + 1;
+  const side = rand() < 0.5 ? -1 : 1;
+  const sappers = SEIZE_SAPPERS.map((kind, k) => {
+    const along = b.half + SAPPERS_BEYOND[0] + (k / Math.max(1, SEIZE_SAPPERS.length - 1)) * (SAPPERS_BEYOND[1] - SAPPERS_BEYOND[0]);
+    const off = side * (SAPPERS_SIDE[0] + rand() * (SAPPERS_SIDE[1] - SAPPERS_SIDE[0]));
+    const [x, z] = at(along, off);
+    return { kind, x, z, heading: headingTo(b.x - x, b.z - z), group: sid };
+  });
+  const roll = rand();
+  const ax = enemy.reduce((t, u) => t + u.x, 0) / enemy.length, az = enemy.reduce((t, u) => t + u.z, 0) / enemy.length;
+  const sx = sappers.reduce((t, u) => t + u.x, 0) / sappers.length, sz = sappers.reduce((t, u) => t + u.z, 0) / sappers.length;
+  return {
+    task: 'attack',
+    column: { kinds: ATTACK_COLUMN[REGION.id], route, speed: ATTACK_SPEED * Math.max(1, makePath(route).length / ATTACK_ROUTE), halts: true },
+    enemy: [...enemy, ...sappers],
+    group: { id, x: ax, z: az, label: 'MECH INFANTRY' },
+    position: null,
+    dest: layout.zones[zone].name,
+    x: goal[0],
+    z: goal[1],
+    seize: { bridge: i, name: bridgeName(world, layout, i), group: { id: sid, x: sx, z: sz, label: 'SAPPERS' }, roll },
+  };
 }
 
 /** TROOPS IN CONTACT: tanks and BMPs ASSAULT_OUT in front of one of our positions, coming at it. */
@@ -1191,8 +1287,19 @@ export function startGround(c: Combat, plan: GroundPlan) {
     const ids = c.units.filter((u) => u.group === COLUMN_GROUP).map((u) => u.id);
     t.column = {
       group: COLUMN_GROUP, ids, path: makePath(plan.column.route), s: (ids.length - 1) * COLUMN_GAP, speed: plan.column.speed, gap: COLUMN_GAP,
-      state: 'wait', firedAt: -99, halts: plan.column.halts, callsign: plan.callsign, dest: plan.dest,
+      state: 'wait', firedAt: -99, halts: plan.column.halts, callsign: plan.callsign, dest: plan.dest, late: SET_OFF_LATE,
     };
+    const z = plan.seize;
+    if (z) {
+      const v = t.column;
+      // the bridge's ends are the route's last points but the goal
+      const at = v.path.at;
+      v.late = SEIZE_LATE;
+      v.seize = {
+        bridge: z.bridge, name: z.name, group: z.group.id, ids: c.units.filter((u) => u.group === z.group.id).map((u) => u.id), roll: z.roll,
+        state: 'waiting', charge: 0, near: at[at.length - 3], far: at[at.length - 2], held: null,
+      };
+    }
   }
   if (plan.task === 'contact' && plan.position) {
     const units = c.units.filter((u) => u.group === plan.group.id && !u.air);
@@ -1225,6 +1332,8 @@ export function startGround(c: Combat, plan: GroundPlan) {
 export function groundDone(c: Combat, group: number): boolean | null {
   const t = c.troops;
   if (t.column && group === t.column.group) return t.column.state === 'arrived';
+  // TAKE THE BRIDGE INTACT's sappers: both trucks destroyed
+  if (t.column?.seize && group === t.column.seize.group) return sappersDown(c, t.column.seize);
   if (t.assault && group === t.assault.group) return t.assault.state === 'back';
   return null;
 }
@@ -1252,6 +1361,14 @@ export function troopNews(c: Combat): string {
   const v = t.column, a = t.assault;
   if (v) {
     const left = v.ids.filter((id) => c.units[id].alive).length;
+    const z = v.seize;
+    if (z) {
+      const name = z.name.replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge');
+      if (v.state === 'arrived') return `${v.callsign} took ${name} intact with ${left} of ${v.ids.length} vehicles. Our supply crosses there.`;
+      if (z.state === 'blown') return `They blew ${name} in front of ${v.callsign}: ${left} of ${v.ids.length} vehicles left.`;
+      // stopped at a bridge that fell some other way
+      if (z.held && v.state === 'failed') return `${name[0].toUpperCase()}${name.slice(1)} fell in front of ${v.callsign}: ${left} of ${v.ids.length} vehicles left.`;
+    }
     if (v.state === 'arrived') return v.halts ? `${v.callsign} took ${v.dest} with ${left} of ${v.ids.length} vehicles.` : `The convoy reached ${v.dest} with ${left} of ${v.ids.length} vehicles.`;
     return v.halts ? `The attack on ${v.dest} stalled: ${left} of ${v.ids.length} vehicles left.` : `The convoy did not reach ${v.dest}.`;
   }

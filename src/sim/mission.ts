@@ -185,7 +185,7 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     countersign,
     hHour: `${String(hour).padStart(2, '0')}${minutes}`,
     primary: ground ? groundPrimary(ground) : bridge !== null ? bridgeObjective(world, bridge) : objective(primary),
-    secondary: ground && ground.task !== 'contact' ? objective(ground.group, AMBUSH_TASK) : bridge !== null ? objective(primary, MASSING_TASK) : objective(secondary),
+    secondary: ground?.seize ? objective(ground.seize.group, SAPPERS_TASK) : ground && ground.task !== 'contact' ? objective(ground.group, AMBUSH_TASK) : bridge !== null ? objective(primary, MASSING_TASK) : objective(secondary),
     line,
     windKt: kind === 'gusty' ? baseWind + 12 : opts.weather === 'clear' ? Math.min(baseWind, 10) : baseWind,
     windFrom,
@@ -252,10 +252,12 @@ export function bridgeGuard(world: World, seed: number, line: EnemyLine, i: numb
 }
 
 const AMBUSH_TASK = 'DESTROY THE AMBUSH';
+const SAPPERS_TASK = 'STOP THE SAPPERS AT THE BRIDGE';
 
 /** A ground mission's primary: our column's goal, or the attack to stop. */
 function groundPrimary(g: GroundPlan): Objective {
   const at = { x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
+  if (g.seize) return { group: COLUMN_GROUP, label: 'BRIDGE', task: `TAKE ${g.seize.name} INTACT`, ...at };
   if (g.task === 'attack') return { group: COLUMN_GROUP, label: 'ATTACK', task: `SUPPORT THE ATTACK ON ${g.dest}`, ...at };
   if (g.task === 'escort') return { group: COLUMN_GROUP, label: 'CONVOY', task: `ESCORT THE CONVOY TO ${g.dest}`, ...at };
   return { group: g.group.id, label: 'ARMOR', task: `TROOPS IN CONTACT AT ${g.dest}: STOP THE ATTACK`, ...at };

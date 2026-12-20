@@ -439,7 +439,7 @@ export class Game {
       clean: !!this.raid?.clean,
       // a dug-in column, and an air assault's troops on the ground: a stronger enemy where they are
       dugIn: [...(this.digIn?.state === 'dug' ? [this.digIn.at] : []), ...(this.airmobile?.state === 'landed' ? [this.airmobile.lz] : [])],
-      sapped: this.sappers?.state === 'blown' ? [this.sappers.bridge] : [],
+      sapped: [...(this.sappers?.state === 'blown' ? [this.sappers.bridge] : []), ...(this.combat.troops.column?.seize?.state === 'blown' ? [this.combat.troops.column.seize.bridge] : [])],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
@@ -513,7 +513,8 @@ export class Game {
     if (this.mission.bridge != null) this.combat.bridgeGoal = { bridge: this.mission.bridge, done: false };
     // ?flash=raid (or digin, search, ...) forces that flash traffic, due 20 s after lift-off: for testing
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('flash') as FlashKind | null : null;
-    const flash = forced ?? flashKind(this.mission.seed, !!this.world.war, sappersBridge(this.world) >= 0);
+    // no sappers flash on TAKE THE BRIDGE INTACT: that mission has its own
+    const flash = forced ?? flashKind(this.mission.seed, !!this.world.war, sappersBridge(this.world) >= 0 && !this.mission.ground?.seize);
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
     this.search = createSearch(this.mission.seed, flash === 'search');
