@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { generateWorld, gridRef, groundAt, hillHeight, makeHill, onLowland, onWater, terrainHeight, HALF } from './terrain';
+import { bridgeAt, generateWorld, gridRef, groundAt, hillHeight, makeHill, nearChannel, onLowland, onWater, terrainHeight, HALF } from './terrain';
+import { setRegion } from './region';
 import { fieldHeight, fieldValue } from './heightfield';
 import { nearStrip } from './scenery';
 
@@ -151,28 +152,68 @@ describe('rugged terrain', () => {
     }
   });
 
-  it('sinks every river into a channel: water below its banks, shallow fords at the roads', () => {
+  it('sinks every river into a channel: water below its banks', () => {
     const chs = rugged.channels!;
     expect(chs.list.length).toBe(rugged.rivers.length);
     for (const c of chs.list) {
       for (let i = 0; i < c.pts.length; i += 7) {
         const [x, z] = c.pts[i];
+        if (bridgeAt(rugged, x, z)) continue;
         const g = fieldHeight(rugged.heights!, x, z);
-        // the bed lies under the surrounding ground, by the full depth away from a ford
+        // the bed lies under the surrounding ground, by the full depth (no fords on a river)
         expect(terrainHeight(rugged, x, z)).toBeLessThanOrEqual(g + 1e-6);
         expect(terrainHeight(rugged, x, z)).toBeCloseTo(Math.min(g, c.level[i]), 3);
-        expect(c.depth[i]).toBeGreaterThanOrEqual(FORD - 1e-6);
+        expect(c.depth[i]).toBeGreaterThan(3);
       }
       if (!c.dry) expect(onWater(rugged, c.pts[1][0], c.pts[1][1])).toBe(true);
     }
-    // where a road crosses a wet river, a ford: the channel shallow there, deep a way off
-    const fords = chs.list.filter((c) => Math.min(...c.depth) < FORD + 0.01);
-    expect(fords.length).toBeGreaterThan(0);
-    for (const c of fords) expect(Math.max(...c.depth)).toBeGreaterThan(2);
     // the river and its banks are not open country
     const c0 = chs.list.find((c) => !c.dry)!;
     const [mx, mz] = c0.pts[Math.floor(c0.pts.length / 2)];
     expect(onLowland(rugged, mx, mz)).toBe(false);
+  });
+
+  it('carries every road over a river on a bridge, its deck the ground there and above the water', () => {
+    const bridges = rugged.bridges!;
+    expect(bridges.length).toBeGreaterThanOrEqual(3);
+    // nowhere does a road (its middle or near its edges) run over open water off a deck
+    for (const r of rugged.roads) {
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+        const l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l;
+        for (let t = 0; t < l; t += 4) {
+          for (const o of [-3, 0, 3]) {
+            const x = ax + ((bx - ax) * t) / l + nx * o, z = az + ((bz - az) * t) / l + nz * o;
+            if (nearChannel(rugged, x, z, 0, true)) expect(bridgeAt(rugged, x, z)).not.toBeNull();
+          }
+        }
+      }
+    }
+    for (const b of bridges) {
+      const deck = (b.ya + b.yb) / 2;
+      // a vehicle, a landing or a line of sight meets the deck, not the water under it
+      expect(terrainHeight(rugged, b.x, b.z)).toBeCloseTo(deck, 3);
+      expect(groundAt(rugged, b.x, b.z).h).toBeCloseTo(deck, 3);
+      expect(deck - b.water).toBeGreaterThan(2.5);
+      expect(onWater(rugged, b.x, b.z)).toBe(false);
+      // off its side, the river as before
+      expect(terrainHeight(rugged, b.x - b.uz * 9, b.z + b.ux * 9)).toBeLessThan(deck - 2);
+    }
+    // roads cross square on, more or less, and so on short decks
+    for (const b of bridges) expect(b.half).toBeLessThan(40);
+  });
+
+  it('keeps a shallow ford where a road crosses a dry wadi', () => {
+    setRegion('mideast');
+    try {
+      const w = generateWorld(1986, 'rugged');
+      const wadis = w.channels!.list.filter((c) => c.dry);
+      expect(wadis.length).toBeGreaterThan(0);
+      expect(wadis.some((c) => Math.min(...c.depth) < FORD + 0.01 && Math.max(...c.depth) > 2)).toBe(true);
+      for (const c of wadis) expect(c.bridges.length).toBe(0);
+    } finally {
+      setRegion('europe');
+    }
   });
 });
 

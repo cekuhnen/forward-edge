@@ -5,7 +5,7 @@ import { groupShare, STRONG } from './front';
 import { enemySide, frontZones, reachToEnemy, zoneAt, type ZoneState } from './war';
 import { REGION } from './region';
 import type { EnemyLine } from './mission';
-import { CAMP_SPREAD, HALF, LOWLAND_CLEAR, SCALE, nearChannel, onLowland, terrainHeight, type World } from './terrain';
+import { CAMP_SPREAD, HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
 import type { Troop } from './troops';
@@ -394,8 +394,9 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     if (!camp && !flat(world, x, z, guard || want !== null ? 80 : 160)) continue;
     const theme = themeOf(groups.length);
     const laid = layoutGroup(layered(theme.kinds, world.enemyLine), x, z, camp, rand, world.enemyLine === 1);
-    // a river can run between the spots flat() looks at: nobody parks on its banks or in it
-    if (world.channels && laid.some((u) => nearChannel(world, u.x, u.z, LOWLAND_CLEAR))) continue;
+    // RUGGED: every vehicle in open country, not just the spots flat() looks at (a river's
+    // banks or a steep bit can lie between them)
+    if (world.heights && laid.some((u) => !onLowland(world, u.x, u.z))) continue;
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
     if (war) inZone[zoneAt(war.layout, x, z)]++;

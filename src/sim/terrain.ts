@@ -126,6 +126,8 @@ export interface World {
   heights?: Heightfield | null;
   /** RUGGED: the rivers' sunken channels, which the height grid is too coarse to hold. */
   channels?: Channels | null;
+  /** RUGGED: the bridges where roads cross rivers (also on each channel). */
+  bridges?: Bridge[];
   /** The woods, on either terrain (CLASSIC has them only in the jungle and highland regions). */
   woods?: WoodGrid | null;
   /** Jungle and highland: enemy camps in small clearings deep in the woods. */
@@ -253,6 +255,57 @@ export interface Channel {
   bank: Float32Array;
   /** A desert's dry wadi: a sandy bed, no water. */
   dry: boolean;
+  /** Where roads cross on a bridge (wet rivers; a wadi keeps its ford). */
+  bridges: Bridge[];
+}
+
+/**
+ * A road bridge over a river's channel: a straight deck along the road from bank top to bank
+ * top. Its top is the ground there, for vehicles, landing and line of sight alike.
+ */
+export interface Bridge {
+  /** The middle of the deck, on the river's centreline. */
+  x: number;
+  z: number;
+  /** Unit vector along the road. */
+  ux: number;
+  uz: number;
+  /** Half the deck's length along the road, and half its width, metres. */
+  half: number;
+  side: number;
+  /** The deck's top at its -u and +u ends (the ground there). */
+  ya: number;
+  yb: number;
+  /** The water level under it. */
+  water: number;
+  /** How far along the road from the middle the water's edges lie, metres. */
+  wet: number;
+}
+
+/** A bridge's deck is the road's width and a metre a side for the parapets. */
+const BRIDGE_SIDE = 5;
+/** The deck reaches this far past the bank tops onto the ground, metres. */
+const BRIDGE_SEAT = 4;
+/** Crossings of one river closer than this are one crossing (roads sharing a stretch), metres. */
+const CROSSING_APART = 30;
+/** No longer than this, however slanting the crossing, metres. */
+const BRIDGE_MAX_HALF = 70;
+
+/** The deck's top at (x, z), or null off the deck. */
+export function deckAt(b: Bridge, x: number, z: number): number | null {
+  const dx = x - b.x, dz = z - b.z;
+  const u = dx * b.ux + dz * b.uz, v = -dx * b.uz + dz * b.ux;
+  if (Math.abs(u) > b.half || Math.abs(v) > b.side) return null;
+  return b.ya + ((b.yb - b.ya) * (u / b.half + 1)) / 2;
+}
+
+/** The bridge whose deck is over (x, z), if any. */
+export function bridgeAt(world: World, x: number, z: number): Bridge | null {
+  const chs = world.channels;
+  if (!chs) return null;
+  const h = channelHit(chs, x, z);
+  if (!h) return null;
+  return h.c.bridges.find((b) => deckAt(b, x, z) !== null) ?? null;
 }
 
 /** The channels and a bucket grid of their segments, for quick lookups by position. */
@@ -315,7 +368,12 @@ function channelHeight(chs: Channels, x: number, z: number, g: number): number {
   if (h.d >= h.c.half + bank) return g;
   const level = along(h.c.level, h);
   const u = Math.max(0, (h.d - h.c.half) / bank);
-  return Math.min(g, level + (g - level) * u);
+  let out = Math.min(g, level + (g - level) * u);
+  for (const b of h.c.bridges) {
+    const deck = deckAt(b, x, z);
+    if (deck !== null) out = Math.max(out, deck);
+  }
+  return out;
 }
 
 /** Within `gap` metres of a channel's bank tops (or, with `wet`, of open water's edge only). */
@@ -342,9 +400,15 @@ function chaikin(pts: XZ[], times: number): XZ[] {
   return out;
 }
 
-/** Where two polylines cross. */
-function crossingsOf(a: XZ[], b: XZ[]): XZ[] {
-  const out: XZ[] = [];
+/** Where two polylines cross: the point, and each line's unit direction there. */
+interface Crossing {
+  p: XZ;
+  a: XZ;
+  b: XZ;
+}
+
+function crossingsOf(a: XZ[], b: XZ[]): Crossing[] {
+  const out: Crossing[] = [];
   for (let i = 0; i < a.length - 1; i++) {
     const [ax, az] = a[i], [bx, bz] = a[i + 1];
     for (let j = 0; j < b.length - 1; j++) {
@@ -354,7 +418,10 @@ function crossingsOf(a: XZ[], b: XZ[]): XZ[] {
       if (Math.abs(den) < 1e-9) continue;
       const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den;
       const u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
-      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+        const la = Math.hypot(bx - ax, bz - az) || 1, lb = Math.hypot(dx - cx, dz - cz) || 1;
+        out.push({ p: [ax + (bx - ax) * t, az + (bz - az) * t], a: [(bx - ax) / la, (bz - az) / la], b: [(dx - cx) / lb, (dz - cz) / lb] });
+      }
     }
   }
   return out;
@@ -362,11 +429,17 @@ function crossingsOf(a: XZ[], b: XZ[]): XZ[] {
 
 /**
  * The channels for the rivers, with the water `depth` below `floor` (the bank-top level the
- * grid was carved to, one per point), shallow fords where a road crosses, and their buckets.
+ * grid was carved to, one per point), a bridge where a road crosses a river and a shallow ford
+ * where one crosses a wadi, and their buckets.
  */
 function buildChannels(f: Heightfield, rivers: Strip[], floors: number[][], roads: Strip[]): Channels {
   const list: Channel[] = rivers.map((r, ri) => {
-    const fords = roads.flatMap((rd) => crossingsOf(r.pts, rd.pts));
+    // one crossing per place: roads that share a stretch would otherwise lay bridge on bridge
+    const crossings: Crossing[] = [];
+    for (const c of roads.flatMap((rd) => crossingsOf(r.pts, rd.pts))) {
+      if (!crossings.some((o) => Math.hypot(o.p[0] - c.p[0], o.p[1] - c.p[1]) < CROSSING_APART)) crossings.push(c);
+    }
+    const fords = r.dry ? crossings.map((c) => c.p) : [];
     const n = r.pts.length;
     const level = new Float32Array(n), depth = new Float32Array(n), bank = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -378,7 +451,26 @@ function buildChannels(f: Heightfield, rivers: Strip[], floors: number[][], road
       bank[i] = FORD_BANK + ((r.dry ? WADI_BANK : CHANNEL_BANK) - FORD_BANK) * k;
       level[i] = floors[ri][i] - depth[i];
     }
-    return { pts: r.pts, half: r.width / 2, level, depth, bank, dry: !!r.dry };
+    const half = r.width / 2;
+    const bridges = r.dry
+      ? []
+      : crossings.map(({ p: [x, z], a, b }): Bridge => {
+          // the slant of the crossing lengthens the deck: the channel is wider along the road
+          const sin = Math.max(0.4, Math.abs(a[0] * b[1] - a[1] * b[0]));
+          const span = Math.min(BRIDGE_MAX_HALF, (half + CHANNEL_BANK + BRIDGE_SEAT) / sin);
+          const [ux, uz] = b;
+          // the water level at the point of the river nearest the crossing
+          let k = 0;
+          for (let i = 1; i < n; i++) if (Math.hypot(r.pts[i][0] - x, r.pts[i][1] - z) < Math.hypot(r.pts[k][0] - x, r.pts[k][1] - z)) k = i;
+          return {
+            x, z, ux, uz, half: span, side: BRIDGE_SIDE,
+            ya: fieldHeight(f, x - ux * span, z - uz * span),
+            yb: fieldHeight(f, x + ux * span, z + uz * span),
+            water: level[k],
+            wet: half / sin,
+          };
+        });
+    return { pts: r.pts, half, level, depth, bank, dry: !!r.dry, bridges };
   });
   // buckets over the height grid's square, each listing the segments that reach into it
   const cell = 64;
@@ -403,7 +495,7 @@ function buildChannels(f: Heightfield, rivers: Strip[], floors: number[][], road
 /** Height of the hills alone at (x, z), ignoring buildings. Cheap; used for line of sight. */
 /** Open water at (x, z): in a river, not a desert's dry wadi. */
 export function onWater(world: World, x: number, z: number): boolean {
-  if (world.channels) return nearChannel(world, x, z, 0, true);
+  if (world.channels) return nearChannel(world, x, z, 0, true) && !bridgeAt(world, x, z);
   for (const r of world.rivers) {
     if (r.dry) continue;
     const h = r.width / 2;
@@ -470,7 +562,7 @@ export function groundAt(world: World, x: number, z: number): Ground {
 }
 
 /** How far from a channel's bank tops open country starts, metres: room for a house's walls. */
-export const LOWLAND_CLEAR = 15;
+const LOWLAND_CLEAR = 15;
 
 /**
  * Open, gently sloping country: somewhere to park a vehicle, build a house or plough a field.
@@ -663,7 +755,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     heights = f;
     // roads join the same places as on CLASSIC, but the way a road builder would: along the
     // valleys and over the passes, on an even bed cut into the slopes
-    for (const r of roads) r.pts = routeRoad(f, r.pts[0], r.pts[r.pts.length - 1]);
+    const wet = rivers.filter((r) => !r.dry);
+    for (const r of roads) r.pts = routeRoad(f, r.pts[0], r.pts[r.pts.length - 1], wet);
     // rivers first, in a smoothed bed a little below their banks, so a road beside a river is
     // levelled on the bank as it ends up
     // (the bed is the bank-top level the grid is carved to; the channel is sunk below it)
@@ -710,7 +803,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, channels, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
+  const bridges = channels ? channels.list.flatMap((c) => c.bridges) : [];
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, channels, bridges, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
   for (let c = 0; c < 14 * AREA; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);

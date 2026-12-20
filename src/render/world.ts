@@ -16,6 +16,7 @@ import { fbm, valueNoise, type Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
 import { flirAware, GroundLayers, TILE } from './tiles';
 import { addChannels, channelCutGlsl, channelMask, type ChannelMask } from './riverView';
+import { addBridges } from './bridgeView';
 
 const EYE_HEIGHT = 2.4;
 /** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
@@ -513,6 +514,7 @@ export class WorldView {
     }
 
     addChannels(scene, world);
+    addBridges(scene, world);
     addBuildings(scene, world);
     this.lights = new NightLights(world);
     scene.add(this.lights.group);

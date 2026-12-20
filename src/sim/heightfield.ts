@@ -397,13 +397,58 @@ export function inForest(f: WoodGrid, x: number, z: number): boolean {
 
 // ------------------------------------------------------------------------- roads
 
+/** Metres of road over a river cost this many of road on land: a bridge is dear. */
+const BRIDGE_COST = 10;
+/** And each step onto the water this many metres more, so one crossing beats several. */
+const BRIDGE_START = 600;
+/** The raster the router checks the water on, metres. */
+const WATER_CELL = 25;
+
+/** Which 25 m cells of the grid's square lie on a river (its water and 25 m of bank). */
+function waterRaster(f: Heightfield, rivers: { pts: [number, number][]; width: number }[]): { n: number; on: Uint8Array } {
+  const n = Math.ceil((f.n * f.cell) / WATER_CELL);
+  const on = new Uint8Array(n * n);
+  for (const r of rivers) {
+    const reach = r.width / 2 + 25;
+    for (let s = 0; s < r.pts.length - 1; s++) {
+      const [ax, az] = r.pts[s], [bx, bz] = r.pts[s + 1];
+      const i1 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - f.x0) / WATER_CELL)), i2 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + reach - f.x0) / WATER_CELL));
+      const j1 = Math.max(0, Math.floor((Math.min(az, bz) - reach - f.z0) / WATER_CELL)), j2 = Math.min(n - 1, Math.floor((Math.max(az, bz) + reach - f.z0) / WATER_CELL));
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+      for (let j = j1; j <= j2; j++) {
+        for (let i = i1; i <= i2; i++) {
+          const x = f.x0 + (i + 0.5) * WATER_CELL, z = f.z0 + (j + 0.5) * WATER_CELL;
+          const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+          if (Math.hypot(x - ax - dx * t, z - az - dz * t) < reach) on[j * n + i] = 1;
+        }
+      }
+    }
+  }
+  return { n, on };
+}
+
 /**
  * The cheapest way over the grid from `from` to `to`, as a road builder sees it: climbing is
  * dear, mountains dearer, so the route runs along valleys and crosses ranges at their passes.
+ * Given `rivers`, bridging them is dear too: the road keeps to one bank and crosses once,
+ * about square on, rather than weaving over a river that shares its valley.
  * Returns a smoothed polyline with the exact end points.
  */
-export function routeRoad(fine: Heightfield, from: [number, number], to: [number, number]): [number, number][] {
+export function routeRoad(fine: Heightfield, from: [number, number], to: [number, number], rivers: { pts: [number, number][]; width: number }[] = []): [number, number][] {
   const f = coarsen(fine, Math.max(1, Math.round(ROUTE_CELL / fine.cell)));
+  const water = rivers.length ? waterRaster(f, rivers) : null;
+  // metres of a step from node k to node nk that lie on a river
+  const wetAlong = (i: number, j: number, ni: number, nj: number, len: number) => {
+    if (!water) return 0;
+    const steps = Math.ceil(len / (WATER_CELL / 2));
+    let wet = 0;
+    for (let q = 1; q < steps; q++) {
+      const t = q / steps;
+      const ci = Math.floor(((i + (ni - i) * t) * f.cell) / WATER_CELL), cj = Math.floor(((j + (nj - j) * t) * f.cell) / WATER_CELL);
+      if (ci >= 0 && cj >= 0 && ci < water.n && cj < water.n && water.on[cj * water.n + ci]) wet++;
+    }
+    return (wet / Math.max(1, steps - 1)) * len;
+  };
   const row = f.n + 1;
   const idx = ([x, z]: [number, number]) => {
     const i = clamp(Math.round((x - f.x0) / f.cell), 0, f.n), j = clamp(Math.round((z - f.z0) / f.cell), 0, f.n);
@@ -468,7 +513,8 @@ export function routeRoad(fine: Heightfield, from: [number, number], to: [number
       const len = Math.hypot(di, dj) * f.cell;
       const grade = Math.abs(f.h[nk] - f.h[k]) / len;
       const up = (f.rise[nk] + f.rise[k]) / 2;
-      const c = cost[k] + len * (1 + 60 * grade * grade + up / 60);
+      const wet = wetAlong(i, j, ni, nj, len);
+      const c = cost[k] + len * (1 + 60 * grade * grade + up / 60) + (wet > 0 ? wet * BRIDGE_COST + BRIDGE_START : 0);
       if (c < cost[nk]) {
         cost[nk] = c;
         prev[nk] = k;

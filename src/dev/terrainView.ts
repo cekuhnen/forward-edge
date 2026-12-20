@@ -1,6 +1,6 @@
 // Dev page (terrain.html): one sector's Rugged terrain from fixed viewpoints, to compare the
 // ground's look by eye and time it. ?region=europe|mideast|seasia|camerica  ?n=0 (which map of
-// the region)  ?v=1..6 (viewpoint)  ?terrain=rugged|classic  ?look=day|night|flir. Keys 1-6 switch viewpoint.
+// the region)  ?v=1..7 (viewpoint)  ?terrain=rugged|classic  ?look=day|night|flir. Keys 1-7 switch viewpoint.
 // window.terrainStats holds the build times, triangle count and frame time.
 
 import * as THREE from 'three';
@@ -69,6 +69,7 @@ function spots(): Spot[] {
   const mid = r[Math.floor(r.length / 2)], next = r[Math.floor(r.length / 2) + 6];
   const home = world.home;
   const cross = crossing(world);
+  const br = (world.bridges ?? []).find((b) => Math.abs(b.x) < 12000 && Math.abs(b.z) < 12000);
   // which way the river runs there, as a unit vector
   const ul = Math.hypot(next[0] - mid[0], next[1] - mid[1]) || 1, ux = (next[0] - mid[0]) / ul, uz = (next[1] - mid[1]) / ul;
   return [
@@ -84,6 +85,8 @@ function spots(): Spot[] {
     { x: mid[0] + uz * 35, z: mid[1] - ux * 35, agl: 12, heading: bearing(mid[0] + uz * 35, mid[1] - ux * 35, mid[0] + ux * 90, mid[1] + uz * 90), pitch: -0.1 },
     // a road crossing a river, from 150 m off and 30 m up
     ...(cross ? [{ x: cross[0] - 110, z: cross[1] + 100, agl: 30, heading: bearing(cross[0] - 110, cross[1] + 100, cross[0], cross[1]), pitch: -0.18 }] : []),
+    // RUGGED: low by a bridge, 60 m off to its side and a little along it
+    ...(br ? [{ x: br.x + br.uz * 60 + br.ux * 12, z: br.z - br.ux * 60 + br.uz * 12, agl: 4, heading: bearing(br.x + br.uz * 60 + br.ux * 12, br.z - br.ux * 60 + br.uz * 12, br.x, br.z), pitch: 0 }] : []),
   ];
 }
 
