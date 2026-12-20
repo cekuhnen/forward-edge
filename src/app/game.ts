@@ -63,6 +63,7 @@ import { BARRAGE_DOUBLE, hasBattery, missionsLeft } from '../sim/redleg';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
+import { createSappers, sappersBridge, sappersPass, stepSappers, type Sappers } from '../sim/sappers';
 import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp, wrapPi } from '../sim/math';
@@ -146,6 +147,8 @@ export interface FlightReport {
   clean: boolean;
   /** Where a column dug in (digin.ts): the war makes that zone stronger for the enemy. */
   dugIn: XZ[];
+  /** Bridges the enemy's sappers dropped (sappers.ts): not yours, in the debrief. */
+  sapped: number[];
   /** Our troops (troops.ts): each zone's change in our strength, and a line on how they did. */
   troops: { zone: number; change: number }[];
   troopNews: string;
@@ -228,6 +231,7 @@ export class Game {
   private contact: Contact | null = null;
   private airmobile: Airmobile | null = null;
   private supply: Supply | null = null;
+  private sappers: Sappers | null = null;
   private inspect = false;
   private serviceNote = '';
   /** What HQ heard the enemy doing while we were on the ground (onpad.ts). */
@@ -431,10 +435,11 @@ export class Game {
       disabled: this.combat.units.filter((u) => u.alive && u.enemy && (u.immobile || u.blind || u.crippled)).map((u) => u.kind),
       help: { ...this.combat.help, wingman: this.combat.wing !== null },
       unseen: this.unseen(),
-      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten',
+      quick: this.raid?.state === 'beaten' || this.digIn?.state === 'beaten' || this.search?.state === 'beaten' || this.contact?.state === 'beaten' || this.airmobile?.state === 'beaten' || this.supply?.state === 'beaten' || this.sappers?.state === 'beaten',
       clean: !!this.raid?.clean,
       // a dug-in column, and an air assault's troops on the ground: a stronger enemy where they are
       dugIn: [...(this.digIn?.state === 'dug' ? [this.digIn.at] : []), ...(this.airmobile?.state === 'landed' ? [this.airmobile.lz] : [])],
+      sapped: this.sappers?.state === 'blown' ? [this.sappers.bridge] : [],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
@@ -504,16 +509,19 @@ export class Game {
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
     this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella, this.mission.ground ?? null);
+    // DROP THE BRIDGE (PLAN.md 24.5): done when a span of it falls
+    if (this.mission.bridge != null) this.combat.bridgeGoal = { bridge: this.mission.bridge, done: false };
     // ?flash=raid (or digin, search, ...) forces that flash traffic, due 20 s after lift-off: for testing
     const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('flash') as FlashKind | null : null;
-    const flash = forced ?? flashKind(this.mission.seed, !!this.world.war);
+    const flash = forced ?? flashKind(this.mission.seed, !!this.world.war, sappersBridge(this.world) >= 0);
     this.raid = createRaid(this.mission.seed, flash === 'raid');
     this.digIn = createDigIn(this.mission.seed, flash === 'digin');
     this.search = createSearch(this.mission.seed, flash === 'search');
     this.contact = createContact(this.mission.seed, flash === 'contact');
     this.airmobile = createAirmobile(this.mission.seed, flash === 'airmobile');
     this.supply = createSupply(this.mission.seed, flash === 'supply');
-    if (forced) for (const t of [this.raid, this.digIn, this.search, this.contact, this.airmobile, this.supply]) t.dueAir = t.retryAir = 20;
+    this.sappers = createSappers(this.mission.seed, flash === 'sappers');
+    if (forced) for (const t of [this.raid, this.digIn, this.search, this.contact, this.airmobile, this.supply, this.sappers]) t.dueAir = t.retryAir = 20;
     this.log = createLog();
     this.seenBy.clear();
     this.chat = createChat(rng(this.mission.seed * 17 + 5));
@@ -875,7 +883,7 @@ export class Game {
       this.unitsSeen = c.unitsVersion;
     }
     // flash traffic goes on meanwhile; how it ended is HQ's word on the landed page
-    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60), this.search && searchPass(this.search, c, this.world, minutes * 60), this.contact && contactPass(this.contact, c, this.world, minutes * 60), this.airmobile && airmobilePass(this.airmobile, c, this.world, minutes * 60), this.supply && supplyPass(this.supply, c, this.world, minutes * 60)]) {
+    for (const n of [this.raid && raidPass(this.raid, c, this.world, minutes * 60), this.digIn && digInPass(this.digIn, c, this.world, minutes * 60), this.search && searchPass(this.search, c, this.world, minutes * 60), this.contact && contactPass(this.contact, c, this.world, minutes * 60), this.airmobile && airmobilePass(this.airmobile, c, this.world, minutes * 60), this.supply && supplyPass(this.supply, c, this.world, minutes * 60), this.sappers && sappersPass(this.sappers, c, this.world, minutes * 60)]) {
       if (!n) continue;
       this.flashNews(n);
       if (n.radio.length) this.intel = n.radio[n.radio.length - 1];
@@ -1366,6 +1374,7 @@ export class Game {
     if (this.contact) this.flashNews(stepContact(this.contact, this.combat, this.world, h, fuel, STEP, allowed));
     if (this.airmobile) this.flashNews(stepAirmobile(this.airmobile, this.combat, this.world, h, fuel, STEP, allowed));
     if (this.supply) this.flashNews(stepSupply(this.supply, this.combat, this.world, h, fuel, STEP, allowed));
+    if (this.sappers) this.flashNews(stepSappers(this.sappers, this.combat, this.world, h, fuel, STEP, allowed));
   }
 
   private flashNews(n: FlashNews) {
@@ -1588,6 +1597,10 @@ export class Game {
     if (am?.state === 'landed') lines.push(`{red:${am.landed === 1 ? 'A Hip' : 'The Hips'} landed enemy troops near ${am.name}.}`);
     const sp = this.supply;
     if (sp?.state === 'beaten') lines.push(`{blue:You stopped the supply run to the ${sp.label} at ${sp.grid}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    const sa = this.sappers;
+    const bridge = sa && sa.name ? sa.name.replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge') : '';
+    if (sa?.state === 'beaten') lines.push(`{blue:You stopped the sappers at ${bridge}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (sa?.state === 'blown') lines.push(`{red:Enemy sappers dropped ${bridge}. Our attack must cross without it.}`);
     if (sp?.state === 'delivered') lines.push(`{red:Supplies got through: ${sp.back} of the ${sp.label} at ${sp.grid} back in action.}`);
     if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);

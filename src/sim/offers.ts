@@ -4,6 +4,9 @@
 //   attack  support our attack on the zone HQ means to take next (a ground mission when one
 //           fits; otherwise a strike on what holds the zone)
 //   spoil   hit the enemy massing for its attack: hit hard enough, the attack is called off
+//   bridge  in place of spoil, when their attack crosses by the last bridge on that river and
+//           dropping it would change how it goes (PLAN.md 24.5): drop the bridge, the massing
+//           group the secondary. Ours cross there at half too while it is down.
 //   deep    cut their supply (trucks destroyed starve their zones) or strike deep behind the line
 //   flank   with a flank open (PLAN.md 21.4), in place of deep: hit them on that edge, and the
 //           brigade there gains ground; not flown, it loses more
@@ -17,7 +20,7 @@ import { targetable, type UnitGroup } from './units';
 import { acrossCut, bridgeName, CONTEST, cutsOf, edgeZones, flankSides, frontZones, linkCut, RIVER_HALF, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
 import type { World } from './terrain';
 
-export type OfferKind = 'attack' | 'spoil' | 'deep' | 'strike' | 'flank';
+export type OfferKind = 'attack' | 'spoil' | 'deep' | 'strike' | 'flank' | 'bridge';
 
 export interface Offer {
   kind: OfferKind;
@@ -28,7 +31,7 @@ export interface Offer {
   /** What rides on it, in rich text (gfx.ts): "IF {red:HILL 412} FALLS, {blue:BRAVO} IS IN RANGE OF THEIR GUNS". */
   stake: string;
   /** What generateMission flies (mission.ts MissionOptions.aim). */
-  aim: { group: number | null; ground: GroundWant | null };
+  aim: { group: number | null; ground: GroundWant | null; bridge?: number };
   /** Where the war map marks it. */
   x: number;
   z: number;
@@ -91,6 +94,32 @@ function theirStake(world: World, map: WarMap, from: number, to: number): string
   return `{blue:${name}} SHOULD HOLD THIS TIME`;
 }
 
+/** How an attack at these odds goes: 2 it takes the zone, 1 contests it, 0 held. */
+const outcome = (odds: number) => (odds >= TAKE ? 2 : odds >= CONTEST ? 1 : 0);
+
+/**
+ * DROP THE BRIDGE (PLAN.md 24.5): their attack from `from` on `to` crosses a river by one bridge
+ * still up and no pontoon, and going in at half would go worse for them. The bridge and the stake, or null.
+ */
+export function dropOffer(map: WarMap, from: number, to: number): { bridge: number; stake: string } | null {
+  const { layout, zones } = map;
+  const states = map.bridges ?? [];
+  if (from === to) return null;
+  const link = (layout.rivers ?? []).find((l) => (l.a === from && l.b === to) || (l.a === to && l.b === from));
+  if (!link || linkCut(link, states)) return null;
+  const up = link.bridges.filter((i) => (states[i]?.state ?? 'up') === 'up');
+  if (up.length !== 1) return null;
+  // dropped, the river is cut: no other bridge and no pontoon
+  const after = states.map((s, i) => (i === up[0] ? { state: 'down' as const, turns: 0 } : s));
+  if (!linkCut(link, after)) return null;
+  const full = zones[from].enemy / Math.max(0.5, zones[to].us);
+  const now = outcome(full), then = outcome(full * RIVER_HALF);
+  if (then >= now) return null;
+  const name = shortName(layout.zones[to].name);
+  const stake = then === 0 ? `DROP IT AND {blue:${name}} SHOULD HOLD. OUR ATTACKS ACROSS IT GO AT HALF TOO` : `DROP IT AND {blue:${name}} IS ONLY CONTESTED. OUR ATTACKS ACROSS IT GO AT HALF TOO`;
+  return { bridge: up[0], stake };
+}
+
 /**
  * The missions offered on the war map for this seed and these groups, in order: our attack,
  * theirs to spoil, and one deep. Empty without the war.
@@ -126,7 +155,13 @@ export function warOffers(world: World, seed: number, all: UnitGroup[]): Offer[]
   if (plan?.enemy) {
     const { from, to } = plan.enemy;
     const g = groupIn(map, groups, from, used);
-    if (g) out.push(strike('spoil', g, `BREAK UP THE ${g.label} MASSING AT ${shortName(layout.zones[from].name)}`, theirStake(world, map, from, to)));
+    const drop = g && world.bridges ? dropOffer(map, from, to) : null;
+    if (g && drop) {
+      // the bridge they mean to cross by, the group massing for it the secondary
+      used.add(g.id);
+      const b = world.bridges![drop.bridge];
+      out.push({ kind: 'bridge', zone: to, title: `DROP ${bridgeName(world, layout, drop.bridge)}`, stake: drop.stake, aim: { group: g.id, ground: null, bridge: drop.bridge }, x: b.x, z: b.z });
+    } else if (g) out.push(strike('spoil', g, `BREAK UP THE ${g.label} MASSING AT ${shortName(layout.zones[from].name)}`, theirStake(world, map, from, to)));
   }
 
   const front = new Set(frontZones(map));

@@ -247,6 +247,8 @@ export interface Combat {
   airSight: number;
   /** Times the pilot has been wounded this flight. */
   wounds: number;
+  /** DROP THE BRIDGE (PLAN.md 24.5): the bridge (world.bridges index), and whether a span of it fell. */
+  bridgeGoal?: { bridge: number; done: boolean };
   /** Our bases (indexes in world.bases) whose guns fire on us: the countersign was wrong. */
   hostileBases: number[];
   /** Our own units destroyed. */
@@ -2033,6 +2035,7 @@ export function spanFalls(c: Combat, world: World, d: SpanDrop, by?: 'mate') {
   c.blasts.push({ kind: 'pall', p: [p[0], p[1] + 4, p[2]], age: 0, life: SPAN_PALL });
   c.events.push({ sound: 'explosion', p });
   if (c.coop?.role === 'host') c.coop.spanDrops.push(d);
+  if (c.bridgeGoal?.bridge === d.bridge && d.span !== PONTOON) c.bridgeGoal.done = true;
   if (d.span === PONTOON) {
     c.alert = `HQ: PONTOON SUNK AT ${gridRef(b.x, b.z)}`;
     c.alertAt = c.time;

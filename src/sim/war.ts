@@ -732,7 +732,7 @@ export interface Battle {
   /** Our losses, where they happened. */
   losses: { loss: OurLoss; x: number; z: number }[];
   /** The mission's objectives and whether they were destroyed. */
-  objectives: { x: number; z: number; done: boolean; primary: boolean }[];
+  objectives: { x: number; z: number; done: boolean; primary: boolean; bridge?: boolean }[];
   /** The enemy's overall strength after the mission (front.ts): its zones hold a tenth of it. */
   strength: number;
   /** Where a column dug in this flight (digin.ts): DUG_IN more enemy strength in that zone. */
@@ -834,7 +834,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const at = (x: number, z: number) => zoneAt(layout, x, z);
   const hitEnemy = zs.map(() => 0), hitUs = zs.map(() => 0);
   for (const k of b.kills) hitEnemy[at(k.x, k.z)] += (KILL_VALUE[k.kind] ?? 1) / POINTS_PER_STRENGTH;
-  for (const o of b.objectives) if (o.done) hitEnemy[at(o.x, o.z)] += o.primary ? PRIMARY_HIT : SECONDARY_HIT;
+  for (const o of b.objectives) if (o.done && !o.bridge) hitEnemy[at(o.x, o.z)] += o.primary ? PRIMARY_HIT : SECONDARY_HIT;
   for (const l of b.losses) {
     // lost in the enemy's ground: it came from the nearest zone of ours
     let i = at(l.x, l.z);
@@ -960,7 +960,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // how the missions not flown went
   const went = (side: 'us' | 'enemy', to: number) => out.moves.find((m) => m.side === side && m.to === to)?.result ?? 'held';
   if (unflown.has('attack') && plan.ours) out.elsewhere.push({ kind: 'attack', name: layout.zones[plan.ours.to].name, result: went('us', plan.ours.to) });
-  if (unflown.has('spoil') && plan.enemy && !spoiled) out.elsewhere.push({ kind: 'spoil', name: layout.zones[plan.enemy.to].name, result: went('enemy', plan.enemy.to) });
+  // DROP THE BRIDGE stood in for spoiling it (PLAN.md 24.5)
+  if ((unflown.has('spoil') || unflown.has('bridge')) && plan.enemy && !spoiled) out.elsewhere.push({ kind: 'spoil', name: layout.zones[plan.enemy.to].name, result: went('enemy', plan.enemy.to) });
 
   // between missions, supply: zones linked to their side's rear and not fought over regrow, the
   // enemy's towards what it can hold (and down to it), less what the trucks destroyed would have

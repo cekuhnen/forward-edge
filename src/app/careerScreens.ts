@@ -405,12 +405,14 @@ export class DebriefScreen extends Menu {
       if (own && r.orbat) war.orbat = structuredClone(r.orbat);
       // bridges dropped in the flight (PLAN.md 24.2): down in the war from now on
       const before = bridgeStates(world, war);
-      const dropped = droppedIn(world, before);
+      // the enemy's sappers' work is not yours (PLAN.md 24.5): the debrief says it on its own
+      const dropped = droppedIn(world, before).filter((i) => !r.sapped?.includes(i));
       war.bridges = bridgesAfter(world, before);
       this.bridgeNews = droppedNews(world, dropped, war.plan, war.bridges);
       const zones = settleWar(world, war, {
         kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks,
-        objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
+        // a bridge dropped is its own blow (24.3): no strength off the zone it stands in
+        objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true, ...(m.bridge != null ? { bridge: true } : {}) }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
       // fresh formations add to the enemy's overall strength too
       if (zones.wave.strength) front.strength = Math.min(MAX_STRENGTH, frontStrength(front) + zones.wave.strength * WAVE_FRONT);

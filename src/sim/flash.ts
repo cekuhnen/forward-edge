@@ -27,7 +27,7 @@ export const FLASH_QUIET = 30;
 /** At least this share of a full fuel load. */
 export const FLASH_FUEL = 1 / 3;
 
-export type FlashKind = 'raid' | 'digin' | 'search' | 'contact' | 'airmobile' | 'supply';
+export type FlashKind = 'raid' | 'digin' | 'search' | 'contact' | 'airmobile' | 'supply' | 'sappers';
 const WITH_ZONES: FlashKind[] = ['raid', 'digin', 'search', 'contact', 'airmobile', 'supply'];
 
 /** What one step of flash traffic brings: radio lines, sounds, replay marks, and the INS to set or put back. */
@@ -41,12 +41,16 @@ export interface FlashNews {
 
 export const noNews = (): FlashNews => ({ radio: [], events: [], marks: [] });
 
-/** The flash traffic a flight gets, from the mission seed. Without zones (`war` false) it is always the raid. */
-export function flashKind(seed: number, war: boolean): FlashKind | null {
+/**
+ * The flash traffic a flight gets, from the mission seed. Without zones (`war` false) it is always
+ * the raid. `sappers`: our attack next turn crosses by a bridge the enemy could drop (sappers.ts),
+ * and the sappers join the draw.
+ */
+export function flashKind(seed: number, war: boolean, sappers = false): FlashKind | null {
   const r = rng(seed * 31 + 11);
   if (r() >= FLASH_CHANCE) return null;
   // no airmobile drop where the enemy has no helicopters (South-East Asia, 1966)
-  const kinds = REGION.hinds > 0 ? WITH_ZONES : WITH_ZONES.filter((k) => k !== 'airmobile');
+  const kinds = [...(REGION.hinds > 0 ? WITH_ZONES : WITH_ZONES.filter((k) => k !== 'airmobile')), ...(sappers ? ['sappers' as const] : [])];
   const k = kinds[Math.min(kinds.length - 1, Math.floor(r() * kinds.length))];
   return war ? k : 'raid';
 }

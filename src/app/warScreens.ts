@@ -53,7 +53,7 @@ export interface Choice {
   offers: Offer[];
 }
 
-const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT', flank: 'OUR FLANK' };
+const KIND_NAME: Record<OfferKind, string> = { attack: 'OUR ATTACK', spoil: 'SPOIL THEIR ATTACK', deep: 'BEHIND THE LINE', strike: 'AT THE FRONT', flank: 'OUR FLANK', bridge: 'CUT THEIR CROSSING' };
 
 /** Seconds within which a target pick pressed again on the theater map steps on to the next brigade. */
 const PICK_AGAIN = 3;

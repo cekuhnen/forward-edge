@@ -5,11 +5,12 @@
 import type { Combat } from './combat';
 import { rng } from './math';
 import { REGION } from './region';
-import { gridRef, HALF, onLowland, terrainHeight, type World } from './terrain';
+import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World } from './terrain';
 import { targetable, type UnitGroup, type UnitKind } from './units';
 import { lineOfSight } from './combat';
 import { armouredPrimary, supportOffers, type SupportOffers, type TeamPlan } from './team';
-import { frontZones, zoneAt } from './war';
+import { bridgeName, frontZones, zoneAt } from './war';
+import { BRIDGE_GROUP } from './bridges';
 import { COLUMN_GROUP, groundDone, planGround, type GroundPlan, type GroundWant } from './troops';
 
 export type EnemyLine = 1 | 2 | 3;
@@ -35,7 +36,7 @@ export interface MissionOptions {
    * Chosen on the war map (offers.ts): the primary's group for a strike, or the ground mission
    * to fly (it wins when it fits). Left out, the seed decides as before.
    */
-  aim?: { group: number | null; ground: GroundWant | null };
+  aim?: { group: number | null; ground: GroundWant | null; bridge?: number };
 }
 
 export interface Objective {
@@ -85,6 +86,11 @@ export interface Mission {
    * our column or the position attacked and the enemy's group. Null (or missing) on a strike.
    */
   ground?: GroundPlan | null;
+  /**
+   * DROP THE BRIDGE (PLAN.md 24.5): the bridge to drop (world.bridges index), the primary; the
+   * group massing to cross it is the secondary. Null (or missing) on any other mission.
+   */
+  bridge?: number | null;
 }
 
 /** A unit the orders add to the sector (combat.ts places it after the rest). */
@@ -147,6 +153,8 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const [password, countersign] = WORDS[Math.floor(rand() * WORDS.length)];
   // with the war on, some missions are with our troops (its own stream: the rest stays put)
   const ground = !world.war ? null : aim ? (aim.ground ? planGround(world, seed, groups, aim.ground) : null) : planGround(world, seed, groups);
+  // a bridge to drop, still standing (PLAN.md 24.5): the group massing to cross it is the secondary
+  const bridge = !ground && aim?.bridge != null && world.war && world.bridges?.[aim.bridge] && !world.bridges[aim.bridge].fallen?.length ? aim.bridge : null;
   let hour = 5 + Math.floor(rand() * 10);
   // time of day and weather have their own stream, so the targets stay the same whatever the settings
   const skyRand = rng(seed * 13 + 3);
@@ -176,8 +184,8 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     password,
     countersign,
     hHour: `${String(hour).padStart(2, '0')}${minutes}`,
-    primary: ground ? groundPrimary(ground) : objective(primary),
-    secondary: ground && ground.task !== 'contact' ? objective(ground.group, AMBUSH_TASK) : objective(secondary),
+    primary: ground ? groundPrimary(ground) : bridge !== null ? bridgeObjective(world, bridge) : objective(primary),
+    secondary: ground && ground.task !== 'contact' ? objective(ground.group, AMBUSH_TASK) : bridge !== null ? objective(primary, MASSING_TASK) : objective(secondary),
     line,
     windKt: kind === 'gusty' ? baseWind + 12 : opts.weather === 'clear' ? Math.min(baseWind, 10) : baseWind,
     windFrom,
@@ -186,9 +194,61 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     sky: kind,
     visibility: SKIES[kind].visibility,
     // with our troops: no standoff strike; the support placed for the enemy's group
-    ...(ground ? { ...support(world, seed, ground.group, groups), standoff: false, umbrella: [], team: null } : support(world, seed, primary, groups)),
+    ...(ground ? { ...support(world, seed, ground.group, groups), standoff: false, umbrella: [], team: null }
+      : bridge !== null ? { ...support(world, seed, primary, groups), standoff: false, umbrella: bridgeGuard(world, seed, line, bridge, primary.id), team: null }
+      : support(world, seed, primary, groups)),
     ground,
+    bridge,
   };
+}
+
+const MASSING_TASK = 'BREAK UP THE ATTACK MASSING';
+
+/** DROP THE BRIDGE's primary: the bridge itself (PLAN.md 24.5). */
+function bridgeObjective(world: World, i: number): Objective {
+  const b = world.bridges![i];
+  return { group: BRIDGE_GROUP, label: 'BRIDGE', task: `DROP ${bridgeName(world, world.war!.layout, i)}`, x: b.x, z: b.z, grid: gridRef(b.x, b.z) };
+}
+
+/** The air defence at a crossing, by line (PLAN.md 24.5): a choke point, so a 1st line keeps a ZSU pair there. */
+export const BRIDGE_GUARD: Record<EnemyLine, UnitKind[]> = { 1: ['zsu', 'zsu'], 2: ['zsu'], 3: [] };
+const GUARD_MIN = 150;
+const GUARD_MAX = 450;
+const GUARD_APART = 120;
+
+/** Which end of a bridge (+1 or -1 along its road) is on the enemy's bank: the one in their ground, else the one farther from home. */
+export function theirEnd(world: World, i: number): 1 | -1 {
+  const b = world.bridges![i];
+  const map = world.war;
+  const end = (s: number): [number, number] => [b.x + b.ux * s * b.half, b.z + b.uz * s * b.half];
+  const theirs = (s: number) => (map ? map.zones[zoneAt(map.layout, ...end(s))]?.owner !== 'us' : false);
+  const far = (s: number) => Math.hypot(end(s)[0] - world.home.x, end(s)[1] - world.home.z);
+  return theirs(1) !== theirs(-1) ? (theirs(1) ? 1 : -1) : far(1) > far(-1) ? 1 : -1;
+}
+
+/**
+ * The bridge's guard: on the enemy's bank (the end in their ground, else the one farther from
+ * home), 150 to 450 m back from the river on open dry ground, apart, facing the bridge.
+ */
+export function bridgeGuard(world: World, seed: number, line: EnemyLine, i: number, group: number): ExtraUnit[] {
+  const b = world.bridges![i];
+  const s = theirEnd(world, i);
+  const rand = rng(seed * 41 + 17);
+  const out: ExtraUnit[] = [];
+  for (const kind of BRIDGE_GUARD[line]) {
+    for (let k = 0; k < 60; k++) {
+      // back from the river along the road's line, up to 50 degrees off it
+      const a = Math.atan2(b.ux * s, -b.uz * s) + (rand() - 0.5) * (100 * Math.PI / 180);
+      const d = b.half + GUARD_MIN + rand() * (GUARD_MAX - GUARD_MIN);
+      const x = b.x + Math.sin(a) * d, z = b.z - Math.cos(a) * d;
+      if (Math.abs(x) > HALF - 300 || Math.abs(z) > HALF - 300) continue;
+      if (!onLowland(world, x, z) || nearChannel(world, x, z, 20)) continue;
+      if (out.some((u) => Math.hypot(u.x - x, u.z - z) < GUARD_APART)) continue;
+      out.push({ kind, x, z, heading: Math.atan2(b.x - x, -(b.z - z)), group });
+      break;
+    }
+  }
+  return out;
 }
 
 const AMBUSH_TASK = 'DESTROY THE AMBUSH';
@@ -252,6 +312,8 @@ export function chooseSupport(m: Mission, choice: SupportChoice) {
 
 /** An objective is achieved once three quarters of its group's ground units are destroyed (observation posts and the umbrella aside). */
 export function objectiveDone(c: Combat, group: number): boolean {
+  // DROP THE BRIDGE's: a span of it down (PLAN.md 24.5)
+  if (group === BRIDGE_GROUP) return !!c.bridgeGoal?.done;
   // a ground mission's (troops.ts): the column on its objective, the attack beaten back
   const ground = groundDone(c, group);
   if (ground !== null) return ground;

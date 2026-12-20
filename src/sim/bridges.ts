@@ -15,6 +15,12 @@ export const SPAN_HARM = { hellfire: 0.5, rocket: 1 / 12 } as const;
 export const PONTOON_HARM = { hellfire: 1, rocket: 1 / 4 } as const;
 /** The span number that means a bridge's pontoon, in hits and drops. */
 export const PONTOON = -1;
+
+/**
+ * DROP THE BRIDGE's primary (PLAN.md 24.5): no group of units but the bridge itself, done when
+ * one of its spans falls (combat.ts `bridgeGoal`). Beside troops.ts's own: COLUMN_GROUP and the battery.
+ */
+export const BRIDGE_GROUP = 1850;
 /** How far off a span a burst still wears it, metres (less the further off). */
 const SPAN_REACH = { hellfire: 5, rocket: 3 } as const;
 /** Within this of it, in full: a burst on the parapet, or on a truck on the deck, metres. */
