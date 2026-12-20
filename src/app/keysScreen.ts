@@ -133,8 +133,8 @@ export class KeysScreen extends Menu {
       ? ['CLICK THE VIEW IN', 'FLIGHT TO TAKE', 'THE MOUSE. MOVE:', 'CYCLIC. WHEEL:', 'COLLECTIVE. LEFT:', 'LOCK, FIRE. RIGHT:', 'NEXT TARGET.', 'ESC LETS GO.']
       : ['A CLICK ON THE VIEW', 'WILL TAKE THE', 'MOUSE; IT THEN', 'MOVES THE CYCLIC.'];
     help.forEach((l, i) => g.text(l, x, 82 + i * 7, METAL.hi, 'small'));
-    // the boxes round units in sight take a click (or a tap) in either case
-    ['CLICK A BOX ROUND', 'A UNIT TO LOCK IT.'].forEach((l, i) => g.text(l, x, 139 + i * 7, METAL.hi, 'small'));
+    // the boxes round units in sight, and the radar page's contacts, take a click (or a tap) in either case
+    ['CLICK A UNIT BOX OR', 'RADAR BLIP TO LOCK.'].forEach((l, i) => g.text(l, x, 139 + i * 7, METAL.hi, 'small'));
     button(g, this.hits, { x, y: 156, w: 92, h: 12 }, 'RESET ALL', () => this.reset(), { style: 'red', font: 'small', disabled: isDefault(s.keys) });
     button(g, this.hits, { x, y: 172, w: 92, h: 14 }, 'DONE - ESC', () => this.done(), { style: 'green' });
     // the last thing that happened, or how to use the page

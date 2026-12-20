@@ -106,7 +106,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
   ] },
   { title: 'COMBAT', keys: [
     ['4 5 6 7', 'AIM9/FFR/HF/GUN. 5 AGAIN: FLE', ['Digit4', 'Digit5', 'Digit6', 'Digit7']],
-    ['SPACE', 'LOCK / FIRE. CLICK A BOX: LOCK', ['Space']],
+    ['SPACE', 'LOCK/FIRE. CLICK BOX/BLIP: LOCK', ['Space']],
     ['TAB', 'NEXT BY THREAT, SHIFT+TAB BACK', ['Tab']],
     ['B   /', 'NEAREST / AHEAD, AGAIN: NEXT', ['KeyB', 'Slash']],
     [',', 'TARGETS LEFT TO RIGHT', ['Comma']],
