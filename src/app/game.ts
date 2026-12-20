@@ -68,6 +68,7 @@ import { troopChange, troopNews } from '../sim/troops';
 import { clamp, wrapPi } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type RadarPicture, type TargetMark, type Targeting } from '../ui/cockpit';
 import { beamAngle } from '../sim/radar';
+import { onRadarScreen, PICK_REACH, radarBlipAt, type PickedBlip } from '../ui/radarPick';
 import { drawHud, markBox } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
@@ -750,8 +751,10 @@ export class Game {
       }
       const onMfd = this.look === 0 && !this.settings.hud && x >= MFD_TITLE.x && x <= MFD_TITLE.x + MFD_TITLE.w && y >= MFD_TITLE.y && y <= MFD_SCREEN.y + MFD_SCREEN.h;
       if (this.mode === 'flying' && onMfd) {
+        // on the radar page a click on the picture picks a contact (a miss does nothing)
+        if (this.crtMode === 'radar' && onRadarScreen(x, y)) this.radarClick(x, y);
         // a click on the centre screen or its title line turns the page
-        this.cycleCrt(1);
+        else this.cycleCrt(1);
         continue;
       }
       // a click or tap on one of the panel's target pick buttons is its key
@@ -1180,6 +1183,9 @@ export class Game {
   private pendingEdges: string[] = [];
   /** A unit whose box was clicked or tapped: locked on the next step. */
   private pendingLock: number | null = null;
+  /** A contact clicked on the radar page, for the next combat step; and the last such click. */
+  private pendingRadarPick: number | null = null;
+  private lastRadarPick: PickedBlip | null = null;
   /** Every unit's box on screen last frame, for clicks and taps. */
   private boxes: (TargetMark & { id: number })[] = [];
   /** The map's last pick run: pressed again within MAP_PICK_AGAIN it walks the same order on. */
@@ -1396,6 +1402,7 @@ export class Game {
       enemyTarget: flying && edges.includes('BracketLeft'),
       friendTarget: flying && edges.includes('BracketRight'),
       lockUnit: flying ? this.pendingLock : null,
+      radarPick: flying ? this.pendingRadarPick : null,
       // T on the radar page with nothing locked stores the radar's contacts
       storeTarget: flying && edges.includes('KeyT') && !(this.crtMode === 'radar' && this.combat.lock === null),
       storeRadar: flying && edges.includes('KeyT') && this.crtMode === 'radar' && this.combat.lock === null,
@@ -1414,6 +1421,7 @@ export class Game {
       autoFire: this.settings.autoFire,
     };
     this.pendingLock = null;
+    this.pendingRadarPick = null;
     if (this.mode === 'map') for (const e of edges) if ((MAP_PICK_CODES as readonly string[]).includes(e)) this.mapPick(e as MapPickCode);
     const picked = flying ? edges.find((e) => CLASSIC_PICKS.some((p) => p.code === e)) : undefined;
     if (picked) [this.pickCode, this.pickAt] = [picked, this.clock];
@@ -1764,6 +1772,15 @@ export class Game {
     return cabin === 'classic' ? CLASSIC_PICKS : SHIELD_PICKS;
   }
 
+  /** A click or tap on the radar page's picture: the contact under it, again soon after the next one there. */
+  private radarClick(x: number, y: number) {
+    const reach = this.input.touchActive ? PICK_REACH.touch : PICK_REACH.mouse;
+    const id = radarBlipAt(this.radarPicture().contacts, x, y, reach, this.clock, this.lastRadarPick);
+    if (id === null) return;
+    this.pendingRadarPick = id;
+    this.lastRadarPick = { x, y, at: this.clock, id };
+  }
+
   /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */
   private boxAt(x: number, y: number): number | null {
     // in the cockpit only the window shows the world
@@ -1880,7 +1897,7 @@ export class Game {
     const beam = beamAngle(c);
     const contacts = [...r.contacts.values()].map((k) => {
       const dx = k.p[0] - e[0], dz = k.p[2] - e[2];
-      return { ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id };
+      return { id: k.id, ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id };
     });
     const free = c.stored.length < MAX_STORED && contacts.some((k) => !k.slot);
     return {

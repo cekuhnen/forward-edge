@@ -20,6 +20,7 @@ import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
 import type { MapWing } from './sectormap';
+import { radarFrame, radarScreenPos } from './radarPick';
 import { CONTACT_LIFE, HALF as RADAR_HALF, RANGE as RADAR_RANGE, type ContactKind } from '../sim/radar';
 
 /** Easy flight: one of our own troops on the TADS. */
@@ -161,6 +162,8 @@ export interface RadarPicture {
 }
 
 export interface RadarBlip {
+  /** The unit, for a click on it (radarPick.ts). */
+  id: number;
   /** Metres ahead of the eye and to its right. */
   ahead: number;
   right: number;
@@ -558,10 +561,9 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
   const p = s.radar;
   g.rect(r.x, r.y, r.w, r.h, '#031008');
   if (!p) return;
-  const ax = r.x + r.w / 2, ay = r.y + r.h - 2;
-  // screen pixels per metre, up the screen; across it the pixels are narrower (PIXEL_ASPECT)
-  const ry = (r.h - 4) / RADAR_RANGE, rx = ry * PIXEL_ASPECT;
-  const at = (ahead: number, right: number): [number, number] => [ax + right * rx, ay - ahead * ry];
+  // the same placing the click on a contact uses (radarPick.ts)
+  const { ax, ay } = radarFrame();
+  const at = radarScreenPos;
   const arc = (range: number): [number, number][] => {
     const pts: [number, number][] = [];
     for (let i = 0; i <= 18; i++) {

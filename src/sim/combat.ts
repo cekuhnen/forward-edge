@@ -67,7 +67,7 @@ import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
 import { onSpan, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
-import { createRadar, startSweep, stepRadar, storeContacts, type Radar } from './radar';
+import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar } from './radar';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
@@ -222,6 +222,8 @@ export interface CombatInput {
   radarSweep?: boolean;
   /** T on the radar page with nothing locked: store the most dangerous radar contacts. */
   storeRadar?: boolean;
+  /** A contact clicked or tapped on the radar page: locked if TADS can take it, else stored. */
+  radarPick?: number | null;
 }
 
 /** A stored target and where TADS last saw it. */
@@ -1185,6 +1187,15 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
   if (input.storeRadar) note(c, storeContacts(c, h));
+  if (input.radarPick != null) {
+    const id = input.radarPick;
+    if (!c.radar.contacts.has(id) || !c.units[id]?.alive) note(c, 'CONTACT LOST');
+    else if (optics !== 2 && canLock(c, h, world, id)) {
+      c.lock = id;
+      spot(c, id);
+      softNote(c);
+    } else note(c, storeContact(c, id));
+  }
   if (input.callTeam) callTeam(c, world);
   if (input.callFire) callForFire(c, h, world, input.callFire, input.mapIns ?? null, !!input.realistic);
   if (input.sendScout) sendScout(c, world);

@@ -5,7 +5,7 @@ import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { isSpotted } from './spotting';
-import { CONTACT_LIFE, HEARD, heardBeam, startSweep, stepRadar, storeContacts, SWEEP_TIME } from './radar';
+import { CONTACT_LIFE, HEARD, heardBeam, startSweep, stepRadar, storeContact, storeContacts, SWEEP_TIME } from './radar';
 
 const DT = 1 / 60;
 
@@ -157,5 +157,36 @@ describe('storing radar contacts', () => {
   it('says so with nothing found', () => {
     const { c, h } = setup([]);
     expect(storeContacts(c, h)).toBe('NO RADAR CONTACTS');
+  });
+});
+
+describe('picking a contact on the page', () => {
+  const pick = (c: Combat, h: Heli, world: World, id: number) => {
+    const input: CombatInput = { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0, realistic: true, radarPick: id };
+    stepCombat(c, h, world, input, DT);
+  };
+
+  it('locks a contact within the camera, and stores one beyond it where the radar saw it', () => {
+    const { c, h, world } = setup([['tank', 200, -3000], ['tank', -300, -7500]]);
+    c.rand = () => 0;
+    sweep(c, h, world);
+    pick(c, h, world, 0);
+    expect(c.lock).toBe(0);
+    pick(c, h, world, 1);
+    expect(c.lock).toBe(0);
+    expect(c.stored.map((e) => e.id)).toContain(1);
+    expect(c.stored.find((e) => e.id === 1)!.p).toEqual(c.radar.contacts.get(1)!.p);
+  });
+
+  it('says so when the store is full, already holds it, or the contact is gone', () => {
+    const { c } = setup([['tank', 0, -7500], ['bmp', 300, -7500]]);
+    c.radar.contacts.set(0, { id: 0, kind: 'tracked', p: [0, 0, -7500], at: 0, moving: false });
+    c.radar.contacts.set(1, { id: 1, kind: 'tracked', p: [300, 0, -7500], at: 0, moving: false });
+    expect(storeContact(c, 0)).toBe('TARGET 1 STORED');
+    expect(storeContact(c, 0)).toBe('TARGET 1 ALREADY STORED');
+    while (c.stored.length < MAX_STORED) c.stored.push({ id: 99, p: [0, 0, 0] });
+    expect(storeContact(c, 1)).toBe('STORE FULL');
+    c.units[1].alive = false;
+    expect(storeContact(c, 1)).toBe('CONTACT LOST');
   });
 });

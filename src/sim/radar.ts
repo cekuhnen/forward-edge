@@ -169,6 +169,20 @@ export function storeContacts(c: Combat, h: Heli): string {
   return take.length === 1 ? `TARGET ${c.stored.length} STORED` : `TARGETS ${c.stored.length - take.length + 1}-${c.stored.length} STORED`;
 }
 
+/**
+ * One contact picked on the page (a click or tap) that TADS can't lock (past its reach, behind a
+ * hill, outside the gimbal or the camera dead): stored on its own, where the radar saw it.
+ */
+export function storeContact(c: Combat, id: number): string {
+  const k = c.radar.contacts.get(id);
+  if (!k || !c.units[id]?.alive) return 'CONTACT LOST';
+  const i = c.stored.findIndex((e) => e.id === id);
+  if (i >= 0) return `TARGET ${i + 1} ALREADY STORED`;
+  if (c.stored.length >= MAX_STORED) return 'STORE FULL';
+  c.stored.push({ id, p: [...k.p] as Vec3 });
+  return `TARGET ${c.stored.length} STORED`;
+}
+
 /** Enemy units that heard the beam and still know where you are. */
 export function heardBeam(c: Combat): number[] {
   const out: number[] = [];
