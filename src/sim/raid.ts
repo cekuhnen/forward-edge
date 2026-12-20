@@ -21,17 +21,26 @@
 // - Both raiders down first: beaten, the QUICK REACTION bonus, and a CLEAN INTERCEPT bonus too if
 //   neither got near the base. Downed by the Vulcan alone: held, no bonus. The base at 0: lost,
 //   its Vulcan destroyed (not your friendly fire), no service there, and a loss for the war.
+// - HOLD IT (PLAN.md 24.5): with the war on and our attack crossing by the last bridge standing on
+//   its river (sappers.ts `sappersBridge`), in reach with a clear route, the raid goes for that
+//   bridge instead of the base half the time (all of the time when no base qualifies). Rocket
+//   runs over it; it holds BRIDGE_HOLD under both, then its middle span falls and our attack must
+//   cross at half (24.3). No Vulcan there; HQ does the talking. Dropped some other way first
+//   (your own Hellfires): the raid is moot and they go home.
 //
 // Pure simulation: no three.js, no DOM.
 
-import { lineOfSight, unitCentre, type Combat, type CombatEvent, type Vec3 } from './combat';
+import { bridgeDown, dropSpan } from './bridges';
+import { lineOfSight, spanFalls, unitCentre, type Combat, type CombatEvent, type Vec3 } from './combat';
 import { BASE_COVER, createThreatStates } from './enemy';
 import { flashStep, flashTimer, noNews, type FlashNews, type FlashTimer } from './flash';
 import type { Heli } from './flight';
 import { scoutFlying } from './scout';
-import { gridRef, HALF, terrainHeight, type World } from './terrain';
+import { sappersBridge } from './sappers';
+import { gridRef, HALF, spanCount, terrainHeight, type World } from './terrain';
 import { ourAirShot } from './troops';
 import { threatOf, UNIT_TYPES, type Unit } from './units';
+import { bridgeName } from './war';
 
 /** Rounds the gun needs, without Sidewinders, to take on two Hinds. */
 export const RAID_ROUNDS = 100;
@@ -61,6 +70,10 @@ const LEG_OFF = [800, 1800];
 const WAYPOINT = 250;
 /** Both raiders over the base empty its strength in about this long, seconds. */
 export const RAID_HOLD = 150;
+/** A bridge, concrete and no Vulcan to help it, holds this long under both, seconds. */
+export const BRIDGE_HOLD = 180;
+/** With both a base and the bridge to go for, the raid picks the bridge this often. */
+export const BRIDGE_SHARE = 0.5;
 /** HQ's reports on the raiders, seconds apart: with the scout flying, sooner. */
 export const REPORT_GAP = 45;
 export const REPORT_SCOUT = 25;
@@ -84,7 +97,8 @@ const ROUTE_REACH = 0.75;
 /** What counts as air defence on the route: not the armour and infantry, which you would see coming. */
 const AIR_DEFENCE = new Set(['sa9', 'zsu', 's60']);
 
-export type RaidState = 'none' | 'pending' | 'on' | 'beaten' | 'held' | 'lost' | 'dropped';
+/** `moot`: the bridge they came for fell some other way first (HOLD IT). */
+export type RaidState = 'none' | 'pending' | 'on' | 'beaten' | 'held' | 'lost' | 'dropped' | 'moot';
 
 /** HQ's report: where the raiders were, their heading, how many, and the raid's time then. */
 export interface RaidReport {
@@ -97,9 +111,14 @@ export interface RaidReport {
 
 export interface Raid extends FlashTimer {
   state: RaidState;
-  /** Index in world.bases of the base under attack, its name, and the raiders' unit ids. */
+  /** Index in world.bases of the base under attack (-1 on a bridge), its name, and the raiders' unit ids. */
   base: number;
   name: string;
+  /** HOLD IT: index in world.bridges of the bridge under attack, -1 on a base. */
+  bridge: number;
+  /** Where they are going: the base or the bridge. */
+  tx: number;
+  tz: number;
   ids: number[];
   /** The base's strength, 100 down to 0, and the loss a second for each raider making runs. */
   strength: number;
@@ -127,7 +146,7 @@ export type RaidNews = FlashNews;
 /** Decided at take-off: `on` when the flight's flash traffic is the raid (flash.ts), and when. */
 export function createRaid(seed: number, on: boolean): Raid {
   return {
-    ...flashTimer(seed), state: on ? 'pending' : 'none', base: -1, name: '', ids: [], strength: 100, drain: 0, clock: 0, calls: 0,
+    ...flashTimer(seed), state: on ? 'pending' : 'none', base: -1, name: '', bridge: -1, tx: 0, tz: 0, ids: [], strength: 100, drain: 0, clock: 0, calls: 0,
     time: 0, reports: [], nextReport: 0, contact: false, reached: false, clean: false, vulcanCool: 0,
   };
 }
@@ -175,6 +194,20 @@ export function raidBase(c: Combat, world: World, x: number, z: number): number 
   return best;
 }
 
+/** HOLD IT: the bridge our attack needs, standing, in reach with a clear route, or -1. */
+export function raidBridge(c: Combat, world: World, x: number, z: number): number {
+  const i = sappersBridge(world);
+  const b = i >= 0 ? world.bridges![i] : null;
+  if (!b || bridgeDown(b)) return -1;
+  const d = Math.hypot(b.x - x, b.z - z);
+  return d >= RAID_NEAR && d <= RAID_FAR && routeClear(c, x, z, b.x, b.z) ? i : -1;
+}
+
+/** The raid's target as the debrief says it: ALPHA, or the bridge near BERGHEIM. */
+export function raidPlace(r: Raid): string {
+  return r.bridge < 0 ? r.name : r.name.replace(/^THE BRIDGE NEAR /, 'the bridge near ').replace(/^THE (.*) BRIDGE$/, 'the $1 bridge');
+}
+
 /** Something to shoot a Hind with. */
 export function armedForHinds(c: Combat): boolean {
   return c.stores.sidewinder > 0 || c.stores.cannon >= RAID_ROUNDS;
@@ -182,9 +215,12 @@ export function armedForHinds(c: Combat): boolean {
 
 const inMap = (v: number) => Math.max(-HALF + 400, Math.min(HALF - 400, v));
 
-/** The raiders' route to base `i`: where they lift off, the dog-leg, the base, for a clock of `clock` seconds. */
-export function raidRoute(c: Combat, world: World, i: number, clock: number): { from: [number, number]; leg: [number, number]; length: number } {
-  const b = world.bases[i];
+/**
+ * The raiders' route to base `i` (or to the point `to`, a bridge): where they lift off, the
+ * dog-leg, the target, for a clock of `clock` seconds.
+ */
+export function raidRoute(c: Combat, world: World, i: number, clock: number, to?: { x: number; z: number }): { from: [number, number]; leg: [number, number]; length: number } {
+  const b = to ?? world.bases[i];
   // from the enemy side, the north, give or take 40 degrees; no farther than they can fly in the time
   const a = ((c.rand() - 0.5) * 80 * Math.PI) / 180;
   let d = RAID_FROM_MIN + c.rand() * (RAID_FROM_MAX - RAID_FROM_MIN);
@@ -202,12 +238,12 @@ export function raidRoute(c: Combat, world: World, i: number, clock: number): { 
   return { from, leg, length };
 }
 
-/** Two Hinds set off for base `i`. */
-function launch(r: Raid, c: Combat, world: World, h: Heli, i: number): RaidNews {
-  const b = world.bases[i];
+/** Two Hinds set off for base `i`, or for bridge `bridge` (HOLD IT). */
+function launch(r: Raid, c: Combat, world: World, h: Heli, i: number, bridge = -1): RaidNews {
+  const b = bridge >= 0 ? world.bridges![bridge] : world.bases[i];
   const dist = Math.hypot(b.x - h.x, b.z - h.z);
   const clock = arrivalClock(dist);
-  const { from, leg, length } = raidRoute(c, world, i, clock);
+  const { from, leg, length } = raidRoute(c, world, i, clock, bridge >= 0 ? b : undefined);
   // what the clock asks, but no crawling: then they wait on the ground first
   const speed = Math.max(RAID_SLOW, Math.min(HIND_TOP, length / clock));
   const hold = Math.max(0, clock - length / speed);
@@ -229,11 +265,14 @@ function launch(r: Raid, c: Combat, world: World, h: Heli, i: number): RaidNews 
   });
   c.unitsVersion++;
   r.state = 'on';
-  r.base = i;
+  r.base = bridge >= 0 ? -1 : i;
+  r.bridge = bridge;
+  r.tx = b.x;
+  r.tz = b.z;
   // ALPHA, not FORWARD BASE ALPHA: the radio line is long enough
-  r.name = b.name.replace(/^FORWARD BASE /, '');
+  r.name = bridge >= 0 ? bridgeName(world, world.war!.layout, bridge) : world.bases[i].name.replace(/^FORWARD BASE /, '');
   r.clock = clock;
-  r.drain = 100 / RAID_HOLD / r.ids.length;
+  r.drain = 100 / (bridge >= 0 ? BRIDGE_HOLD : RAID_HOLD) / r.ids.length;
   r.strength = 100;
   r.time = 0;
   r.reports = [];
@@ -244,7 +283,7 @@ function launch(r: Raid, c: Combat, world: World, h: Heli, i: number): RaidNews 
   return {
     ...noNews(),
     radio: [`HQ: FLASH. 2 HINDS INBOUND TO ${r.name}. ETA ${minutes(clock)}. INS SET`],
-    marks: [{ x: b.x, z: b.z, kind: 'spotted', label: `HINDS RAID ${r.name}` }],
+    marks: [{ x: b.x, z: b.z, kind: 'spotted', label: bridge >= 0 ? 'HINDS RAID BRIDGE' : `HINDS RAID ${r.name}` }],
     ins: meet,
   };
 }
@@ -278,9 +317,9 @@ function report(r: Raid, c: Combat): RaidReport | null {
  * The path a raider has left to fly, from where it is, with the seconds to each point: its wait
  * on the ground first, its route speed to the last waypoint, a Hind's top speed from there.
  */
-function pathAhead(u: Unit, world: World, base: number): { x: number; z: number; t: number }[] {
+function pathAhead(u: Unit, r: Raid): { x: number; z: number; t: number }[] {
   const a = u.air!;
-  const b = world.bases[base];
+  const b = { x: r.tx, z: r.tz };
   const pts = [{ x: u.x, z: u.z, t: a.raidHold ?? 0 }];
   if (a.mode !== 'raid') return pts;
   const legs: [number, number][] = [...(a.raidRoute ?? []), [b.x, b.z]];
@@ -292,8 +331,8 @@ function pathAhead(u: Unit, world: World, base: number): { x: number; z: number;
 }
 
 /** Seconds until the first raider still on its way reaches the base; 0 when one is there. */
-export function raidEta(r: Raid, c: Combat, world: World): number {
-  const ts = raiders(r, c).filter((u) => u.air!.mode === 'raid').map((u) => pathAhead(u, world, r.base).at(-1)!.t);
+export function raidEta(r: Raid, c: Combat, _world: World): number {
+  const ts = raiders(r, c).filter((u) => u.air!.mode === 'raid').map((u) => pathAhead(u, r).at(-1)!.t);
   return ts.length ? Math.min(...ts) : 0;
 }
 
@@ -301,11 +340,11 @@ export function raidEta(r: Raid, c: Combat, world: World): number {
  * Where you can meet the lead raider: the first point on its path you can reach at cruise before
  * it does (with 15 s in hand); the base if there is none.
  */
-export function meetPoint(r: Raid, c: Combat, world: World, h: Heli): [number, number] {
-  const b = world.bases[r.base];
+export function meetPoint(r: Raid, c: Combat, _world: World, h: Heli): [number, number] {
+  const b = { x: r.tx, z: r.tz };
   const u = raiders(r, c)[0];
   if (!u) return [b.x, b.z];
-  const pts = pathAhead(u, world, r.base);
+  const pts = pathAhead(u, r);
   for (let k = 1; k < pts.length; k++) {
     const p = pts[k - 1], q = pts[k];
     const len = Math.hypot(q.x - p.x, q.z - p.z);
@@ -355,6 +394,30 @@ function baseLost(r: Raid, c: Combat, world: World): CombatEvent[] {
   return events;
 }
 
+/** HOLD IT: the bridge gives way, its middle span into the river with whatever is on it. */
+function bridgeLost(r: Raid, c: Combat, world: World) {
+  const b = world.bridges![r.bridge];
+  const span = Math.floor(spanCount(b) / 2);
+  if (dropSpan(world, r.bridge, span)) spanFalls(c, world, { bridge: r.bridge, span });
+}
+
+/** The target at 0: the base out of action, or the bridge down. */
+function targetLost(r: Raid, c: Combat, world: World, news: RaidNews) {
+  r.strength = 0;
+  r.state = 'lost';
+  standDown(r, c);
+  if (r.bridge >= 0) {
+    bridgeLost(r, c, world);
+    news.radio.push(`HQ: HINDS DROPPED ${r.name}. OUR ATTACK MUST CROSS WITHOUT IT`);
+    news.marks.push({ x: r.tx, z: r.tz, kind: 'hit', label: 'BRIDGE DOWN' });
+  } else {
+    news.events.push(...baseLost(r, c, world));
+    news.radio.push(`${r.name}: PAD IS HIT. NO FUEL OR AMMO HERE`);
+    news.marks.push({ x: r.tx, z: r.tz, kind: 'hit', label: `${r.name} OUT OF ACTION` });
+  }
+  news.ins = 'restore';
+}
+
 /**
  * One step of the raid. `fuel` is the share of a full load left; `allowed` is false in training
  * and co-op, where HQ never calls one.
@@ -367,10 +430,22 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
     if (step === 'drop') r.state = 'dropped';
     if (step !== 'try' || !armedForHinds(c)) return news;
     const i = raidBase(c, world, h.x, h.z);
+    // HOLD IT: the bridge our attack needs, half the time (always when no base will do)
+    const j = raidBridge(c, world, h.x, h.z);
+    if (j >= 0 && (i < 0 || c.rand() < BRIDGE_SHARE)) return launch(r, c, world, h, -1, j);
     return i < 0 ? news : launch(r, c, world, h, i);
   }
   if (r.state !== 'on') return news;
-  const b = world.bases[r.base];
+  const b = r.bridge >= 0 ? world.bridges![r.bridge] : world.bases[r.base];
+  // the bridge they came for fell some other way: nothing left to do here
+  if (r.bridge >= 0 && bridgeDown(world.bridges![r.bridge])) {
+    r.state = 'moot';
+    standDown(r, c);
+    news.ins = 'restore';
+    return news;
+  }
+  // a bridge has no voice of its own: HQ speaks for it
+  const voice = r.bridge >= 0 ? 'HQ' : r.name;
   r.time += dt;
   const live = raiders(r, c);
   if (live.length === 0) {
@@ -378,7 +453,9 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
     const yours = r.ids.some((id) => c.units[id].killer !== 'troops');
     r.state = yours ? 'beaten' : 'held';
     r.clean = yours && !r.reached;
-    news.radio.push(r.clean ? `${r.name}: THANKS, WE NEVER SAW THEM` : `${r.name}: HINDS DOWN. ${yours ? 'GOOD SHOOTING' : 'WE GOT THEM'}`);
+    news.radio.push(r.bridge >= 0
+      ? `HQ: HINDS DOWN. ${r.name} STANDS${yours ? '. GOOD SHOOTING' : ''}`
+      : r.clean ? `${r.name}: THANKS, WE NEVER SAW THEM` : `${r.name}: HINDS DOWN. ${yours ? 'GOOD SHOOTING' : 'WE GOT THEM'}`);
     news.ins = 'restore';
     return news;
   }
@@ -424,7 +501,7 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
     if (a.mode !== 'raid' || d > RAID_REACH) continue;
     if (!r.reached) {
       r.reached = true;
-      news.radio.push(`${r.name}: HINDS ON US`);
+      news.radio.push(r.bridge >= 0 ? `HQ: HINDS OVER ${r.name}` : `${r.name}: HINDS ON US`);
     }
     r.strength -= r.drain * dt;
     // rockets and gun on the pad when the nose is on it
@@ -432,8 +509,10 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
     if (d > RUN_IN && d < 1600 && off < 0.2 && a.gunCool <= 0) {
       a.gunCool = 3 * c.skill.reload;
       news.events.push({ sound: 'enemyGun', p: [u.x, u.y, u.z] });
+      // over the base's pad, or along the bridge's deck
+      const [w, l] = 'w' in b ? [b.w, b.l] : [b.half * 2, b.half * 2];
       for (let k = 0; k < 3; k++) {
-        const x = b.x + (c.rand() - 0.5) * (b.w + 60), z = b.z + (c.rand() - 0.5) * (b.l + 60);
+        const x = b.x + (c.rand() - 0.5) * (w + 60), z = b.z + (c.rand() - 0.5) * (l + 60);
         const p: Vec3 = [x, terrainHeight(world, x, z) + 1, z];
         c.blasts.push({ kind: 'rocket', p, age: 0, life: 0.8 });
         if (k === 0) news.events.push({ sound: 'explosion', p });
@@ -442,21 +521,13 @@ export function stepRaid(r: Raid, c: Combat, world: World, h: Heli, fuel: number
   }
   if (r.strength <= 50 && r.calls < 1) {
     r.calls = 1;
-    news.radio.push(`${r.name}: TAKING FIRE. HURRY`);
+    news.radio.push(r.bridge >= 0 ? `${voice}: ${r.name} IS TAKING HITS. HURRY` : `${voice}: TAKING FIRE. HURRY`);
   }
   if (r.strength <= 25 && r.calls < 2) {
     r.calls = 2;
-    news.radio.push(`${r.name}: WE CAN'T HOLD MUCH LONGER`);
+    news.radio.push(r.bridge >= 0 ? `${voice}: IT WON'T TAKE MUCH MORE` : `${voice}: WE CAN'T HOLD MUCH LONGER`);
   }
-  if (r.strength <= 0) {
-    r.strength = 0;
-    r.state = 'lost';
-    standDown(r, c);
-    news.events.push(...baseLost(r, c, world));
-    news.radio.push(`${r.name}: PAD IS HIT. NO FUEL OR AMMO HERE`);
-    news.marks.push({ x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
-    news.ins = 'restore';
-  }
+  if (r.strength <= 0) targetLost(r, c, world, news);
   return news;
 }
 
@@ -512,13 +583,18 @@ export function raidPass(r: Raid, c: Combat, world: World, seconds: number): Rai
   const news = noNews();
   if (r.state !== 'on') return news;
   // first they finish the flight in: the time left over is spent over the base
+  if (r.bridge >= 0 && bridgeDown(world.bridges![r.bridge])) {
+    r.state = 'moot';
+    standDown(r, c);
+    return { ...news, ins: 'restore' };
+  }
   const eta = raidEta(r, c, world);
   r.time += seconds;
-  const b = world.bases[r.base];
+  const b = { x: r.tx, z: r.tz };
   for (const u of raiders(r, c)) {
     const a = u.air!;
     if (a.mode !== 'raid') continue;
-    const pts = pathAhead(u, world, r.base);
+    const pts = pathAhead(u, r);
     const end = pts[pts.length - 1];
     if (seconds >= end.t) {
       a.raidRoute = [];
@@ -543,12 +619,6 @@ export function raidPass(r: Raid, c: Combat, world: World, seconds: number): Rai
   const n = raiders(r, c).length;
   r.strength -= r.drain * n * over;
   if (r.strength > 0) return news;
-  r.strength = 0;
-  r.state = 'lost';
-  standDown(r, c);
-  baseLost(r, c, world);
-  news.radio.push(`${r.name}: PAD IS HIT. NO FUEL OR AMMO HERE`);
-  news.marks.push({ x: b.x, z: b.z, kind: 'hit', label: `${r.name} OUT OF ACTION` });
-  news.ins = 'restore';
+  targetLost(r, c, world, news);
   return news;
 }

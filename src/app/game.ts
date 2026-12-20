@@ -49,7 +49,7 @@ import {
   type Clearance,
 } from '../sim/bases';
 import { enemyTurn, HOT_REARM_MINUTES, sightingsOf } from '../sim/onpad';
-import { baseOut, createRaid, raidPass, raidReports, stepRaid, type Raid } from '../sim/raid';
+import { baseOut, createRaid, raidPass, raidPlace, raidReports, stepRaid, type Raid } from '../sim/raid';
 import { createDigIn, digInPass, stepDigIn, type DigIn } from '../sim/digin';
 import { flashKind, type FlashKind, type FlashNews } from '../sim/flash';
 import { orbatAfter, type Orbat } from '../sim/orbat';
@@ -439,7 +439,11 @@ export class Game {
       clean: !!this.raid?.clean,
       // a dug-in column, and an air assault's troops on the ground: a stronger enemy where they are
       dugIn: [...(this.digIn?.state === 'dug' ? [this.digIn.at] : []), ...(this.airmobile?.state === 'landed' ? [this.airmobile.lz] : [])],
-      sapped: [...(this.sappers?.state === 'blown' ? [this.sappers.bridge] : []), ...(this.combat.troops.column?.seize?.state === 'blown' ? [this.combat.troops.column.seize.bridge] : [])],
+      sapped: [
+        ...(this.sappers?.state === 'blown' ? [this.sappers.bridge] : []),
+        ...(this.combat.troops.column?.seize?.state === 'blown' ? [this.combat.troops.column.seize.bridge] : []),
+        ...(this.raid?.state === 'lost' && this.raid.bridge >= 0 ? [this.raid.bridge] : []),
+      ],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
@@ -472,7 +476,8 @@ export class Game {
     const dead = c.units.filter((u) => !u.alive && !u.enemy && !u.troop);
     const troopsHit = c.units.filter((u) => !u.alive && u.troop && u.killer !== 'troops' && u.killer !== 'mate').length;
     for (let i = 0; i < c.friendlyKills - troopsHit; i++) out.push({ loss: 'own', x: dead[i]?.x ?? home.x, z: dead[i]?.z ?? home.z });
-    if (this.raid?.state === 'lost') {
+    // a base put out of action (a bridge the raid dropped is down in the war instead: HOLD IT)
+    if (this.raid?.state === 'lost' && this.raid.bridge < 0) {
       const b = this.world.bases[this.raid.base] ?? home;
       out.push({ loss: 'base', x: b.x, z: b.z });
     }
@@ -1577,10 +1582,12 @@ export class Game {
     if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
     const team = this.combat.team;
     if (this.unseen()) lines.push(`{blue:The air defence umbrella never saw you: UNSEEN bonus +${UNSEEN_BONUS}.}`);
-    if (this.raid?.state === 'beaten') lines.push(`{blue:You beat the Hind raid on ${this.raid.name}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
-    if (this.raid?.clean) lines.push(`{blue:Neither Hind got near ${this.raid.name}: CLEAN INTERCEPT bonus +${CLEAN_BONUS}.}`);
-    if (this.raid?.state === 'held') lines.push(`{ink:${this.raid.name}'s Vulcan brought the raiders down.}`);
-    if (this.raid?.state === 'lost') lines.push(`{red:The Hind raid put ${this.raid.name} out of action.}`);
+    const rp = this.raid ? raidPlace(this.raid) : '';
+    const onBridge = (this.raid?.bridge ?? -1) >= 0;
+    if (this.raid?.state === 'beaten') lines.push(`{blue:You beat the Hind raid on ${rp}: QUICK REACTION bonus +${QUICK_BONUS}.}`);
+    if (this.raid?.clean) lines.push(`{blue:Neither Hind got near ${rp}: CLEAN INTERCEPT bonus +${CLEAN_BONUS}.}`);
+    if (this.raid?.state === 'held') lines.push(onBridge ? '{ink:Our troops brought the raiders down.}' : `{ink:${rp}'s Vulcan brought the raiders down.}`);
+    if (this.raid?.state === 'lost') lines.push(onBridge ? `{red:The Hind raid dropped ${rp}. Our attack must cross without it.}` : `{red:The Hind raid put ${rp} out of action.}`);
     const d = this.digIn;
     // "on HILL 412", "at KRANZBACH"
     const place = d ? `${d.on.split(' ')[0].toLowerCase()} ${d.name}` : '';

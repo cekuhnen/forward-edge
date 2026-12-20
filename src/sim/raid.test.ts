@@ -4,7 +4,9 @@ import { createFlyingHeli, type Heli } from './flight';
 import { scoreMission } from './scoring';
 import { lossValue } from './front';
 import { FLASH_CHANCE, FLASH_DUE, FLASH_DUE_SPREAD, FLASH_GIVE_UP, FLASH_QUIET, flashKind, flashTimer } from './flash';
-import { arrivalClock, ARRIVE_MAX, ARRIVE_MIN, createRaid, meetPoint, raidBase, raidClock, raidEta, raidPass, raidReports, RAID_HOLD, RAID_MAX, RAID_MIN, RAID_REACH, REPORT_GAP, routeClear, stepRaid, VULCAN_REACH, type Raid } from './raid';
+import { dropSpan, setBridges } from './bridges';
+import { applyWar, newWar } from './war';
+import { arrivalClock, ARRIVE_MAX, ARRIVE_MIN, baseOut, BRIDGE_HOLD, createRaid, meetPoint, raidBase, raidBridge, raidPlace, raidClock, raidEta, raidPass, raidReports, RAID_HOLD, RAID_MAX, RAID_MIN, RAID_REACH, REPORT_GAP, routeClear, stepRaid, VULCAN_REACH, type Raid } from './raid';
 import { setRegion } from './region';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES } from './units';
@@ -344,4 +346,123 @@ describe('flash traffic: the Hind raid', () => {
     raidPass(r, c, world, 20 * 60);
     expect(r.state).toBe('lost');
   });
+});
+
+describe('HOLD IT: the raid on a bridge we need (PLAN.md 24.5)', () => {
+  // the rugged map: our attack from ALPHA on BERGHEIM crosses by one bridge, [3]
+  const ALPHA = 1, BERGHEIM = 4;
+  let w: World;
+
+  /** Our attack planned over the bridge, a combat with only our side, you 4 km south of the bridge. */
+  function bridgeSetup(rand: number): { c: Combat; h: Heli; r: Raid } {
+    w ??= generateWorld(1986, 'rugged');
+    const war = newWar(w, 0);
+    war.zones[BERGHEIM] = { owner: 'enemy', us: 0, enemy: 4 };
+    war.zones[ALPHA] = { owner: 'us', us: 6, enemy: 0 };
+    war.plan = { enemy: null, ours: { from: ALPHA, to: BERGHEIM } };
+    applyWar(w, war);
+    const c = createCombat(w, 7);
+    c.units = c.units.filter((u) => !u.enemy && !u.troop).map((u, id) => ({ ...u, id }));
+    c.threats = c.threats.slice(0, c.units.length);
+    c.los = c.units.map(() => false);
+    c.stores.sidewinder = 2;
+    c.rand = () => rand;
+    const b = w.bridges![3];
+    const h = createFlyingHeli(b.x, b.z + 4000, 0, 40);
+    h.agl = 40;
+    return { c, h, r: due() };
+  }
+  beforeAll(() => setRegion('europe'));
+
+  it('goes for the bridge our attack needs half the time, the base otherwise', () => {
+    const a = bridgeSetup(0.1);
+    expect(raidBridge(a.c, w, a.h.x, a.h.z)).toBe(3);
+    const n = stepRaid(a.r, a.c, w, a.h, 1, STEP);
+    expect(a.r).toMatchObject({ state: 'on', bridge: 3, base: -1, tx: w.bridges![3].x, tz: w.bridges![3].z });
+    expect(n.radio[0]).toMatch(/^HQ: FLASH\. 2 HINDS INBOUND TO THE BRIDGE NEAR BERGHEIM\. ETA \d+ MINUTES?\. INS SET$/);
+    expect(raidEta(a.r, a.c, w)).toBeGreaterThan(a.r.clock - 10);
+    expect(raidEta(a.r, a.c, w)).toBeLessThan(a.r.clock + 10);
+    expect(raidPlace(a.r)).toBe('the bridge near BERGHEIM');
+
+    const b = bridgeSetup(0.9);
+    stepRaid(b.r, b.c, w, b.h, 1, STEP);
+    expect(b.r.bridge).toBe(-1);
+    expect(b.r.base).toBeGreaterThanOrEqual(0);
+
+    // no attack over it: never the bridge
+    const d = bridgeSetup(0.1);
+    w.war!.plan = { enemy: null, ours: null };
+    expect(raidBridge(d.c, w, d.h.x, d.h.z)).toBe(-1);
+    setBridges(w, undefined);
+  });
+
+  it('rocket runs over it drop its middle span in about 3 minutes; HQ speaks for it', () => {
+    const { c, h, r } = bridgeSetup(0.1);
+    start2(r, c, h);
+    const b = w.bridges![3];
+    const u = c.units[r.ids[0]];
+    u.x = b.x + 800;
+    u.z = b.z;
+    c.units[r.ids[1]].alive = false;
+    let t = 0;
+    const radio: string[] = [];
+    while (r.state === 'on' && t < 3000) {
+      radio.push(...stepRaid(r, c, w, h, 1, 0.5).radio);
+      t += 0.5;
+    }
+    expect(r.state).toBe('lost');
+    // one raider: twice the time
+    expect(t).toBeGreaterThan(1.5 * BRIDGE_HOLD);
+    expect(t).toBeLessThan(2.5 * BRIDGE_HOLD);
+    expect(b.fallen).toHaveLength(1);
+    expect(radio).toContain('HQ: HINDS OVER THE BRIDGE NEAR BERGHEIM');
+    expect(radio).toContain('HQ: THE BRIDGE NEAR BERGHEIM IS TAKING HITS. HURRY');
+    expect(radio).toContain('HQ: HINDS DROPPED THE BRIDGE NEAR BERGHEIM. OUR ATTACK MUST CROSS WITHOUT IT');
+    // no base lost, no Vulcan touched
+    expect(c.units.filter((v) => v.base !== undefined).every((v) => v.alive)).toBe(true);
+    expect(c.friendlyKills).toBe(0);
+    expect(u.air!.mode).toBe('return');
+    expect(baseOut(r, 0)).toBe(false);
+    setBridges(w, undefined);
+  });
+
+  it('beaten: both raiders down and the bridge stands', () => {
+    const { c, h, r } = bridgeSetup(0.1);
+    start2(r, c, h);
+    for (const id of r.ids) killUnit(c, c.units[id]);
+    const n = stepRaid(r, c, w, h, 1, STEP);
+    expect(r.state).toBe('beaten');
+    expect(r.clean).toBe(true);
+    expect(n.radio).toEqual(['HQ: HINDS DOWN. THE BRIDGE NEAR BERGHEIM STANDS. GOOD SHOOTING']);
+    expect(w.bridges![3].fallen ?? []).toEqual([]);
+    setBridges(w, undefined);
+  });
+
+  it('moot if the bridge falls some other way first: they go home', () => {
+    const { c, h, r } = bridgeSetup(0.1);
+    start2(r, c, h);
+    expect(dropSpan(w, 3, 0)).toBe(true);
+    const n = stepRaid(r, c, w, h, 1, STEP);
+    expect(r.state).toBe('moot');
+    expect(n.ins).toBe('restore');
+    for (const id of r.ids) expect(c.units[id].air!.mode).toBe('return');
+    setBridges(w, undefined);
+  });
+
+  it('goes on while you are on the ground, and the bridge falls', () => {
+    const { c, h, r } = bridgeSetup(0.1);
+    start2(r, c, h);
+    raidPass(r, c, w, 60);
+    expect(r.state).toBe('on');
+    raidPass(r, c, w, 20 * 60);
+    expect(r.state).toBe('lost');
+    expect(w.bridges![3].fallen).toHaveLength(1);
+    setBridges(w, undefined);
+  });
+
+  function start2(r: Raid, c: Combat, h: Heli) {
+    stepRaid(r, c, w, h, 1, STEP);
+    expect(r.state).toBe('on');
+    expect(r.bridge).toBe(3);
+  }
 });
