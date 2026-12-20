@@ -14,7 +14,7 @@
 
 import { planGround, type GroundWant } from './troops';
 import { targetable, type UnitGroup } from './units';
-import { CONTEST, edgeZones, flankSides, frontZones, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
+import { acrossCut, bridgeName, CONTEST, cutsOf, edgeZones, flankSides, frontZones, linkCut, RIVER_HALF, supplied, TAKE, zoneAt, type WarMap, type ZoneState } from './war';
 import type { World } from './terrain';
 
 export type OfferKind = 'attack' | 'spoil' | 'deep' | 'strike' | 'flank';
@@ -53,7 +53,8 @@ function ourStake(map: WarMap, to: number): string {
   if (to === layout.hq) return `TAKE {red:${name}} AND THE REGION IS OURS`;
   if (layout.forward.includes(to)) return `TAKE IT BACK AND {blue:${name}} IS OURS AGAIN`;
   const after: ZoneState[] = zones.map((s, i) => (i === to ? { owner: 'us', us: 1, enemy: 0 } : s));
-  const now = supplied(layout, zones, 'enemy'), then = supplied(layout, after, 'enemy');
+  const cuts = cutsOf(layout, map.bridges);
+  const now = supplied(layout, zones, 'enemy', [], cuts), then = supplied(layout, after, 'enemy', [], cuts);
   const cut = layout.zones.filter((c) => c.id !== to && zones[c.id].owner !== 'us' && now[c.id] && !then[c.id]);
   if (cut.length) return `TAKE {red:${name}} AND {green:${shortName(cut[0].name)}} IS CUT OFF`;
   if (z.neighbours.includes(layout.hq)) return `TAKE {red:${name}} AND THEIR HQ IS IN REACH`;
@@ -62,12 +63,22 @@ function ourStake(map: WarMap, to: number): string {
   return `TAKE {red:${name}} AND THE FRONT MOVES NORTH`;
 }
 
-/** What their attack would do if it goes in: a zone or a base lost, or held. */
-function theirStake(map: WarMap, from: number, to: number): string {
+/**
+ * What their attack would do if it goes in: a zone or a base lost, or held. Across a cut river
+ * it goes in at half (PLAN.md 24.3); over a bridge that, dropped, would make it fail, says so.
+ */
+function theirStake(world: World, map: WarMap, from: number, to: number): string {
   const { layout, zones } = map;
   const name = shortName(layout.zones[to].name);
   const s = zones[to];
-  const odds = zones[from].enemy / Math.max(0.5, s.us);
+  const cuts = cutsOf(layout, map.bridges);
+  const full = zones[from].enemy / Math.max(0.5, s.us);
+  const odds = full * (acrossCut(cuts, from, to) ? RIVER_HALF : 1);
+  // a standing bridge it crosses by, the only one left on that river link
+  const link = (layout.rivers ?? []).find((l) => ((l.a === from && l.b === to) || (l.a === to && l.b === from)) && !linkCut(l, map.bridges ?? []));
+  const standing = link?.bridges.filter((i) => map.bridges?.[i]?.state !== 'down') ?? [];
+  if (standing.length === 1 && full >= CONTEST && full * RIVER_HALF < CONTEST) return `IF ${bridgeName(world, layout, standing[0])} FALLS, THEIR ATTACK MUST CROSS WITHOUT IT`;
+  if (odds < CONTEST && full >= CONTEST) return `NO BRIDGE: {blue:${name}} SHOULD HOLD THE RIVER`;
   const base = layout.forward.includes(to);
   const inside = from === to;
   if (odds >= TAKE) {
@@ -103,17 +114,19 @@ export function warOffers(world: World, seed: number, all: UnitGroup[]): Offer[]
     const to = plan.ours.to;
     const name = shortName(layout.zones[to].name);
     const want: GroundWant = { task: 'attack', zone: to };
+    // across a cut river our attack goes in at half (PLAN.md 24.3)
+    const stake = acrossCut(cutsOf(layout, map.bridges), plan.ours.from, to) ? `NO BRIDGE: OUR ATTACK ON {red:${name}} CROSSES AT HALF STRENGTH` : ourStake(map, to);
     const ground = planGround(world, seed, all, want);
     const g = ground ? null : groupIn(map, groups, to, used);
-    if (ground) out.push({ kind: 'attack', zone: to, title: `SUPPORT THE ATTACK ON ${name}`, stake: ourStake(map, to), aim: { group: null, ground: want }, x: ground.x, z: ground.z });
-    else if (g) out.push(strike('attack', g, `CLEAR ${name} FOR OUR ATTACK`, ourStake(map, to)));
+    if (ground) out.push({ kind: 'attack', zone: to, title: `SUPPORT THE ATTACK ON ${name}`, stake, aim: { group: null, ground: want }, x: ground.x, z: ground.z });
+    else if (g) out.push(strike('attack', g, `CLEAR ${name} FOR OUR ATTACK`, stake));
   }
 
   // theirs: the group massing for it
   if (plan?.enemy) {
     const { from, to } = plan.enemy;
     const g = groupIn(map, groups, from, used);
-    if (g) out.push(strike('spoil', g, `BREAK UP THE ${g.label} MASSING AT ${shortName(layout.zones[from].name)}`, theirStake(map, from, to)));
+    if (g) out.push(strike('spoil', g, `BREAK UP THE ${g.label} MASSING AT ${shortName(layout.zones[from].name)}`, theirStake(world, map, from, to)));
   }
 
   const front = new Set(frontZones(map));

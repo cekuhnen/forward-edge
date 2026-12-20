@@ -16,7 +16,7 @@ import { lessons, spendWayIn } from './learn';
 import { REGION } from './region';
 import { HALF, SCALE, terrainHeight, type World, type XZ } from './terrain';
 import { IN_WAIT, CAMPED, boosted, flat, layered, layoutGroup, placeUnits, TEAM_FAR, TEAM_NEAR, zoneCap, type Unit, type UnitGroup, type UnitKind } from './units';
-import { enemySide, frontZones, supplied, zoneAt, type War, type WarMap } from './war';
+import { cutsOf, enemySide, frontZones, supplied, zoneAt, type War, type WarMap } from './war';
 
 export interface StoredUnit {
   kind: UnitKind;
@@ -254,7 +254,8 @@ export function evolveOrbat(world: World, war: War, strength: number, rand: () =
   if (!map || !o) return news;
   const { layout, zones } = map;
   const learnt = lessons(war.habits);
-  const fed = supplied(layout, zones, 'enemy');
+  // not across a cut river (PLAN.md 24.3)
+  const fed = supplied(layout, zones, 'enemy', [], cutsOf(layout, map.bridges));
   const zoneOf = (g: { x: number; z: number }) => zoneAt(layout, g.x, g.z);
   const theirs = (i: number) => zones[i].owner !== 'us';
   const others = (g: StoredGroup) => o.groups.filter((x) => x !== g);

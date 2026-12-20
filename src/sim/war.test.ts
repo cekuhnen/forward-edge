@@ -6,7 +6,7 @@ import { placeUnits, zoneCap } from './units';
 import {
   applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
   supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
-  bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink,
+  bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink, acrossCut, cutsOf, WAVE_EACH,
 } from './war';
 
 let world: World;
@@ -656,5 +656,93 @@ describe('bridges on the war board (PLAN.md 24.1)', () => {
   it('names a bridge by its zone', () => {
     const layout = zoneLayout(rugged);
     for (let i = 0; i < rugged.bridges!.length; i++) expect(bridgeName(rugged, layout, i)).toMatch(/^THE (BRIDGE NEAR [A-Z0-9 ]+|[A-Z ]+ BRIDGE)$/);
+  });
+});
+
+describe('a cut river in the war turn (PLAN.md 24.3)', () => {
+  let rugged: World;
+  beforeAll(() => {
+    setRegion('europe');
+    rugged = generateWorld(1986, 'rugged');
+  });
+  /** This map's zones, as the tests below know them: ALPHA and BERGHEIM over one bridge (3), HOHENFELD reached over bridges 0, 2 and 3 only. */
+  const ALPHA = 1, BERGHEIM = 4, HOHENFELD = 7;
+  const down = (...ids: number[]) => bridgeStates(rugged, null).map((b, i) => (ids.includes(i) ? { state: 'down' as const } : b));
+  /** Every zone ours at `us`, but these. */
+  const board = (us: number, theirs: Record<number, number>): ZoneState[] =>
+    zoneLayout(rugged).zones.map((z) => (z.id in theirs ? { owner: 'enemy', us: 0, enemy: theirs[z.id] } : { owner: 'us', us, enemy: 0 }));
+
+  it('is the map the tests expect', () => {
+    const l = zoneLayout(rugged);
+    expect([l.zones[ALPHA].name, l.zones[BERGHEIM].name, l.zones[HOHENFELD].name]).toEqual(['FORWARD BASE ALPHA', 'BERGHEIM', 'HOHENFELD']);
+    expect(l.rivers!.find((k) => k.a === ALPHA && k.b === BERGHEIM)?.bridges).toEqual([3]);
+  });
+
+  it('closes a border only when its river link is cut, and never inside a zone', () => {
+    const cuts = cutsOf(zoneLayout(rugged), down(3));
+    expect(acrossCut(cuts, ALPHA, BERGHEIM)).toBe(true);
+    expect(acrossCut(cuts, BERGHEIM, ALPHA)).toBe(true);
+    // BERGHEIM to HOHENFELD has bridges 0 and 2 still
+    expect(acrossCut(cuts, BERGHEIM, HOHENFELD)).toBe(false);
+    expect(acrossCut(cuts, ALPHA, ALPHA)).toBe(false);
+    expect(cutsOf(zoneLayout(rugged), undefined).size).toBe(0);
+  });
+
+  it('lets no supply across, for either side', () => {
+    const layout = zoneLayout(rugged);
+    // HOHENFELD theirs, its way north only over bridges: down, it is cut off
+    const zs = board(7, { 4: 6, 6: 6, 8: 6, 11: 6, 12: 6, 16: 6, 17: 6, 9: 6, [HOHENFELD]: 6 });
+    expect(supplied(layout, zs, 'enemy')[HOHENFELD]).toBe(true);
+    expect(supplied(layout, zs, 'enemy', [], cutsOf(layout, down(0, 2, 3)))[HOHENFELD]).toBe(false);
+    // and ours: BERGHEIM ours, reached from home only through ALPHA and HOHENFELD's bridges
+    const ours = board(7, { 6: 6, 12: 6, 17: 6, 9: 6, [HOHENFELD]: 6 });
+    expect(supplied(layout, ours, 'us')[BERGHEIM]).toBe(true);
+    expect(supplied(layout, ours, 'us', [], cutsOf(layout, down(3)))[BERGHEIM]).toBe(false);
+  });
+
+  it('sends an attack across it in at half strength: the zone that would fall holds', () => {
+    const turn = (bridges: ReturnType<typeof down>) => {
+      const war: War = { ...newWar(rugged, 0), zones: board(7, { [BERGHEIM]: 8, 6: 3, 12: 3, 17: 3 }), plan: { enemy: { from: BERGHEIM, to: ALPHA }, ours: null }, bridges };
+      war.zones[ALPHA].us = 5;
+      const s = settleWar(rugged, war, quiet());
+      return { owner: war.zones[ALPHA].owner, s };
+    };
+    expect(turn(down()).owner).toBe('enemy');
+    const cut = turn(down(3));
+    expect(cut.owner).toBe('us');
+    expect(cut.s.river).toEqual([{ name: 'FORWARD BASE ALPHA', side: 'enemy' }]);
+    expect(cut.s.moves.find((m) => m.side === 'enemy' && m.to === ALPHA)).toMatchObject({ result: 'held', river: true });
+    expect(warNews(cut.s).join(' ')).toContain('Their attack across the river at {blue:FORWARD BASE ALPHA} went in at {green:half strength}.');
+  });
+
+  it('makes a side plan its attack elsewhere when the odds across are halved', () => {
+    const layout = zoneLayout(rugged);
+    const zs = board(5, { [BERGHEIM]: 8, 6: 3, 12: 3 });
+    // over the bridge: a forward base wins a tie
+    expect(planWar(layout, zs).enemy).toEqual({ from: BERGHEIM, to: ALPHA });
+    const cut = planWar(layout, zs, undefined, [], cutsOf(layout, down(3))).enemy;
+    expect(cut?.to).not.toBe(ALPHA);
+  });
+
+  it('holds fresh formations meant for zones behind it a turn, then they come up', () => {
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { 4: 6, 6: 6, 8: 6, 11: 6, 12: 6, 16: 6, 17: 6, 9: 6, [HOHENFELD]: 6 }), plan: { enemy: null, ours: null }, bridges: down(0, 2, 3), turn: WAVE_EVERY[1] - 1 };
+    const first = settleWar(rugged, war, quiet({ line: 1 }));
+    expect(first.wave.held).toBe(WAVE_EACH);
+    expect(first.wave.strength).toBe(WAVE_SIZE[1] - WAVE_EACH);
+    expect(war.heldWave).toBe(WAVE_EACH);
+    expect(warNews(first).join(' ')).toContain('held at the river');
+    // next turn, not a wave's: the held ones come up where they can reach
+    war.plan = { enemy: null, ours: null };
+    const next = settleWar(rugged, war, quiet({ line: 1 }));
+    expect(next.wave.strength).toBe(WAVE_EACH);
+    expect(next.wave.held).toBeUndefined();
+    expect(war.heldWave).toBeUndefined();
+  });
+
+  it('names a pocket the river cut off', () => {
+    const war: War = { ...newWar(rugged, 0), zones: board(7, { 4: 6, 6: 6, 8: 6, 11: 6, 12: 6, 16: 6, 17: 6, 9: 6, [HOHENFELD]: 6 }), plan: { enemy: null, ours: null }, bridges: down(0, 2, 3) };
+    const s = settleWar(rugged, war, quiet());
+    expect(s.cut).toContainEqual({ name: 'HOHENFELD', side: 'enemy', river: true });
+    expect(warNews(s).join(' ')).toContain('The river cuts {green:HOHENFELD} off from their rear.');
   });
 });

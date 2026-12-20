@@ -176,14 +176,16 @@ const lerpZones = (a: ZoneState[], b: ZoneState[], t: number): ZoneState[] =>
 /** A move in words. */
 function moveLine(layout: ZoneLayout, m: Move): string {
   const name = shortName(layout.zones[m.to].name);
+  // across a cut river (PLAN.md 24.3): at half strength
+  const river = m.river ? ' ACROSS THE RIVER' : '';
   if (m.side === 'enemy') {
-    if (m.result === 'taken') return `{red:THEY TAKE ${name}}`;
-    if (m.result === 'contested') return `{red:THEY ATTACK ${name}}`;
-    return `{blue:${name} HOLDS}`;
+    if (m.result === 'taken') return `{red:THEY TAKE ${name}}${river}`;
+    if (m.result === 'contested') return `{red:THEY ATTACK ${name}}${river}`;
+    return m.river ? `{blue:${name} HOLDS}: THEY CROSSED AT HALF` : `{blue:${name} HOLDS}`;
   }
-  if (m.result === 'taken') return `{green:WE TAKE ${name}}`;
-  if (m.result === 'contested') return `{blue:WE ATTACK ${name}}`;
-  return `OUR ATTACK ON {blue:${name}} {red:STALLS}`;
+  if (m.result === 'taken') return `{green:WE TAKE ${name}}${river}`;
+  if (m.result === 'contested') return `{blue:WE ATTACK ${name}}${river}`;
+  return `OUR ATTACK ON {blue:${name}} {red:STALLS}${m.river ? ' AT THE RIVER' : ''}`;
 }
 
 export class WarScreen extends Menu {
@@ -246,8 +248,10 @@ export class WarScreen extends Menu {
     // supply: pockets, trucks, both sides rebuild
     const supply: string[] = [];
     for (const p of s.surrendered) supply.push(p.side === 'enemy' ? `{green:${shortName(p.name)} GIVES UP}` : `{red:${shortName(p.name)} GIVES UP}`);
-    for (const c of s.cut) supply.push(c.side === 'enemy' ? `{green:${shortName(c.name)}} IS CUT OFF` : `{red:${shortName(c.name)}} IS CUT OFF`);
+    const by = (c: { river?: boolean }) => (c.river ? ' BY THE RIVER' : '');
+    for (const c of s.cut) supply.push(c.side === 'enemy' ? `{green:${shortName(c.name)}} IS CUT OFF${by(c)}` : `{red:${shortName(c.name)}} IS CUT OFF${by(c)}`);
     if (s.interdicted) supply.push(`{green:${s.interdicted} OF THEIR ZONES} SHORT OF TRUCKS`);
+    if (s.wave.held) supply.push(`{green:FRESH FORMATIONS HELD AT THE RIVER}`);
     if (s.wave.strength) supply.push(`{red:FRESH ENEMY FORMATIONS COME UP}`);
     else if (s.nextWave === 1) supply.push(`{red:MORE OF THEM EXPECTED NEXT TURN}`);
     if (s.thickened.length) supply.push(`{red:MORE AIR DEFENCE AT ${shortName(s.thickened[0])}}`);
