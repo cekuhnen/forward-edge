@@ -69,7 +69,26 @@ export type EnemyFire =
   /** A shell of the battery bursting (artillery.ts); `call`: the ranging shell, said on the radio; `air`: an air burst (19.3). */
   | { k: 'arty'; p: Vec3; call?: boolean; air?: boolean }
   /** A mortar bomb of ours bursting (mortars.ts), sound and all. */
-  | { k: 'mortar'; p: Vec3 };
+  | { k: 'mortar'; p: Vec3 }
+  /** The Hind answered the guest's missile `id` (section 23): it took a flare, here, or the break threw its aim off by `grow` metres more. */
+  | { k: 'aam'; id: number; lure?: Vec3; grow?: number };
+
+/** Guest to host: one of the guest's air-to-air missiles leaving the rail at a Hind, so the Hind can see it coming (section 23). */
+export interface MateLaunch {
+  id: number;
+  target: number;
+  from: Vec3;
+  stinger?: 1;
+}
+
+/** Host: a missile the guest fired at a Hind, as the host knows it: when it heard of it, and the Hind's answer so far. */
+export interface MateAam extends MateLaunch {
+  at: number;
+  judged?: boolean;
+  reactAt?: number;
+  /** It took a flare: nothing more to answer. */
+  gone?: boolean;
+}
 
 /** A hit by the guest's weapons on a unit: unit id, weapon, share of a full hit. */
 /**
@@ -86,6 +105,11 @@ export interface Coop {
   fire: EnemyFire[];
   /** Guest: hits to send to the host. */
   hits: MateHit[];
+  /** Guest: our air-to-air launches to send to the host, and the last number given one. */
+  launches: MateLaunch[];
+  launchNo: number;
+  /** Host: the guest's air-to-air missiles in flight. */
+  aams: MateAam[];
   /** Host: units that died this step, to send to the guest. */
   deaths: number[];
   /** What the other computer is showing: its pilot's weapons and the enemy fire at them. */
@@ -120,7 +144,7 @@ export function emptyGhosts(): Ghosts {
 }
 
 export function createCoop(role: 'host' | 'guest'): Coop {
-  return { role, mates: [], fire: [], hits: [], deaths: [], ghosts: emptyGhosts(), heard: [], guns: new Map(), gunShotAt: new Map() };
+  return { role, mates: [], fire: [], hits: [], launches: [], launchNo: 0, aams: [], deaths: [], ghosts: emptyGhosts(), heard: [], guns: new Map(), gunShotAt: new Map() };
 }
 
 export function newMate(name: string, units: number): Mate {

@@ -4,6 +4,8 @@ import { createCoop } from '../sim/coop';
 import { createThreatStates } from '../sim/enemy';
 import { createFlyingHeli, type Heli } from '../sim/flight';
 import { generateWorld, type World } from '../sim/terrain';
+import { spot } from '../sim/spotting';
+import { len } from '../sim/vec';
 import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
 import { CoopFlight, type FlightMsg } from './coopFlight';
 import { memoryPair } from './transport';
@@ -204,6 +206,35 @@ describe('co-op flight', () => {
     expect(s.host.c.threats[0].mark ?? 0).toBe(0);
     expect(flashed).toBe(true);
     expect(heard).toBe(true);
+  });
+
+  it("the host's Hind sees the guest's Sidewinder coming: it flares and breaks, and the guest's missile hears of it", () => {
+    // a Hind 2 km north of the guest, nose on it; the host far off
+    const s = pair([['hind', 0, -2000]], [0, 40, 9000], [0, 40, 0]);
+    for (const side of [s.host, s.guest]) {
+      const u = side.c.units[0];
+      u.y = 15;
+      u.heading = Math.PI;
+      u.air = { vx: 0, vy: 0, vz: 0, mode: 'attack', modeTime: 0, gunCool: 99, aam: 0, falling: false };
+    }
+    // a crew that sees every launch
+    s.host.c.skill = { ...s.host.c.skill, track: 0.01 };
+    run(s, 0.2);
+    const g = s.guest;
+    spot(g.c, 0);
+    stepCombat(g.c, g.h, g.world, { ...idle(), select: 'sidewinder' }, DT);
+    stepCombat(g.c, g.h, g.world, { ...idle(), lockUnit: 0 }, DT);
+    stepCombat(g.c, g.h, g.world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    const m = g.c.missiles.find((k) => k.kind === 'sidewinder')!;
+    expect(m.net).toBe(1);
+    const before = len(m.aimOff!);
+    run(s, 2.5);
+    const hind = s.host.c.units[0];
+    expect(s.host.c.coop!.aams.length).toBe(1);
+    expect(hind.air!.flares).toBe(1);
+    expect(hind.air!.breakUntil).toBeGreaterThan(s.host.c.time);
+    // on the guest's computer its missile took the flare, or the break threw it further off
+    expect(!!m.lure || len(m.aimOff!) > before).toBe(true);
   });
 
   it('when the host leaves, the guest fights on alone', () => {

@@ -145,6 +145,8 @@ export interface Missile {
   /** Air-to-air: the target has rolled whether it saw the launch, and if it did, when it reacts (enemy.ts). */
   judged?: boolean;
   reactAt?: number;
+  /** Co-op guest: its number, sent to the host with the launch, so the Hind's answer comes back to it. */
+  net?: number;
 }
 
 /** `shell`: an artillery shell's fireball on the ground; `pall`: the dust and smoke it leaves hanging. */
@@ -1250,9 +1252,13 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       if (q < WEAK_TONE) note(c, 'WEAK TONE');
       const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
       const miss = Math.abs(gauss(c.rand)) * (SCATTER_BASE + SCATTER_POOR * (1 - q));
+      // a co-op guest's Hind is the host's: tell it, so it can see this coming (section 23)
+      const co = c.coop;
+      const net = co?.role === 'guest' ? ++co.launchNo : undefined;
+      if (co && net !== undefined) co.launches.push({ id: net, target: t.id, from: [...eye] as Vec3, ...(stinger ? { stinger: 1 as const } : {}) });
       c.missiles.push({
         kind: 'sidewinder', target: t.id, p, v: add([h.vx, h.vy, h.vz], nose.fwd, 120), life: stinger ? STINGER_LIFE : SIDEWINDER_LIFE, travelled: 0, trail: 0,
-        aimOff: [off[0] * miss, off[1] * miss, off[2] * miss], ...(stinger ? { stinger } : {}), from: [...eye] as Vec3,
+        aimOff: [off[0] * miss, off[1] * miss, off[2] * miss], ...(stinger ? { stinger } : {}), from: [...eye] as Vec3, ...(net !== undefined ? { net } : {}),
       });
       c.events.push({ sound: 'sidewinder', p: eye });
       return;

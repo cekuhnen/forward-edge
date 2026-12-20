@@ -444,6 +444,9 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
     case 'mortar':
       mortarBurst(c, h, e.p);
       break;
+    case 'aam':
+      aamAnswer(c, e.id, e.lure, e.grow);
+      break;
   }
 }
 
@@ -1019,41 +1022,71 @@ export function launchSeen(u: Unit, from: Vec3, seenYou: boolean, busy: boolean,
   return Math.min(0.95, p / skill.track);
 }
 
-/** Our air-to-air missiles at this Hind: it may see them coming, and if it does it flares and breaks. */
-function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, seenYou: boolean, busy: boolean) {
-  let react: Missile | null = null;
-  for (const m of c.missiles) {
-    if (m.kind !== 'sidewinder' || m.target !== u.id || m.lure) continue;
+/** A Hind sends the guest's missiles back to its computer for this long after hearing of them, seconds. */
+const AAM_NEWS = 12;
+
+/** One of our missiles flying at a Hind on this computer is thrown off by `more` metres more. */
+function widenMiss(c: Combat, m: Missile, more: number) {
+  const o = m.aimOff ?? [0, 0, 0];
+  const n = len(o) > 0.01 ? norm(o) : norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
+  const r = len(o) + more;
+  m.aimOff = [n[0] * r, n[1] * r, n[2] * r];
+}
+
+/** Co-op guest: the host's Hind answered one of our missiles (enemy.ts defend on the host). */
+function aamAnswer(c: Combat, id: number, lure?: Vec3, grow?: number) {
+  const m = c.missiles.find((k) => k.net === id && !k.lure);
+  if (!m) return;
+  if (lure) m.lure = [lure[0], lure[1], lure[2]];
+  else if (grow) widenMiss(c, m, grow);
+}
+
+/**
+ * Air-to-air missiles at this Hind, ours and on a co-op host the other player's: it may see them
+ * coming, and if it does it flares and breaks. `you` and `mate`: whether it has seen that
+ * helicopter, and whether it is busy with other prey.
+ */
+function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
+  const co = c.coop?.role === 'host' ? c.coop : null;
+  if (co) co.aams = co.aams.filter((k) => c.time - k.at < AAM_NEWS);
+  const ours = c.missiles.filter((m) => m.kind === 'sidewinder' && m.target === u.id && !m.lure);
+  const theirs = co ? co.aams.filter((k) => k.target === u.id && !k.gone) : [];
+  // the line the first missile it reacts to comes in on
+  let line: Vec3 | null = null;
+  const judge = (m: { judged?: boolean; reactAt?: number }, from: Vec3, who: { seen: boolean; busy: boolean }) => {
     if (!m.judged) {
       m.judged = true;
-      if (c.rand() < launchSeen(u, m.from ?? m.p, seenYou, busy, c.skill)) m.reactAt = c.time + LAUNCH_REACT * (1 + c.rand()) * c.skill.reload;
+      if (c.rand() < launchSeen(u, from, who.seen, who.busy, c.skill)) m.reactAt = c.time + LAUNCH_REACT * (1 + c.rand()) * c.skill.reload;
     }
-    if (m.reactAt !== undefined && c.time >= m.reactAt) react = m;
-  }
-  if (!react) return;
+    return m.reactAt !== undefined && c.time >= m.reactAt;
+  };
+  for (const m of ours) if (judge(m, m.from ?? m.p, you)) line ??= m.p;
+  for (const k of theirs) if (judge(k, k.from, mate)) line ??= k.from;
+  if (!line) return;
   // one salvo and one break answer every missile on it now
-  const ours = c.missiles.filter((m) => m.kind === 'sidewinder' && m.target === u.id && !m.lure);
   for (const m of ours) m.reactAt = undefined;
+  for (const k of theirs) k.reactAt = undefined;
   const flares = a.flares ?? HIND_FLARES;
   if (flares > 0) {
     a.flares = flares - 1;
     for (let k = 0; k < 3; k++) c.blasts.push({ kind: 'flare', p: [u.x + (c.rand() - 0.5) * 8, u.y - k * 3, u.z + (c.rand() - 0.5) * 8], age: 0, life: 2.2 });
     c.events.push({ sound: 'decoy', p: [u.x, u.y, u.z] });
-    for (const m of ours) if (c.rand() < (m.stinger ? AAM_DECOY.stinger : AAM_DECOY.sidewinder)) m.lure = [u.x, u.y - 3, u.z];
+    const lure: Vec3 = [u.x, u.y - 3, u.z];
+    for (const m of ours) if (c.rand() < (m.stinger ? AAM_DECOY.stinger : AAM_DECOY.sidewinder)) m.lure = [...lure] as Vec3;
+    for (const k of theirs) {
+      if (c.rand() >= (k.stinger ? AAM_DECOY.stinger : AAM_DECOY.sidewinder)) continue;
+      k.gone = true;
+      co!.fire.push({ k: 'aam', id: k.id, lure });
+    }
   }
   // break across the line the missile comes in on, the way nearer its heading
-  const line = Math.atan2(u.x - react.p[0], -(u.z - react.p[2]));
+  const across = Math.atan2(u.x - line[0], -(u.z - line[2]));
   const turn = (h: number) => Math.abs(Math.atan2(Math.sin(h - u.heading), Math.cos(h - u.heading)));
-  const l = line - Math.PI / 2, r = line + Math.PI / 2;
+  const l = across - Math.PI / 2, r = across + Math.PI / 2;
   a.breakHeading = turn(l) < turn(r) ? l : r;
   a.breakUntil = c.time + HIND_BREAK;
-  for (const m of ours) {
-    if (m.lure) continue;
-    const o = m.aimOff ?? [0, 0, 0];
-    const n = len(o) > 0.01 ? norm(o) : norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
-    const more = len(o) + Math.abs(gauss(c.rand)) * BREAK_MISS;
-    m.aimOff = [n[0] * more, n[1] * more, n[2] * more];
-  }
+  for (const m of ours) if (!m.lure) widenMiss(c, m, Math.abs(gauss(c.rand)) * BREAK_MISS);
+  for (const k of theirs) if (!k.gone) co!.fire.push({ k: 'aam', id: k.id, grow: Math.round(Math.abs(gauss(c.rand)) * BREAK_MISS * 100) / 100 });
 }
 
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
@@ -1132,10 +1165,12 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   }
   // and the other player in co-op, the same way as you
   let onMate: Mark | null = null;
+  let mateSeen = false;
   for (const m of marks) {
     if (!m.out) continue;
     const md = len(sub(m.hc, pos));
     const sees = m.alive && m.los[u.id] && md < Math.min(HIND_SIGHT, m.range * HIND_EYES) * searchEyes(u, m.h.x, m.h.z, SEARCH_RANGE) && !(m.h.agl < CLUTTER_AGL && md > CLUTTER_RANGE);
+    if (sees) mateSeen = true;
     if (sees && (!(st.seen || onScout || onWing) || md * pull(m.h) < (onScout || onWing ? preyDist : preyScore))) {
       prey = m.hc;
       preyV = m.hv;
@@ -1175,7 +1210,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     onTroop = true;
   }
   const other = onScout || onWing || onMate !== null || onTeam || onTroop;
-  defend(c, u, a, st.seen, other);
+  // its prey is the other player, or someone else
+  defend(c, u, a, { seen: st.seen, busy: other }, { seen: mateSeen, busy: onMate === null && (st.seen || other) });
   const breaking = a.breakUntil !== undefined && c.time < a.breakUntil;
   // its prey on the ground is gone, or it is spent or hurt, and nothing else is in sight: home
   const groundDone = !!a.onGround && !(st.seen || other) && (a.mode === 'attack' || a.mode === 'extend');

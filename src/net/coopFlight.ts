@@ -11,7 +11,7 @@
 // against each other in memory.
 
 import { damage, killUnit, pinUnit, wearSights, type Blast, type BlastKind, type Combat, type CombatEvent, type CombatSound, type Missile } from '../sim/combat';
-import { newMate, type EnemyFire, type Mate, type MateHit } from '../sim/coop';
+import { newMate, type EnemyFire, type Mate, type MateHit, type MateLaunch } from '../sim/coop';
 import { enemyFire } from '../sim/enemy';
 import type { Heli } from '../sim/flight';
 import { SYS } from '../sim/damage';
@@ -46,7 +46,7 @@ export type Gone = 'landed' | 'down' | 'left';
 export type FlightMsg =
   | { t: 'heli'; s: number[]; jam: number; chaff: number; fired: number; aft: number; kiowa?: 1; laser?: number }
   | { t: 'units'; u: number[]; see: number[]; smoke: number[]; gun?: number[]; shot?: number[] }
-  | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[] }
+  | { t: 'shots'; fire?: EnemyFire[]; hits?: MateHit[]; deaths?: number[]; launches?: MateLaunch[] }
   | { t: 'gone'; why: Gone; seed: number }
   /** One pause for both: either player pauses the flight, and either continues it. */
   | { t: 'pause'; on: boolean }
@@ -129,6 +129,8 @@ export class CoopFlight {
           if (!ground) this.killCall(u);
         }
       } else {
+        // the guest's missiles at a Hind: it may see them coming (enemy.ts defend)
+        for (const l of m.launches ?? []) co.aams.push({ ...l, at: this.c.time });
         for (const [id, kind, f, effect] of m.hits ?? []) {
           const u = this.c.units[id];
           if (!u?.alive) continue;
@@ -268,8 +270,9 @@ export class CoopFlight {
     const shots: Extract<FlightMsg, { t: 'shots' }> = { t: 'shots' };
     if (co.fire.length) shots.fire = co.fire.splice(0);
     if (co.hits.length) shots.hits = co.hits.splice(0);
+    if (co.launches.length) shots.launches = co.launches.splice(0);
     if (co.deaths.length) shots.deaths = co.deaths.splice(0);
-    if (shots.fire || shots.hits || shots.deaths) this.send(shots);
+    if (shots.fire || shots.hits || shots.deaths || shots.launches) this.send(shots);
   }
 
   /** Your flight is over: tell the other side, which fights on alone. */
