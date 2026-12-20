@@ -5,7 +5,7 @@ import { createThreatStates, decoyMissiles, FLAK_PUFF_LIFE, SKILL, heliCentre, s
 import { createWingman } from './wingman';
 import { createFlyingHeli, type Heli } from './flight';
 import { rng } from './math';
-import { generateWorld, type World } from './terrain';
+import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 
 const DT = 1 / 60;
@@ -327,6 +327,26 @@ describe('enemy line', () => {
 });
 
 describe('Hinds', () => {
+  it('climb over a steep hill on their way home, never through it', () => {
+    const { c, h, world } = setup([['hind', 0, 0]], 60);
+    // a 300 m ridge with steep sides square across its way
+    const hill = makeHill(0, -2500, 300, 350, 4, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -8; iz <= 1; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    expect(terrainHeight(world, 0, -2500)).toBeGreaterThan(250);
+    const hind = c.units[0];
+    Object.assign(hind.air!, { mode: 'return', homeX: 0, homeZ: -5000 });
+    h.x = 30000; // far out of its sight
+    c.los = [false];
+    let lowest = Infinity;
+    for (let i = 0; i < 60 * 120; i++) {
+      stepEnemies(c, h, world, DT, false);
+      lowest = Math.min(lowest, hind.y - terrainHeight(world, hind.x, hind.z));
+    }
+    expect(hind.z).toBeLessThan(-4500); // over it and home
+    expect(lowest).toBeGreaterThan(5);
+  });
+
   it('wait until they see you, then attack and close in', () => {
     const { c, h, world } = setup([['hind', 0, -4000]], 60);
     const hind = c.units[0];

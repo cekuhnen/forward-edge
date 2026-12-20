@@ -186,6 +186,16 @@ const MISSILE_FUSE = 10;
 const MISSILE_LIFE = 16;
 const HIND_SPEED = 72;
 const HIND_TURN = 0.3;
+/**
+ * Over the hills: it climbs at most this fast, looks this far along its way every this many
+ * metres, slows to no less than this for a slope it can't climb at speed, and never comes lower
+ * than HIND_FLOOR over the ground whatever happens.
+ */
+const HIND_CLIMB = 20;
+const HIND_LOOK = 400;
+const HIND_LOOK_STEP = 40;
+const HIND_SLOW = 8;
+const HIND_FLOOR = 3;
 const HIND_SIGHT = 5000;
 /** Hinds see farther than ground crews (they are up high), but by the same rules. */
 const HIND_EYES = 1.8;
@@ -1089,6 +1099,23 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
   for (const k of theirs) if (!k.gone) co!.fire.push({ k: 'aam', id: k.id, grow: Math.round(Math.abs(gauss(c.rand)) * BREAK_MISS * 100) / 100 });
 }
 
+/**
+ * The height a Hind wants, `agl` over the highest ground within `reach` along its heading, and
+ * the speed that still lets it climb over each rise in time: slower toward a steep hill.
+ */
+function hindPath(world: World, u: Unit, speed: number, agl: number, reach: number): { wantY: number; speed: number } {
+  const sx = Math.sin(u.heading), sz = -Math.cos(u.heading);
+  let top = terrainHeight(world, u.x, u.z);
+  let v = speed;
+  for (let d = HIND_LOOK_STEP; d <= reach; d += HIND_LOOK_STEP) {
+    const g = terrainHeight(world, u.x + sx * d, u.z + sz * d);
+    top = Math.max(top, g);
+    const rise = g + agl - u.y;
+    if (rise > 0) v = Math.min(v, Math.max(HIND_SLOW, (d * HIND_CLIMB) / rise));
+  }
+  return { wantY: top + agl, speed: Math.min(speed, v) };
+}
+
 function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
   const a = u.air!;
   // rockets already on their way land, whatever becomes of the Hind; its guided missile needs it
@@ -1266,16 +1293,14 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
     let diff = a.breakHeading! - u.heading;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     u.heading += clamp(diff, -HIND_BREAK_TURN * dt, HIND_BREAK_TURN * dt);
-    const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 200, u.z - Math.cos(u.heading) * 200);
-    wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + HIND_BREAK_AGL;
+    ({ wantY, speed } = hindPath(world, u, speed, HIND_BREAK_AGL, HIND_LOOK / 2));
   } else if (a.mode === 'search' && sortie) {
     if (sortie.fly) {
       speed = HIND_SPEED;
       let diff = sortie.heading - u.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
-      const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
-      wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
+      ({ wantY, speed } = hindPath(world, u, speed, 25, HIND_LOOK));
     }
   } else if (a.mode === 'raid' && (a.raidHold ?? 0) > 0) {
     // a raider waiting on the ground to lift off on time
@@ -1289,16 +1314,21 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
     }
-    const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
-    wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + (u.crippled ? CRIPPLED_AGL : 25);
+    ({ wantY, speed } = hindPath(world, u, speed, u.crippled ? CRIPPLED_AGL : 25, HIND_LOOK));
     if (a.mode === 'attack') wantY = Math.max(wantY, prey[1] + 5);
   }
   a.vx = Math.sin(u.heading) * speed;
   a.vz = -Math.cos(u.heading) * speed;
-  a.vy = clamp((wantY - u.y) * 0.8, -8, 10);
+  a.vy = clamp((wantY - u.y) * 0.8, -8, HIND_CLIMB);
   u.x += a.vx * dt;
   u.y += a.vy * dt;
   u.z += a.vz * dt;
+  // whatever it was doing, it is never in the hill
+  const floor = terrainHeight(world, u.x, u.z) + HIND_FLOOR;
+  if (u.y < floor) {
+    u.y = floor;
+    a.vy = Math.max(a.vy, 0);
+  }
 
   // mostly fires forward: guns when the nose is on you
   const fwd: Vec3 = [Math.sin(u.heading), 0, -Math.cos(u.heading)];
