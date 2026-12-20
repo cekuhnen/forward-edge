@@ -24,12 +24,17 @@ export interface Heightfield {
   low: Float32Array;
   /** How far each vertex stands above the lowland: 0 on open country, large on mountains. */
   rise: Float32Array;
-  /** Woodland, one byte per cell (n x n, row by row along x): 1 where trees stand. */
-  forest?: Uint8Array;
 }
 
-/** Cell size of the grid. Big enough that the facets read as facets. */
-export const RUGGED_CELL = 100;
+/**
+ * Cell size of the grid. Fine enough that slopes read as smooth ground drawn with smooth
+ * shading; every second vertex falls where the old 100 m grid had one.
+ */
+export const RUGGED_CELL = 50;
+/** Cell size of the woods (WoodGrid), on either terrain. */
+export const WOOD_CELL = 100;
+/** Cell size roads are routed on: coarse enough that a route keeps to the broad lie of the land. */
+const ROUTE_CELL = 100;
 /** The lowland's swell, in metres: long low hills and dips between the ranges. */
 const SWELL = 75;
 
@@ -42,7 +47,7 @@ export interface Clearance {
 
 // ------------------------------------------------------------------------- noise
 
-function valueNoise(seed: number) {
+export function valueNoise(seed: number) {
   const r = rng(seed);
   const perm = new Uint16Array(512);
   const vals = new Float32Array(256);
@@ -66,7 +71,7 @@ function valueNoise(seed: number) {
   };
 }
 
-function fbm(n: (x: number, z: number) => number, x: number, z: number, oct: number): number {
+export function fbm(n: (x: number, z: number) => number, x: number, z: number, oct: number): number {
   let sum = 0, amp = 1, norm = 0, f = 1;
   for (let o = 0; o < oct; o++) {
     // turn each octave a little so the grid of the noise does not show
@@ -106,24 +111,40 @@ function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz:
   return Math.hypot(px - ax - dx * t, pz - az - dz * t);
 }
 
-/** 0 where the ground must stay flat, rising to 1 where mountains may stand. */
-function clearanceMask(c: Clearance, x: number, z: number): number {
-  let m = 1;
+/**
+ * 0 where the ground must stay flat, rising to 1 where mountains may stand, at the points
+ * (x0 + i * step, z0 + j * step) for i and j from 0 to count - 1, row by row along x. Each spot
+ * and each strip's segment marks only the points within its reach.
+ */
+function clearanceField(c: Clearance, x0: number, z0: number, step: number, count: number): Float32Array {
+  const m = new Float32Array(count * count).fill(1);
+  const span = (lo: number, hi: number, o: number): [number, number] => [Math.max(0, Math.ceil((lo - o) / step)), Math.min(count - 1, Math.floor((hi - o) / step))];
   for (const s of c.spots) {
-    const d = Math.hypot(x - s.x, z - s.z);
-    if (d < s.flat + s.ramp) m = Math.min(m, smoothstep(s.flat, s.flat + s.ramp, d));
-    if (m === 0) return 0;
+    const r = s.flat + s.ramp;
+    const [i1, i2] = span(s.x - r, s.x + r, x0), [j1, j2] = span(s.z - r, s.z + r, z0);
+    for (let j = j1; j <= j2; j++) {
+      for (let i = i1; i <= i2; i++) {
+        const d = Math.hypot(x0 + i * step - s.x, z0 + j * step - s.z);
+        const k = j * count + i;
+        if (d < r) m[k] = Math.min(m[k], smoothstep(s.flat, r, d));
+      }
+    }
   }
   for (const s of c.strips) {
     const reach = s.flat + s.ramp;
     const p = s.pts;
-    for (let i = 0; i < p.length - 1; i++) {
-      const [ax, az] = p[i], [bx, bz] = p[i + 1];
-      // quick reject on the segment's box
-      if (x < Math.min(ax, bx) - reach || x > Math.max(ax, bx) + reach || z < Math.min(az, bz) - reach || z > Math.max(az, bz) + reach) continue;
-      const d = segDist(x, z, ax, az, bx, bz);
-      if (d < reach) m = Math.min(m, smoothstep(s.flat, reach, d));
-      if (m === 0) return 0;
+    for (let q = 0; q < p.length - 1; q++) {
+      const [ax, az] = p[q], [bx, bz] = p[q + 1];
+      const [i1, i2] = span(Math.min(ax, bx) - reach, Math.max(ax, bx) + reach, x0);
+      const [j1, j2] = span(Math.min(az, bz) - reach, Math.max(az, bz) + reach, z0);
+      for (let j = j1; j <= j2; j++) {
+        for (let i = i1; i <= i2; i++) {
+          const k = j * count + i;
+          if (m[k] === 0) continue;
+          const d = segDist(x0 + i * step, z0 + j * step, ax, az, bx, bz);
+          if (d < reach) m[k] = Math.min(m[k], smoothstep(s.flat, reach, d));
+        }
+      }
     }
   }
   return m;
@@ -149,7 +170,9 @@ export function buildRugged(seed: number, size: number, margin: number, clear: C
   const fine = valueNoise(seed * 19 + 11);
   const swell = valueNoise(seed * 23 + 2);
   const mesa = valueNoise(seed * 29 + 8);
+  const grain = valueNoise(seed * 31 + 3);
   const edge = n * cell / 2;
+  const clearance = clearanceField(clear, x0, z0, cell, n + 1);
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
       const x = x0 + i * cell, z = z0 + j * cell;
@@ -157,9 +180,9 @@ export function buildRugged(seed: number, size: number, margin: number, clear: C
       const out = Math.max(Math.abs(x), Math.abs(z));
       const keep = 1 - smoothstep(edge - margin * 0.6, edge - cell, out);
       // near rivers and bases the ground falls away into broad troughs
-      const clearM = clearanceMask(clear, x, z);
+      const clearM = clearance[j * (n + 1) + i];
       // rolling lowland: long swells with a little ripple on them
-      const l = keep * (0.15 + 0.85 * clearM) * (Math.max(0, SWELL * (fbm(swell, x / 2600, z / 2600, 3) - 0.3)) + 6 * fbm(swell, x / 700 + 40, z / 700, 2));
+      const l = keep * (0.15 + 0.85 * clearM) * (Math.max(0, SWELL * (fbm(swell, x / 2600, z / 2600, 3) - 0.3)) + 6 * fbm(swell, x / 700 + 40, z / 700, 2) + 2.2 * fbm(grain, x / 230, z / 230, 2));
       low[j * (n + 1) + i] = l;
       // where the ranges are: broad blobs a few kilometres across
       const c = fbm(big, x / 4200, z / 4200, 3);
@@ -177,6 +200,9 @@ export function buildRugged(seed: number, size: number, margin: number, clear: C
           const t = v / step, f = Math.floor(t);
           v += m * (step * (f + smoothstep(0.3, 0.7, t - f)) - v);
         }
+        // broken, rocky ground on the slopes: gullies and knolls a couple of hundred metres
+        // across, deeper the higher up
+        v += Math.min(v, relief.peak * 0.35) * (0.3 * (ridged(grain, x / 900 + 70, z / 900 - 30, 3) - 0.35) + 0.1 * (fbm(grain, x / 160, z / 160, 2) - 0.5));
         // keep rivers and bases on the valley floor
         v *= clearM * keep;
         // the lowest slivers would only be a few metres high: drop them so valley floors stay clean
@@ -301,27 +327,44 @@ export interface ForestCover {
 }
 export const TEMPERATE_WOODS: ForestCover = { cover: 0.64, slope: 0.5, rise: 220 };
 
-export function buildForest(f: Heightfield, seed: number, clear: Clearance, woods: ForestCover = TEMPERATE_WOODS): Uint8Array {
-  const out = new Uint8Array(f.n * f.n);
+/** An empty wood grid over the same ground as the height grid, in WOOD_CELL cells. */
+export function woodGridOver(f: Heightfield): Required<WoodGrid> {
+  const n = Math.round((f.n * f.cell) / WOOD_CELL);
+  return { x0: f.x0, z0: f.z0, cell: WOOD_CELL, n, forest: new Uint8Array(n * n) };
+}
+
+export function buildForest(f: Heightfield, seed: number, clear: Clearance, woods: ForestCover = TEMPERATE_WOODS): WoodGrid {
+  const g = woodGridOver(f);
+  const out = g.forest;
   const wood = valueNoise(seed * 37 + 4);
-  for (let j = 0; j < f.n; j++) {
-    for (let i = 0; i < f.n; i++) {
-      const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
+  const clearance = clearanceField(clear, g.x0 + g.cell / 2, g.z0 + g.cell / 2, g.cell, g.n);
+  for (let j = 0; j < g.n; j++) {
+    for (let i = 0; i < g.n; i++) {
+      const x = g.x0 + (i + 0.5) * g.cell, z = g.z0 + (j + 0.5) * g.cell;
       const r = fieldValue(f, f.rise, x, z);
       if (r > woods.rise) continue;
       const s = sampleField(f, x, z);
       if (Math.hypot(s.gx, s.gz) > woods.slope) continue;
       // thinner up the slopes
       if (fbm(wood, x / 1300, z / 1300, 3) < woods.cover + r / 1500) continue;
-      if (clearanceMask(clear, x, z) < 1) continue;
-      out[j * f.n + i] = 1;
+      if (clearance[j * g.n + i] < 1) continue;
+      out[j * g.n + i] = 1;
     }
   }
-  return out;
+  return g;
 }
 
-/** Woodland as square cells: the height grid on RUGGED, a grid of its own on CLASSIC. */
-export type WoodGrid = Pick<Heightfield, 'x0' | 'z0' | 'cell' | 'n' | 'forest'>;
+/** Woodland as square cells of WOOD_CELL, on either terrain. */
+export interface WoodGrid {
+  /** World x and z of the grid's corner. */
+  x0: number;
+  z0: number;
+  cell: number;
+  /** Cells per side. */
+  n: number;
+  /** One byte per cell (n x n, row by row along x): 1 where trees stand. */
+  forest?: Uint8Array;
+}
 
 /**
  * CLASSIC woods (jungle and highland regions only): the same kind of noise as on RUGGED, laid on
@@ -329,7 +372,7 @@ export type WoodGrid = Pick<Heightfield, 'x0' | 'z0' | 'cell' | 'n' | 'forest'>;
  * rivers, roads and bases).
  */
 export function buildClassicWoods(seed: number, size: number, cover: number, open: (x: number, z: number) => boolean): WoodGrid {
-  const cell = RUGGED_CELL;
+  const cell = WOOD_CELL;
   const n = Math.ceil(size / cell);
   const x0 = -(n * cell) / 2, z0 = x0;
   const forest = new Uint8Array(n * n);
@@ -359,7 +402,8 @@ export function inForest(f: WoodGrid, x: number, z: number): boolean {
  * dear, mountains dearer, so the route runs along valleys and crosses ranges at their passes.
  * Returns a smoothed polyline with the exact end points.
  */
-export function routeRoad(f: Heightfield, from: [number, number], to: [number, number]): [number, number][] {
+export function routeRoad(fine: Heightfield, from: [number, number], to: [number, number]): [number, number][] {
+  const f = coarsen(fine, Math.max(1, Math.round(ROUTE_CELL / fine.cell)));
   const row = f.n + 1;
   const idx = ([x, z]: [number, number]) => {
     const i = clamp(Math.round((x - f.x0) / f.cell), 0, f.n), j = clamp(Math.round((z - f.z0) / f.cell), 0, f.n);
@@ -457,6 +501,22 @@ export function routeRoad(f: Heightfield, from: [number, number], to: [number, n
   }
   thin.push(pts[pts.length - 1]);
   return thin;
+}
+
+/** Every `step`th vertex of the grid, as a grid of its own (the same one when step is 1). */
+function coarsen(f: Heightfield, step: number): Heightfield {
+  if (step === 1) return f;
+  const n = Math.floor(f.n / step), row = n + 1, fine = f.n + 1;
+  const h = new Float32Array(row * row), low = new Float32Array(row * row), rise = new Float32Array(row * row);
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const k = j * step * fine + i * step;
+      h[j * row + i] = f.h[k];
+      low[j * row + i] = f.low[k];
+      rise[j * row + i] = f.rise[k];
+    }
+  }
+  return { x0: f.x0, z0: f.z0, cell: f.cell * step, n, h, low, rise };
 }
 
 // ------------------------------------------------------------------------- lookup

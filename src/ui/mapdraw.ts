@@ -74,18 +74,20 @@ function reliefRuns(world: World): ReliefRun[] {
   const f = world.heights!;
   const runs: ReliefRun[] = [];
   const row = f.n + 1;
-  for (let j = 0; j < f.n; j++) {
+  // the map in cells of about 100 m, whatever the grid's own: enough for a map, and few runs to draw
+  const s = Math.max(1, Math.round(100 / f.cell)), n = Math.floor(f.n / s), cell = f.cell * s;
+  for (let j = 0; j < n; j++) {
     let start = -1, band = -1;
-    for (let i = 0; i <= f.n; i++) {
+    for (let i = 0; i <= n; i++) {
       let b = -1;
-      if (i < f.n) {
-        const k = j * row + i;
+      if (i < n) {
+        const k = j * s * row + i * s, d = s * row;
         // height above the lowland, so the gentle swells of open country stay green
-        const mean = (f.rise[k] + f.rise[k + 1] + f.rise[k + row] + f.rise[k + row + 1]) / 4;
+        const mean = (f.rise[k] + f.rise[k + s] + f.rise[k + d] + f.rise[k + d + s]) / 4;
         b = mean < 15 ? -1 : Math.min(RELIEF_COLS.length - 1, Math.floor(mean / RELIEF_STEP));
       }
       if (b !== band) {
-        if (band >= 0) runs.push({ x: f.x0 + start * f.cell, z: f.z0 + j * f.cell, w: (i - start) * f.cell, l: f.cell, band });
+        if (band >= 0) runs.push({ x: f.x0 + start * cell, z: f.z0 + j * cell, w: (i - start) * cell, l: cell, band });
         start = i;
         band = b;
       }

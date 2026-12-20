@@ -14,19 +14,22 @@ const f = world.heights!;
 
 /** The centre of some wooded cell. */
 function aWood(): [number, number] {
-  const k = f.forest!.indexOf(1);
-  return [f.x0 + ((k % f.n) + 0.5) * f.cell, f.z0 + (Math.floor(k / f.n) + 0.5) * f.cell];
+  const w = world.woods!;
+  const k = w.forest!.indexOf(1);
+  return [w.x0 + ((k % w.n) + 0.5) * w.cell, w.z0 + (Math.floor(k / w.n) + 0.5) * w.cell];
 }
 
-/** The highest grid point in the sector, and a spot 3 km away on open country. */
+/** The highest grid point in the sector, and the nearest spot 3 to 5 km away on open country. */
 function ridgeRun(): { from: [number, number]; to: [number, number] } {
   let best = 0;
   for (let k = 0; k < f.h.length; k++) if (f.h[k] > f.h[best]) best = k;
   const row = f.n + 1;
   const to: [number, number] = [f.x0 + (best % row) * f.cell, f.z0 + Math.floor(best / row) * f.cell];
-  for (let a = 0; a < 64; a++) {
-    const from: [number, number] = [to[0] + Math.sin(a) * 3000, to[1] + Math.cos(a) * 3000];
-    if (onLowland(world, from[0], from[1])) return { from, to };
+  for (let r = 3000; r <= 5000; r += 500) {
+    for (let a = 0; a < 64; a++) {
+      const from: [number, number] = [to[0] + Math.sin(a) * r, to[1] + Math.cos(a) * r];
+      if (onLowland(world, from[0], from[1])) return { from, to };
+    }
   }
   throw new Error('no open ground near the peak');
 }
@@ -58,7 +61,7 @@ function passableRun(): { from: [number, number]; to: [number, number] } {
 describe('forests', () => {
   it('grow on RUGGED only, clear of bases, rivers and roads', () => {
     expect(generateWorld(1986).heights ?? null).toBeNull();
-    const cells = f.forest!.reduce((a, b) => a + b, 0);
+    const cells = world.woods!.forest!.reduce((a, b) => a + b, 0);
     expect(cells).toBeGreaterThan(300);
     for (const b of world.bases) expect(forestAt(world, b.x, b.z)).toBe(false);
     for (const s of [...world.roads, ...world.rivers]) for (const [x, z] of s.pts) expect(forestAt(world, x, z)).toBe(false);
@@ -146,7 +149,7 @@ describe('flying low', () => {
     h.vz = ((to[1] - from[1]) / d) * 50;
     // run toward the peak until it warns
     let warned = false;
-    for (let t = 0; t < 60 && !warned; t += 0.25) {
+    for (let t = 0; t < d / 50 && !warned; t += 0.25) {
       h.x += h.vx * 0.25;
       h.z += h.vz * 0.25;
       warned = terrainWarning(world, h);

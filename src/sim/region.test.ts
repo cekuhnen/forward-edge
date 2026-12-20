@@ -26,7 +26,7 @@ describe('Middle East', () => {
   it('grows fields, crops and palms only along the river', () => {
     expect(world.fields.length).toBeGreaterThan(0);
     for (const f of world.fields) expect(nearStrip(wet, f.cx, f.cz, IRRIGATED)).toBe(true);
-    const f = world.heights!;
+    const f = world.woods!;
     let palms = 0;
     for (let j = 0; j < f.n; j++) {
       for (let i = 0; i < f.n; i++) {
@@ -66,7 +66,7 @@ describe('Southeast Asia', () => {
   afterAll(() => setRegion('europe'));
 
   it('is mostly jungle, with clearings for paddies and villages', () => {
-    const f = world.heights!;
+    const f = world.woods!;
     const wooded = f.forest!.reduce((a, b) => a + b, 0) / f.forest!.length;
     expect(wooded).toBeGreaterThan(0.35);
     expect(world.rivers.every((r) => !r.dry)).toBe(true);
@@ -114,7 +114,9 @@ describe('Central America', () => {
 
   it('is rougher than Europe on the same seed', () => {
     expect(high(world)).toBeGreaterThan(high(europe) * 1.3);
-    expect(Math.max(...world.heights!.rise)).toBeGreaterThan(Math.max(...europe.heights!.rise));
+    // a loop, not Math.max(...): the grid has too many points to spread as arguments
+    const top = (a: Float32Array) => a.reduce((m, v) => Math.max(m, v), 0);
+    expect(top(world.heights!.rise)).toBeGreaterThan(top(europe.heights!.rise));
   });
 
   it('keeps its villages and farms out of the forest, farms anywhere in the valleys', () => {
@@ -308,7 +310,7 @@ describe('the trees block sight and fire', () => {
     const w = generateWorld(1966, 'rugged');
     const c = w.camps![0];
     expect(solidHeight(w, c.x, c.z)).toBe(terrainHeight(w, c.x, c.z));
-    const f = w.heights!;
+    const f = w.woods!;
     const k = f.forest!.indexOf(1);
     const x = f.x0 + ((k % f.n) + 0.5) * f.cell, z = f.z0 + (Math.floor(k / f.n) + 0.5) * f.cell;
     expect(solidHeight(w, x, z)).toBe(terrainHeight(w, x, z) + TREE_H);

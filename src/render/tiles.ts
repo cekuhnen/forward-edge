@@ -1,5 +1,5 @@
-// The big RUGGED world in tiles, so three.js can skip what is out of view. The terrain is cut
-// into one mesh per tile; the ground layers laid over it (fields, roads, rivers, crops, wood
+// The big RUGGED world in tiles, so three.js can skip what is out of view. The terrain is built
+// as one mesh per tile (world.ts); the ground layers laid over it (fields, roads, rivers, crops, wood
 // floors) are merged per tile into one mesh each, in their draw order; trees are instanced
 // per tile. A tile is two grid squares across on the default sector.
 
@@ -42,34 +42,6 @@ export function flirAware<M extends THREE.Material>(m: M): M {
   const key = m.customProgramCacheKey.bind(m);
   m.customProgramCacheKey = () => key() + '+flir';
   return m;
-}
-
-/**
- * Cut a non-indexed geometry with positions (and colours, if it has them) into one piece per
- * tile, each triangle going to the tile its middle lies in.
- */
-export function tileGeometry(geo: THREE.BufferGeometry): THREE.BufferGeometry[] {
-  const p = geo.getAttribute('position');
-  const c = geo.getAttribute('color');
-  const buckets = new Map<string, { pos: number[]; col: number[] }>();
-  for (let i = 0; i < p.count; i += 3) {
-    const k = tileOf((p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3);
-    let b = buckets.get(k);
-    if (!b) buckets.set(k, (b = { pos: [], col: [] }));
-    for (let v = i; v < i + 3; v++) {
-      b.pos.push(p.getX(v), p.getY(v), p.getZ(v));
-      if (c) b.col.push(c.getX(v), c.getY(v), c.getZ(v));
-    }
-  }
-  geo.dispose();
-  return [...buckets.values()].map((b) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-    if (c) g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    return g;
-  });
 }
 
 /**

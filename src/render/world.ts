@@ -12,9 +12,9 @@ import type { Strip, World, XZ } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
 import { addBuildings } from './buildingModels';
 import { NightLights } from './nightLights';
-import type { Heightfield } from '../sim/heightfield';
+import { fbm, valueNoise, type Heightfield } from '../sim/heightfield';
 import { drapeGeometry } from './drape';
-import { flirAware, GroundLayers, tileGeometry } from './tiles';
+import { flirAware, GroundLayers, TILE } from './tiles';
 
 const EYE_HEIGHT = 2.4;
 /** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
@@ -63,45 +63,186 @@ const bandColours = (): [number, string][] => [
   [Infinity, PAL.snow],
 ];
 
-/** One flat-shaded triangle per half cell, coloured by height above the lowland and steepness. */
-function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
+/** How far either side of a band's top its colour blends into the next, metres. */
+const BAND_BLEND = 14;
+/** How far below the snow line steep faces may still turn to rock, metres of rise. */
+const SNOW_LINE = 560;
+/**
+ * Shading painted into the terrain's colours on top of the lights: from a low sun on the same
+ * side as the real one and the moon (west-south-west), so smooth slopes still show their form,
+ * and lighter on crests, darker in gullies, so the small relief reads by any light.
+ */
+const SHADE_DIR = new THREE.Vector3(-0.75, 0.55, 0.4).normalize();
+const SHADE_SUN = 0.38;
+const SHADE_CREST = 9;
+
+/** Side of the grain texture, texels; it repeats. */
+const GRAIN_SIZE = 128;
+
+/** Smooth, seamlessly repeating noise in 0..1: a coarse random lattice, eased between its points. */
+function grainTexture(): THREE.DataTexture {
+  const L = 16, step = GRAIN_SIZE / L;
+  let seed = 4242;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const lat = Array.from({ length: L * L }, rand);
+  const at = (i: number, j: number) => lat[((j + L) % L) * L + ((i + L) % L)];
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const data = new Uint8Array(GRAIN_SIZE * GRAIN_SIZE * 4);
+  for (let y = 0; y < GRAIN_SIZE; y++) {
+    for (let x = 0; x < GRAIN_SIZE; x++) {
+      const i = Math.floor(x / step), j = Math.floor(y / step);
+      const u = ease((x % step) / step), v = ease((y % step) / step);
+      const a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1);
+      // plus a finer octave of plain speckle
+      const n = 0.8 * (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) + 0.2 * rand();
+      const o = (y * GRAIN_SIZE + x) * 4;
+      data[o] = data[o + 1] = data[o + 2] = Math.round(255 * n);
+      data[o + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, GRAIN_SIZE, GRAIN_SIZE);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * Fine grain on the ground, laid in world space at two scales: close in, smooth slopes show
+ * patchy grass and scree instead of a clean gradient. It fades out with distance, where it
+ * would only shimmer.
+ */
+function grainy<M extends THREE.MeshLambertMaterial>(m: M): M {
+  const grain = { value: grainTexture() };
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uGrain = grain;
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying vec2 vGrainXZ;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrainXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform sampler2D uGrain;\nvarying vec2 vGrainXZ;\nvoid main() {')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float g = texture2D(uGrain, vGrainXZ / 160.0).r * 0.6 + texture2D(uGrain, vGrainXZ / 37.0).r * 0.4;
+          float fade = 1.0 - smoothstep(600.0, 2600.0, length(vViewPosition));
+          diffuseColor.rgb *= 1.0 + 0.22 * fade * (g - 0.5);
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'grain';
+  return m;
+}
+
+/**
+ * The terrain as smooth ground, one indexed mesh per tile (see tiles.ts). Each vertex takes its
+ * normal from the height grid itself, so neighbouring tiles meet without a seam, and its colour
+ * from its height above the lowland (bands blending into each other) and its steepness (rock).
+ * The triangles split each cell along the same diagonal the height lookup uses.
+ */
+function ruggedTiles(f: Heightfield): THREE.BufferGeometry[] {
   const row = f.n + 1;
   const bands = bandColours().map(([top, c]) => [top, new THREE.Color(c)] as const);
   const ROCK = new THREE.Color(PAL.rock);
-  const c = new THREE.Color();
-  const tri = (ax: number, az: number, ah: number, bx: number, bz: number, bh: number, cx: number, cz: number, ch: number, mean: number) => {
-    pos.push(ax, ah, az, bx, bh, bz, cx, ch, cz);
-    // steepness from the face normal
-    const ux = bx - ax, uy = bh - ah, uz = bz - az, vx = cx - ax, vy = ch - ah, vz = cz - az;
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const steep = 1 - Math.abs(ny) / Math.hypot(nx, ny, nz);
-    const band = bands.find(([top]) => mean < top)!;
-    c.copy(band[1]);
-    // steep faces below the snow turn to bare rock
-    if (mean < 560) c.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 0.35) * 2)));
-    // a faint per-facet shimmer so large slopes do not look painted; fainter on open country
-    const k = (mean < 18 ? 0.97 : 0.94) + (mean < 18 ? 0.06 : 0.12) * (((Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453) % 1 + 1) % 1);
-    c.multiplyScalar(k);
-    for (let i = 0; i < 3; i++) col.push(c.r, c.g, c.b);
-  };
-  for (let j = 0; j < f.n; j++) {
-    for (let i = 0; i < f.n; i++) {
-      const ka = j * row + i, kb = ka + 1, kc = ka + row, kd = kc + 1;
-      const a = f.h[ka], b = f.h[kb], cc = f.h[kc], d = f.h[kd];
-      const x1 = f.x0 + i * f.cell, x2 = x1 + f.cell, z1 = f.z0 + j * f.cell, z2 = z1 + f.cell;
-      // the a-d diagonal, matching the height lookup; wound so the faces look up
-      tri(x1, z1, a, x2, z2, d, x2, z1, b, (f.rise[ka] + f.rise[kd] + f.rise[kb]) / 3);
-      tri(x1, z1, a, x1, z2, cc, x2, z2, d, (f.rise[ka] + f.rise[kc] + f.rise[kd]) / 3);
+  // per vertex: normal and colour, worked out once and shared by the tiles that meet there
+  const nrm = new Float32Array(row * row * 3);
+  const col = new Float32Array(row * row * 3);
+  const c = new THREE.Color(), next = new THREE.Color();
+  // the band edges wander up and down the slopes instead of running level round them
+  const wander = valueNoise(911);
+  const at = (i: number, j: number) => f.h[Math.min(f.n, Math.max(0, j)) * row + Math.min(f.n, Math.max(0, i))];
+  for (let j = 0; j <= f.n; j++) {
+    for (let i = 0; i <= f.n; i++) {
+      const k = j * row + i;
+      // central differences: the slope across two cells each way
+      const gx = (at(i + 1, j) - at(i - 1, j)) / (2 * f.cell), gz = (at(i, j + 1) - at(i, j - 1)) / (2 * f.cell);
+      const len = Math.hypot(gx, 1, gz);
+      nrm[k * 3] = -gx / len;
+      nrm[k * 3 + 1] = 1 / len;
+      nrm[k * 3 + 2] = -gz / len;
+      const x = f.x0 + i * f.cell, z = f.z0 + j * f.cell;
+      // open country stays open country: the wander only starts above the lowland
+      const rise = f.rise[k] + Math.min(1, f.rise[k] / 30) * (70 * (fbm(wander, x / 700, z / 700, 3) - 0.5));
+      let b = bands.findIndex(([top]) => rise < top);
+      c.copy(bands[b][1]);
+      // blend into the band above near the top of this one, and from the one below near its bottom
+      const top = bands[b][0];
+      if (b + 1 < bands.length && rise > top - BAND_BLEND) c.lerp(next.copy(bands[b + 1][1]), 0.5 * smooth01((rise - (top - BAND_BLEND)) / BAND_BLEND));
+      if (b > 0 && rise < bands[b - 1][0] + BAND_BLEND) c.lerp(next.copy(bands[b - 1][1]), 0.5 * (1 - smooth01((rise - bands[b - 1][0]) / BAND_BLEND)));
+      // steep faces below the snow turn to bare rock
+      const steep = 1 - 1 / len;
+      if (rise < SNOW_LINE) c.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 0.3) * 2)));
+      // hillshade: the low sun, relative to flat ground
+      const lit = nrm[k * 3] * SHADE_DIR.x + nrm[k * 3 + 1] * SHADE_DIR.y + nrm[k * 3 + 2] * SHADE_DIR.z;
+      let shade = 1 + SHADE_SUN * (Math.max(0, lit) - SHADE_DIR.y);
+      // crests and gullies: the ground against the mean of its ring two cells out
+      const ring = (at(i + 2, j) + at(i - 2, j) + at(i, j + 2) + at(i, j - 2)) / 4;
+      shade += Math.max(-0.16, Math.min(0.12, (SHADE_CREST * (f.h[k] - ring)) / (4 * f.cell)));
+      c.multiplyScalar(shade);
+      // a faint mottle so large slopes do not look painted; fainter on open country
+      const r = ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1 + 1) % 1;
+      c.multiplyScalar(rise < 18 ? 0.975 + 0.05 * r : 0.95 + 0.1 * r);
+      col[k * 3] = c.r;
+      col[k * 3 + 1] = c.g;
+      col[k * 3 + 2] = c.b;
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
-  return g;
+  // the cells of each tile: tile edges fall on cell edges (TILE is a whole number of cells)
+  const ranges = (count: number, origin: number) => {
+    const out: [number, number][] = [];
+    for (let i = 0; i < count; i++) {
+      const t = Math.floor((origin + (i + 0.5) * f.cell) / TILE);
+      if (!out.length || Math.floor((origin + (out[out.length - 1][0] + 0.5) * f.cell) / TILE) !== t) out.push([i, i + 1]);
+      else out[out.length - 1][1] = i + 1;
+    }
+    return out;
+  };
+  const out: THREE.BufferGeometry[] = [];
+  for (const [j1, j2] of ranges(f.n, f.z0)) {
+    for (const [i1, i2] of ranges(f.n, f.x0)) {
+      const w = i2 - i1 + 1, hgt = j2 - j1 + 1;
+      const pos = new Float32Array(w * hgt * 3), n = new Float32Array(w * hgt * 3), cl = new Float32Array(w * hgt * 3);
+      for (let j = 0; j < hgt; j++) {
+        for (let i = 0; i < w; i++) {
+          const k = (j1 + j) * row + i1 + i, v = (j * w + i) * 3;
+          pos[v] = f.x0 + (i1 + i) * f.cell;
+          pos[v + 1] = f.h[k];
+          pos[v + 2] = f.z0 + (j1 + j) * f.cell;
+          for (let e = 0; e < 3; e++) {
+            n[v + e] = nrm[k * 3 + e];
+            cl[v + e] = col[k * 3 + e];
+          }
+        }
+      }
+      const idx = new Uint32Array((w - 1) * (hgt - 1) * 6);
+      let q = 0;
+      for (let j = 0; j < hgt - 1; j++) {
+        for (let i = 0; i < w - 1; i++) {
+          const a = j * w + i, b = a + 1, cc = a + w, d = cc + 1;
+          // the a-d diagonal, matching the height lookup; wound so the faces look up
+          idx[q++] = a; idx[q++] = d; idx[q++] = b;
+          idx[q++] = a; idx[q++] = cc; idx[q++] = d;
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.computeBoundingSphere();
+      out.push(g);
+    }
+  }
+  return out;
 }
+
+const smooth01 = (t: number) => {
+  const u = Math.min(1, Math.max(0, t));
+  return u * u * (3 - 2 * u);
+};
 
 /** The target camera's half-height in target radii, used when there is no model to frame. */
 const TADS_FRAME = 0.8;
@@ -356,9 +497,9 @@ export class WorldView {
     scene.add(hills);
 
     if (world.heights) {
-      const mat = flirAware(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+      const mat = flirAware(grainy(new THREE.MeshLambertMaterial({ vertexColors: true })));
       // one mesh per tile, after the far plain, before the layers laid over it
-      for (const g of tileGeometry(ruggedGeometry(world.heights))) {
+      for (const g of ruggedTiles(world.heights)) {
         const mountains = new THREE.Mesh(g, mat);
         mountains.renderOrder = -99;
         scene.add(mountains);

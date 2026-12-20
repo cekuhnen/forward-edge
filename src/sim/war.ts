@@ -201,10 +201,26 @@ const CONTESTED_BAND = 5000;
 
 /** Names for the towns and villages, by region: invented, in the style of the country. */
 const PLACE_NAMES: Record<RegionId, string[]> = {
-  europe: ['ALTDORF', 'BERGHEIM', 'KIRCHBERG', 'LINDENAU', 'HOHENFELD', 'WALDHAUSEN', 'NEUSTADT', 'ROSSBACH', 'EICHENAU', 'STEINFURT', 'OBERHOF', 'BUCHHOLZ', 'HASSELBACH', 'GRUENWALD', 'DORNSTEIN', 'MARKTHEIM'],
-  mideast: ['AL QASR', 'BIR HAMID', 'TELL ZAHRA', 'KAFR NASIM', 'DEIR SALAM', 'AIN TALIB', 'QARYAT NUR', 'SUQ HAMRA', 'ARAB SALIM', 'BEIT FARIS', 'KHIRBET RAS', 'NAHR ZAID', 'BIR SALEH', 'QASR AMIN', 'TELL HADID', 'KAFR SAMIR'],
-  seasia: ['XOM BAC', 'THON DONG', 'BAN LAO', 'LANG MAI', 'PHU THANH', 'XA THUY', 'BAN KHE', 'PHU AN', 'THON HA', 'XOM TRE', 'LANG CHAU', 'BAN MOC', 'AN PHU', 'CAU TRE', 'THON VINH', 'XOM DUA'],
-  camerica: ['SAN ISIDRO', 'LA CRUZ', 'EL CARMEN', 'SANTA ROSA', 'LAS PALMAS', 'LA ESPERANZA', 'EL ROSARIO', 'SAN PEDRO', 'SANTA LUCIA', 'EL PARAISO', 'SAN MIGUEL', 'LA UNION', 'EL TRANSITO', 'CERRO VERDE', 'LAS FLORES', 'EL PORVENIR'],
+  europe: [
+    'ALTDORF', 'BERGHEIM', 'KIRCHBERG', 'LINDENAU', 'HOHENFELD', 'WALDHAUSEN', 'NEUSTADT', 'ROSSBACH', 'EICHENAU', 'STEINFURT', 'OBERHOF', 'BUCHHOLZ', 'HASSELBACH', 'GRUENWALD', 'DORNSTEIN', 'MARKTHEIM',
+    // the next sectors' own names, so a new sector does not reuse the first's (SECTOR_NAMES)
+    'WIESENTAL', 'LAUTERBACH', 'HOLZHAUSEN', 'BIRKENFELD', 'TANNENBERG', 'MUEHLHEIM', 'SCHOENAU', 'RODENKIRCHEN', 'FALKENSTEIN', 'ERLENBACH', 'KALTENBORN', 'WOLFSHAGEN', 'BRUNNWALD', 'HAGENDORF', 'SEEBRUCK', 'ELLERNHOF',
+  ],
+  mideast: [
+    'AL QASR', 'BIR HAMID', 'TELL ZAHRA', 'KAFR NASIM', 'DEIR SALAM', 'AIN TALIB', 'QARYAT NUR', 'SUQ HAMRA', 'ARAB SALIM', 'BEIT FARIS', 'KHIRBET RAS', 'NAHR ZAID', 'BIR SALEH', 'QASR AMIN', 'TELL HADID', 'KAFR SAMIR',
+    // the next sectors' own names, so a new sector does not reuse the first's (SECTOR_NAMES)
+    'BIR ZAKI', 'TELL AMRA', 'KAFR HUSN', 'DEIR ABAN', 'AIN KARMA', 'QARYAT SAFI', 'SUQ ADIL', 'ARAB HAKIM', 'BEIT NAJI', 'KHIRBET ZUR', 'NAHR SAAD', 'RAS HILAL', 'QASR WARDA', 'TELL SABR', 'KAFR RAMI', 'AIN DHAHAB',
+  ],
+  seasia: [
+    'XOM BAC', 'THON DONG', 'BAN LAO', 'LANG MAI', 'PHU THANH', 'XA THUY', 'BAN KHE', 'PHU AN', 'THON HA', 'XOM TRE', 'LANG CHAU', 'BAN MOC', 'AN PHU', 'CAU TRE', 'THON VINH', 'XOM DUA',
+    // the next sectors' own names, so a new sector does not reuse the first's (SECTOR_NAMES)
+    'THON BAC', 'XOM GIA', 'BAN NAM', 'LANG KHE', 'PHU LOC', 'XA BINH', 'BAN PHAI', 'PHU MY', 'THON TAY', 'XOM CAU', 'LANG VAN', 'BAN HUOI', 'AN LAC', 'CAU DONG', 'THON NAM', 'XOM MOI',
+  ],
+  camerica: [
+    'SAN ISIDRO', 'LA CRUZ', 'EL CARMEN', 'SANTA ROSA', 'LAS PALMAS', 'LA ESPERANZA', 'EL ROSARIO', 'SAN PEDRO', 'SANTA LUCIA', 'EL PARAISO', 'SAN MIGUEL', 'LA UNION', 'EL TRANSITO', 'CERRO VERDE', 'LAS FLORES', 'EL PORVENIR',
+    // the next sectors' own names, so a new sector does not reuse the first's (SECTOR_NAMES)
+    'SAN ANTONIO', 'LOS LLANOS', 'EL ZAPOTE', 'SANTA ANA', 'LAS LOMAS', 'LA LAGUNA', 'EL JICARO', 'SAN JOSE', 'SANTA CLARA', 'EL NARANJO', 'SAN LUCAS', 'LA PRIMAVERA', 'EL CEDRO', 'LOS ALTOS', 'LAS MINAS', 'EL TABLON',
+  ],
 };
 
 /** How far down the place names each new sector of a region starts. */

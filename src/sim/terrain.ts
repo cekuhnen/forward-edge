@@ -12,7 +12,7 @@ import type { WarMap } from './war';
 import { REGION } from './region';
 import { DEG, clamp, rng } from './math';
 import { addScenery, nearStrip, type Scenery } from './scenery';
-import { buildClassicWoods, buildForest, buildRugged, type WoodGrid, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+import { buildClassicWoods, buildForest, buildRugged, woodGridOver, type WoodGrid, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 /** Height of the forest canopy above the ground, metres. */
 export const TREE_H = 14;
@@ -124,7 +124,7 @@ export interface World {
   scenery: Scenery;
   /** RUGGED: the mountain height grid. Null for CLASSIC, where the hills are the relief. */
   heights?: Heightfield | null;
-  /** CLASSIC woods, in the jungle and highland regions; RUGGED keeps its woods on `heights`. */
+  /** The woods, on either terrain (CLASSIC has them only in the jungle and highland regions). */
   woods?: WoodGrid | null;
   /** Jungle and highland: enemy camps in small clearings deep in the woods. */
   camps?: Camp[];
@@ -140,7 +140,7 @@ export interface Camp {
 
 /** The world's woodland, on either terrain, or null where there is none. */
 export function woodsOf(world: World): WoodGrid | null {
-  return world.heights?.forest ? world.heights : world.woods ?? null;
+  return world.woods?.forest ? world.woods : null;
 }
 
 export interface Ground {
@@ -267,7 +267,7 @@ export function groundAt(world: World, x: number, z: number): Ground {
     const s = sampleField(world.heights, x, z);
     h = s.h;
     slope = Math.atan(Math.hypot(s.gx, s.gz));
-    if (inForest(world.heights, x, z)) return { h: h + TREE_H, slope: 0, trees: true };
+    if (world.woods && inForest(world.woods, x, z)) return { h: h + TREE_H, slope: 0, trees: true };
   } else if (world.woods && inForest(world.woods, x, z)) {
     // CLASSIC woods stand only on the flat, off the hills
     return { h: TREE_H, slope: 0, trees: true };
@@ -301,7 +301,7 @@ export function onLowland(world: World, x: number, z: number): boolean {
   const f = world.heights;
   if (!f) return terrainHeight(world, x, z) <= 0 && !(world.woods && inForest(world.woods, x, z));
   const s = sampleField(f, x, z);
-  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !inForest(f, x, z);
+  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !(world.woods && inForest(world.woods, x, z));
 }
 
 /**
@@ -470,6 +470,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   // the pyramids. The hills are still generated above so the random stream, and with it the
   // rest of the map, stays the same as CLASSIC.
   let heights: Heightfield | null = null;
+  let ruggedWoods: WoodGrid | null = null;
   if (terrain === 'rugged') {
     hills.length = 0;
     grid.clear();
@@ -498,16 +499,16 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     updateRise(f);
     // woods, clear of the rivers, roads and bases
     // jungle: thick, and up the mountainsides too
-    f.forest = buildForest(f, seed, {
+    ruggedWoods = buildForest(f, seed, {
       strips: [...rivers, ...roads].map((r) => ({ pts: r.pts, flat: r.width / 2 + 75, ramp: 1 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 400 : 650, ramp: 1 })),
     }, REGION.land === 'jungle' ? JUNGLE : REGION.land === 'highland' ? HIGHLAND : undefined);
     // desert: no woods, only palm groves along the river
-    if ((REGION.land === 'desert')) f.forest = palmGroves(f, seed, wet, roads, bases);
+    if ((REGION.land === 'desert')) ruggedWoods = palmGroves(f, seed, wet, roads, bases);
   }
 
   // enough of a world for onLowland before the rest exists
-  const relief = { heights, hills, grid } as World;
+  const relief = { heights, hills, grid, woods: ruggedWoods } as World;
   // Fields (on RUGGED, only on open country)
   const fields: Field[] = [];
   for (let i = 0; i < 60 * AREA; i++) {
@@ -522,7 +523,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, scenery: { tufts: [], parcels: [], rows: [] } };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, woods: ruggedWoods, scenery: { tufts: [], parcels: [], rows: [] } };
   for (let c = 0; c < 14 * AREA; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
@@ -532,6 +533,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
       const x = cx + (rand() - 0.5) * 90;
       const z = cz + (rand() - 0.5) * 90;
       if (heights ? !onLowland(world, x, z) || groundAt(world, x, z).h > terrainHeight(world, x, z) : groundAt(world, x, z).h > 0) continue;
+      // never into a neighbour: two of the largest houses, turned any way, clear at this distance
+      if (buildings.some((o) => Math.hypot(o.x - x, o.z - z) < 23)) continue;
       buildings.push({ x, z, w: 10 + rand() * 8, l: 8 + rand() * 6, h: 5 + rand() * 3, rot: rand() * Math.PI, kind: 'house', friendly: true });
     }
   }
@@ -573,19 +576,20 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
 export const IRRIGATED = 1400;
 
 /** Palm groves in a belt along the desert river, on the grid cells the woods would use. */
-function palmGroves(f: Heightfield, seed: number, wet: Strip[], roads: Strip[], bases: Base[]): Uint8Array {
-  const out = new Uint8Array(f.n * f.n);
+function palmGroves(f: Heightfield, seed: number, wet: Strip[], roads: Strip[], bases: Base[]): WoodGrid {
+  const g = woodGridOver(f);
+  const out = g.forest;
   const r = rng(seed * 59 + 13);
-  for (let j = 0; j < f.n; j++) {
-    for (let i = 0; i < f.n; i++) {
+  for (let j = 0; j < g.n; j++) {
+    for (let i = 0; i < g.n; i++) {
       const pick = r();
-      const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
+      const x = g.x0 + (i + 0.5) * g.cell, z = g.z0 + (j + 0.5) * g.cell;
       if (pick > 0.45 || !nearStrip(wet, x, z, 500) || nearStrip(wet, x, z, 70)) continue;
       if (nearStrip(roads, x, z, 60) || bases.some((b) => Math.hypot(x - b.x, z - b.z) < (b.forward ? 400 : 650))) continue;
-      out[j * f.n + i] = 1;
+      out[j * g.n + i] = 1;
     }
   }
-  return out;
+  return g;
 }
 
 /** Jungle cover: thick on the lowland, still dense up the slopes. */
