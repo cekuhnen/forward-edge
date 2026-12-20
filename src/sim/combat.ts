@@ -364,6 +364,10 @@ const PYLON_UP = 4.9 * DEG;
 const PYLON_DOWN = 15 * DEG;
 /** Realistic: a lock this close to the nose gives the rockets its range. */
 const ROCKET_RANGING_AZ = 30 * DEG;
+/** Easy: a lock this far either side of the crosshair pulls the rockets onto it. */
+export const EASY_ROCKET_AZ = 6 * DEG;
+/** Easy: and this far above or below it. */
+const EASY_ROCKET_EL = 3 * DEG;
 /** Unlocked, the guns and rockets are laid on the ground under the crosshair out to this range. */
 const SIGHT_RANGE = 1500;
 const HELLFIRE_SPEED = 420;
@@ -798,7 +802,7 @@ function sightPoint(c: Combat, h: Heli, world: World): Vec3 {
   if (t && t.alive) {
     const tc = unitCentre(t);
     const a = viewAngles(nose, sub(tc, eye));
-    if (a.z > 0 && Math.abs(a.h) < 3 * DEG && Math.abs(a.v) < 3 * DEG) return tc;
+    if (a.z > 0 && Math.abs(a.h) < EASY_ROCKET_AZ && Math.abs(a.v) < EASY_ROCKET_EL) return tc;
   }
   for (let r = 50; r <= SIGHT_RANGE; r += 25) {
     const q = add(eye, nose.fwd, r);
@@ -853,6 +857,20 @@ export function rocketCue(c: Combat, h: Heli): RocketCue | null {
   const el = noseAngles(h, d).el;
   const pitch = el > PYLON_UP ? 1 : el < -PYLON_DOWN ? -1 : 0;
   return { steer, pitch, onTarget: ahead > 0 && pitch === 0 && Math.abs(miss) < UNIT_TYPES[u.kind].radius + 2 };
+}
+
+/**
+ * The rocket cue for the lock in easy flight: the pods pull the rockets onto a lock within
+ * EASY_ROCKET_AZ either side of the crosshair (EASY_ROCKET_EL up or down), so the cue sits
+ * on the lock's bearing and is on target once it is inside that window.
+ */
+export function easyRocketCue(c: Combat, h: Heli): RocketCue | null {
+  const u = c.lock !== null ? c.units[c.lock] : null;
+  if (!u || !u.alive) return null;
+  const a = viewAngles(viewAxes(h, 0), sub(unitCentre(u), eyePos(h)));
+  const steer = a.z > 0 ? a.h : a.h < 0 ? -Math.PI / 2 : Math.PI / 2;
+  const pitch = a.z <= 0 ? 0 : a.v > EASY_ROCKET_EL ? 1 : a.v < -EASY_ROCKET_EL ? -1 : 0;
+  return { steer, pitch, onTarget: a.z > 0 && pitch === 0 && Math.abs(a.h) < EASY_ROCKET_AZ };
 }
 
 function scatter(rand: () => number, dir: Vec3, ax: Axes, sigma: number): Vec3 {

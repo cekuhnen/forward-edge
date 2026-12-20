@@ -407,13 +407,22 @@ function brackets(g: Gfx, m: TargetMark, color: string) {
 
 /**
  * The AH-64's rocket steering cue, an I-beam: turn the nose until it sits on the crosshair.
- * Amber while off, green when a shot would hit.
+ * Amber while off, green when a shot would hit. Easy flight adds the pods' window, two short
+ * marks either side of the crosshair: once the I-beam is between them, the rockets go to it.
  */
 function drawRocketCue(g: Gfx, s: CockpitState, cy: number) {
   const cue = s.targeting.rocketCue;
   if (!cue || s.look !== 0) return;
   const x = W / 2 + cue.x;
   const color = cue.onTarget ? (s.classicSight ? CLASSIC_WHITE : LOCK) : PROMPT;
+  if (cue.window) {
+    for (const side of [-1, 1]) {
+      const wx = W / 2 + side * cue.window;
+      hudLine(g, wx, cy - 6, wx, cy + 6, color);
+      hudLine(g, wx, cy - 6, wx - side * 3, cy - 6, color);
+      hudLine(g, wx, cy + 6, wx - side * 3, cy + 6, color);
+    }
+  }
   hudLine(g, x, cy - 12, x, cy + 12, color);
   hudLine(g, x - 4, cy - 12, x + 4, cy - 12, color);
   hudLine(g, x - 4, cy + 12, x + 4, cy + 12, color);

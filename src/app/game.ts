@@ -11,7 +11,7 @@ import { WorldView } from '../render/world';
 import { baseAt, gridRef, HALF, terrainHeight, type World, type XZ } from '../sim/terrain';
 import { firstOnMap, MAP_PICK_CODES, MAP_PICK_NONE, mapPickOrder, stepOnMap, type MapPickCode, type MapPoint } from './mapPicks';
 import {
-  createCombat, eyePos, hellfireStatus, noseAngles, gunState, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
+  createCombat, EASY_ROCKET_AZ, easyRocketCue, eyePos, hellfireStatus, noseAngles, gunState, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Stores, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { createLog, mark, sample, type FlightLog } from '../sim/flightlog';
@@ -1819,7 +1819,7 @@ export class Game {
       lockBearing,
       accuracy,
       marks,
-      rocketCue: this.settings.realisticFlight && c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
+      rocketCue: c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
       stored,
       team: team.text,
       teamAlarm: team.alarm,
@@ -1907,11 +1907,18 @@ export class Game {
     }
   }
 
-  /** The rocket steering cue, as pixels left or right of the crosshair. */
+  /**
+   * The rocket steering cue, as pixels left or right of the crosshair. Easy flight also gives
+   * the half-width of the window in which the pods pull the rockets onto the lock.
+   */
   private rocketCuePx(pxPerTan: number): Targeting['rocketCue'] {
-    const cue = rocketCue(this.combat, this.heli);
+    const easy = !this.settings.realisticFlight;
+    const cue = easy ? easyRocketCue(this.combat, this.heli) : rocketCue(this.combat, this.heli);
     if (!cue) return null;
     const x = Math.tan(Math.max(-1.2, Math.min(1.2, cue.steer))) * pxPerTan * PIXEL_ASPECT;
-    return { x: Math.max(-60, Math.min(60, x)), pitch: cue.pitch, onTarget: cue.onTarget };
+    const window = easy ? Math.tan(EASY_ROCKET_AZ) * pxPerTan * PIXEL_ASPECT : undefined;
+    // held on screen, but always outside the window while the lock is
+    const edge = Math.max(60, (window ?? 0) + 12);
+    return { x: Math.max(-edge, Math.min(edge, x)), pitch: cue.pitch, onTarget: cue.onTarget, window };
   }
 }

@@ -73,8 +73,11 @@ export interface Targeting {
   teamAlarm: boolean;
   /** The ground team's laser spot on screen. */
   teamMark: TargetMark | null;
-  /** Realistic rockets: where to put the nose. x is logical pixels from the crosshair. */
-  rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean } | null;
+  /**
+   * Rockets: where to put the nose. x is logical pixels from the crosshair. window (easy flight
+   * only): how far either side of the crosshair the pods still pull the rockets onto the lock.
+   */
+  rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean; window?: number } | null;
   lockName: string;
   /** What the gun has done to it: OUT OF ACTION, IMMOBILIZED or BLINDED (a tank), SUPPRESSED (a bunker), or empty. */
   lockState: string;

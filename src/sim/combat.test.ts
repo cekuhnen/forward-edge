@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, easyRocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -675,6 +675,10 @@ describe('aiming', () => {
     const off = (h: Heli) => { h.heading += 0.044; }; // 2.5 degrees: about 35 m at 800 m
     expect(rocketShot(false, off)).toBe(true);
     expect(rocketShot(true, off)).toBe(false);
+    // up to 6 degrees either side in easy flight, but no further
+    expect(rocketShot(false, (h) => { h.heading += 5.5 * Math.PI / 180; })).toBe(true);
+    expect(rocketShot(false, (h) => { h.heading -= 5.5 * Math.PI / 180; })).toBe(true);
+    expect(rocketShot(false, (h) => { h.heading += 7 * Math.PI / 180; })).toBe(false);
   });
 
   it('realistic pylons still set the range for a lock', () => {
@@ -708,6 +712,22 @@ describe('aiming', () => {
     expect(rocketCue(c, h)!.onTarget).toBe(false);
     h.pitch += 0.4;
     expect(rocketCue(c, h)!.pitch).toBe(-1);
+  });
+
+  it('the easy cue goes green inside the 6 degree window', () => {
+    const { c, h } = setup(flatWorld(), [['truck', 0, -800]], 40);
+    expect(easyRocketCue(c, h)).toBeNull();
+    c.lock = 0;
+    aimAt(h, c.units[0]);
+    expect(easyRocketCue(c, h)).toMatchObject({ pitch: 0, onTarget: true });
+    h.heading += 5.5 * Math.PI / 180;
+    expect(easyRocketCue(c, h)!.onTarget).toBe(true);
+    expect(easyRocketCue(c, h)!.steer).toBeCloseTo(-5.5 * Math.PI / 180, 2);
+    h.heading += 1.5 * Math.PI / 180;
+    expect(easyRocketCue(c, h)!.onTarget).toBe(false);
+    aimAt(h, c.units[0]);
+    h.pitch += 0.1;
+    expect(easyRocketCue(c, h)).toMatchObject({ pitch: -1, onTarget: false });
   });
 
   it('a Hellfire flies a lofted arc and still hits, near or far, from either rail', () => {
