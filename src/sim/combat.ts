@@ -20,15 +20,21 @@
 //               sideways, so the pilot turns the nose onto the steering cue (rocketCue).
 //   Hellfire    each missile goes for its own target: the lock if no Hellfire is on its way
 //               to it yet, else the next stored target that has none. Held Space ripples them
-//               off, one every 1.5 s, until every target has one.
+//               off, one every 1.5 s (Easy) or 3 s (Realistic), until every target has one.
 //               With no lock and a stored target still waiting, Space fires at it rather than
-//               locking what is under the cross.
+//               locking what is under the cross. Realistic: presses faster than 3 s apart for
+//               targets the laser is not on are queued and go at that interval, as the laser
+//               can only serve one missile at a time.
 //               Arms after 250 m. Kills armour and bunkers, not soft targets.
-//               Fire and forget in both flight modes: the missile keeps its target to impact,
-//               whatever you lock or do after launch (a stored target that moved out of
-//               sight: it flies to where it was last seen). A ground team or the scout
-//               (team.ts) lases targets you cannot see, so Space fires at theirs.
-//   Starstreak  the one that needs its aim held: it rides the TADS beam to impact.
+//               Easy: fire and forget, the missile keeps its target to impact.
+//               Realistic: semi-active laser. Our laser is on the lock. A missile flies its
+//               loft towards where its target was last seen (the laser on that target keeps
+//               it updated); in its last 2.5 s the seeker homes on the laser spot it can see
+//               ahead, whatever unit it is on, and without one for over a second it goes
+//               straight on and misses. When a missile on the lock is done, the laser moves
+//               to the target of the next missile on its way, if it is in sight.
+//               A ground team (team.ts) can lase too: a Hellfire fired at their target
+//               rides their laser code instead of ours.
 //   Cannon      burst mode: 20 rounds per press. Auto fire: as long as the trigger is held.
 //               Slaved to the lock (up to 90 degrees off the nose), otherwise fires along the
 //               line of sight. Spreads with range and with angle off the nose. When the target
@@ -48,7 +54,7 @@ import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from '
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
-import { callTeam, stepTeam, teamOn, type Team } from './team';
+import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
 import { armorOf, placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine, ExtraUnit } from './mission';
@@ -59,6 +65,7 @@ import { MATE_TIMEOUT, type Body, type Coop } from './coop';
 import { frameOf } from './airframe';
 import { stepWingman, type Wingman } from './wingman';
 import { smokeBlocks } from './smoke';
+import type { LaunchKey } from './loadout';
 import { onSpan, PONTOON, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
 import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar } from './radar';
@@ -73,6 +80,8 @@ export interface Stores {
   /** How many of the rockets are flechette (M255A1); the rest are high explosive. */
   flechette: number;
   hellfire: number;
+  /** How many of the Hellfires are Longbows (AGM-114L, radar, fire and forget); the rest ride a laser. */
+  longbow: number;
   /** Starstreak beam riders (modern Apache only). */
   starstreak: number;
   cannon: number; // rounds
@@ -80,10 +89,13 @@ export interface Stores {
   flares: number;
 }
 
-export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 };
+export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, longbow: 0, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 };
 
 /** The rocket warhead fired next. */
 export type Warhead = 'he' | 'flechette';
+
+/** The Hellfire fired next: laser (semi-active in Realistic flight) or Longbow (radar, fire and forget). */
+export type HellfireKind = 'laser' | 'longbow';
 
 export type { Vec3 };
 
@@ -111,11 +123,17 @@ export interface Shell {
 
 export interface Missile {
   kind: 'rocket' | 'hellfire' | 'sidewinder' | 'starstreak';
-  /** Sidewinder: the air unit its seeker locked at launch. Hellfire: the unit it was fired at. */
+  /** Sidewinder: the air unit its seeker locked at launch. Hellfire: the unit it was fired at, or whose laser spot it took. */
   target?: number;
   /** Hellfire: where it is flying to, the target where last seen or lased. */
   aim?: Vec3;
-  /** Hellfire: whose laser found its target: ours, the ground team's, or the other player's in co-op. */
+  /** Realistic Hellfire: last time its seeker or the laser on its target updated the aim. */
+  spotAt?: number;
+  /** Realistic Hellfire: its spot went behind smoke (said once). */
+  obscured?: boolean;
+  /** Realistic Hellfire: semi-active laser guidance, not fire and forget. */
+  laser?: boolean;
+  /** Hellfire: whose laser it rides: ours, the ground team's, or the other player's in co-op. */
   code?: 'own' | 'team' | 'mate';
   /** Hellfire: height that clears the highest hill or tree on the way, and where that is (x, z); it climbs over it while it cannot see its target. */
   clear?: number;
@@ -191,7 +209,7 @@ export interface CombatInput {
   lockUnit?: number | null;
   select: Weapon | null;
   /** A click on the weapons page: exactly this weapon (and warhead), if any is left. */
-  pick?: { weapon: Weapon; warhead?: Warhead } | null;
+  pick?: { weapon: Weapon; warhead?: Warhead; hellfire?: HellfireKind } | null;
   look: -1 | 0 | 1;
   chaff?: boolean;
   flare?: boolean;
@@ -199,7 +217,7 @@ export interface CombatInput {
   toggleIrJam?: boolean;
   /** The cannon fires as long as the trigger is held, not in bursts of 20. */
   autoFire?: boolean;
-  /** Realistic flight: rockets get no help left or right and the ZSU-23-4 fires long bursts. */
+  /** Realistic flight: rockets get no help left or right, the ZSU-23-4 fires long bursts and Hellfires ride the laser. */
   realistic?: boolean;
   /** T: store the lock as a target (or clear it again). */
   storeTarget?: boolean;
@@ -252,11 +270,16 @@ export interface Combat {
   missiles: Missile[];
   blasts: Blast[];
   stores: Stores;
+  /** The air-to-air missiles aboard are Stingers, not Sidewinders: the Kiowa's, or the Apache's wingtip pairs. */
+  stingers: boolean;
   /** Missiles and rockets fired this flight, every rearm included: the company's depot pays (company.ts). */
-  spent: { hellfire: number; rockets: number; sidewinder: number };
+  /** Fired, for the company's depot: laser Hellfires and Longbows apart. */
+  spent: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
   selected: Weapon;
   /** With rockets up: which warhead fires (5 again switches, when both are aboard). */
   warhead: Warhead;
+  /** The Hellfire up when both kinds are aboard (6 again switches). */
+  hellfireKind: HellfireKind;
   /** Locked unit id, or null. */
   lock: number | null;
   /** Unit under the crosshair that Space would lock, or null. */
@@ -269,6 +292,10 @@ export interface Combat {
   stored: StoredTarget[];
   /** Last Hellfire launch (for the ripple held Space fires). */
   hellfireAt: number;
+  /** Realistic: presses that came too soon for the laser to serve them, fired one per ripple interval. */
+  hellfireQueue: number;
+  /** Realistic: a Hellfire on the lock is done, so the laser moves to the next one's target. */
+  handoff: boolean;
   /** The ground team with a laser designator, in missions that have one. */
   team: Team | null;
   /** Line of sight from the cockpit to each unit, refreshed a few units per step. */
@@ -283,6 +310,8 @@ export interface Combat {
   /** Don't fire a held Space again until released: it made a lock, or the target died. */
   fireBlocked: boolean;
   nextSide: number;
+  /** Weapons that hang on one wing only, and which: they leave from that side (loadout.ts oneSided). */
+  sides: Partial<Record<LaunchKey, -1 | 1>>;
   kills: number;
   note: string;
   noteAt: number;
@@ -413,8 +442,15 @@ const HELLFIRE_ARM = 250;
 export const HELLFIRE_SMOKE_LIFE = 10;
 const HELLFIRE_SMOKE_EVERY = 0.03;
 const HELLFIRE_ARC = 35 * DEG;
-/** Held Space: seconds between Hellfires. */
-const RIPPLE = 1.5;
+/** Held Space: seconds between Hellfires. Realistic leaves time to move the laser on. */
+const RIPPLE_EASY = 1.5;
+const RIPPLE_REALISTIC = 3;
+/** Realistic: the seeker must see a laser spot in the last seconds of flight... */
+const HELLFIRE_TERMINAL = 2.5;
+/** ...within this angle of where it is heading... */
+const HELLFIRE_SEEKER = 20 * DEG;
+/** ...and keeps flying to a spot it lost this long ago. */
+const HELLFIRE_GRACE = 1;
 export const MAX_STORED = 4;
 /** Fired at a target behind a hill, a Hellfire climbs this far above the highest ground on the way. */
 const HELLFIRE_CLEARANCE = 60;
@@ -799,13 +835,17 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     missiles: [],
     blasts: [],
     stores: { ...FULL_STORES },
-    spent: { hellfire: 0, rockets: 0, sidewinder: 0 },
+    stingers: false,
+    spent: { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0 },
     selected: 'cannon',
     warhead: 'he',
+    hellfireKind: 'laser',
     lock: null,
     candidate: null,
     stored: [],
     hellfireAt: -99,
+    hellfireQueue: 0,
+    handoff: false,
     team: null,
     los: units.map(() => false),
     losNext: 0,
@@ -815,6 +855,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     gunTarget: null,
     fireBlocked: false,
     nextSide: 1,
+    sides: {},
     kills: 0,
     note: '',
     noteAt: -99,
@@ -1114,7 +1155,13 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
 
   keepStored(c);
   if (input.select) selectWeapon(c, input.select);
-  if (input.pick) pickWeapon(c, input.pick.weapon, input.pick.warhead);
+  if (input.pick) pickWeapon(c, input.pick.weapon, input.pick.warhead, input.pick.hellfire);
+  // realistic: the laser moves on to the target of the next Hellfire on its way
+  if (input.realistic && optics < 2 && (c.handoff || c.lock === null)) {
+    const next = nextLaserTarget(c, h, world);
+    if (next !== null) c.lock = next;
+  }
+  c.handoff = false;
 
   // the TARGET prompt: the unlocked unit closest to the crosshair
   c.candidate = null;
@@ -1222,12 +1269,18 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       c.fireBlocked = true;
       softNote(c);
     } else fire(c, h, world, input.look, input.realistic);
-  } else if (input.fireHeld && !c.fireBlocked && c.selected === 'hellfire' && c.time - c.hellfireAt >= RIPPLE) {
+  } else if (input.fireHeld && !c.fireBlocked && c.selected === 'hellfire' && c.time - c.hellfireAt >= (input.realistic && c.hellfireKind === 'laser' ? RIPPLE_REALISTIC : RIPPLE_EASY)) {
     // held: ripple the next Hellfire onto the next target that has none on its way; with none
     // free yet (the ground team may be finding its next), try again after the same interval
     if (!fireHellfire(c, h, world, input.look, !!input.realistic, true)) c.hellfireAt = c.time;
   } else if (input.autoFire && input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
     fire(c, h, world, input.look, input.realistic);
+  }
+  // realistic: presses that came too soon go one per ripple interval, so the laser can serve each in turn
+  if (c.hellfireQueue > 0 && (!input.realistic || c.selected !== 'hellfire' || c.hellfireKind !== 'laser')) c.hellfireQueue = 0;
+  else if (c.hellfireQueue > 0 && c.time - c.hellfireAt >= RIPPLE_REALISTIC) {
+    c.hellfireQueue--;
+    if (!fireHellfire(c, h, world, input.look, true, true)) c.hellfireQueue = 0;
   }
 
   // gun: the rounds go out at the chain gun's rate
@@ -1269,6 +1322,14 @@ function ceaseFire(c: Combat) {
   c.gunCooldown = Math.min(c.gunCooldown, 1 / GUN_RATE);
 }
 
+/** The wing the next missile of this kind leaves from: its own when it hangs on one only, else the two by turns. */
+function launchSide(c: Combat, k: LaunchKey): -1 | 1 {
+  const only = c.sides[k];
+  if (only) return only;
+  c.nextSide = -c.nextSide;
+  return c.nextSide < 0 ? -1 : 1;
+}
+
 function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = false) {
   const s = c.stores;
   const eye = eyePos(h);
@@ -1276,7 +1337,7 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
   switch (c.selected) {
     case 'sidewinder': {
       if (s.sidewinder <= 0) {
-        note(c, 'NO SIDEWINDERS');
+        note(c, c.stingers ? 'NO STINGERS' : 'NO SIDEWINDERS');
         return;
       }
       const t = c.lock !== null ? c.units[c.lock] : null;
@@ -1287,9 +1348,8 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       s.sidewinder--;
       c.spent.sidewinder++;
       c.firedAt = c.time;
-      const p = add(add(eye, nose.right, c.nextSide * 3), nose.up, -1.5);
-      c.nextSide = -c.nextSide;
-      const stinger = h.frame === 'kiowa';
+      const p = add(add(eye, nose.right, launchSide(c, 'sidewinder') * 3), nose.up, -1.5);
+      const stinger = c.stingers;
       const q = seekerQuality(t, world, eye);
       if (q < WEAK_TONE) note(c, 'WEAK TONE');
       const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
@@ -1344,7 +1404,9 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       }
       c.firedAt = c.time;
       shotFrom(c, eye, realistic);
-      for (const side of [-1, 1]) {
+      // a pair, one from each wing; with pods of this warhead on one wing only, both from there
+      const only = c.sides[fl ? 'flechette' : 'he'];
+      for (const side of only ? [only, only] : [-1, 1]) {
         if ((fl ? s.flechette : s.rockets - s.flechette) <= 0) break;
         s.rockets--;
         if (fl) s.flechette--;
@@ -1397,8 +1459,7 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
   s.starstreak--;
   c.firedAt = c.time;
-  const p = add(add(eye, nose.right, c.nextSide * 2.5), nose.up, -1.8);
-  c.nextSide = -c.nextSide;
+  const p = add(add(eye, nose.right, launchSide(c, 'starstreak') * 2.5), nose.up, -1.8);
   const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
   const wander = Math.abs(gauss(c.rand)) * STARSTREAK_WANDER;
   c.missiles.push({
@@ -1471,7 +1532,7 @@ function hellfireHasTarget(c: Combat): boolean {
   return team !== null || mateSpot(c) !== null || c.stored.some((e) => c.units[e.id].alive);
 }
 
-/** A Hellfire at a bridge's span (PLAN.md 24.2): it flies to that fixed point. */
+/** A Hellfire at a bridge's span (PLAN.md 24.2): our laser holds the fixed point, or the seeker remembers it. */
 function fireAtSpan(c: Combat, h: Heli, world: World, realistic: boolean, at: Vec3): boolean {
   const eye = eyePos(h);
   const nose = viewAxes(h, 0);
@@ -1479,20 +1540,19 @@ function fireAtSpan(c: Combat, h: Heli, world: World, realistic: boolean, at: Ve
     note(c, 'HELLFIRE MASKED. CLIMB');
     return false;
   }
-  c.stores.hellfire--;
-  c.spent.hellfire++;
+  const lb = spendHellfire(c);
   c.firedAt = c.time;
   shotFrom(c, eye, realistic);
   c.hellfireAt = c.time;
-  c.nextSide = -c.nextSide;
-  const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
-  const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
+  const side = launchSide(c, lb ? 'longbow' : 'hellfire');
+  const p = add(add(eye, nose.right, side * 2.2), nose.up, -2);
+  const out = add(add(nose.fwd, nose.right, side * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
   c.missiles.push({
     kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0, from: eye,
-    point: at, aim: at, code: 'own', ...clearHeight(world, p, at),
+    point: at, aim: at, laser: realistic && !lb, spotAt: c.time, code: 'own', ...clearHeight(world, p, at),
   });
   c.events.push({ sound: 'hellfire', p: eye });
-  note(c, 'HELLFIRE ON THE BRIDGE');
+  note(c, `${lb ? 'LONGBOW' : 'HELLFIRE'} ON THE BRIDGE`);
   return true;
 }
 
@@ -1525,6 +1585,13 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
     if (!ripple) note(c, 'NO HELLFIRES');
     return false;
   }
+  // the kind up is out: the other comes up, as the rocket warheads do
+  if (hellfiresOf(c.stores, c.hellfireKind) <= 0) {
+    c.hellfireKind = otherKind(c.hellfireKind);
+    if (!ripple) note(c, c.hellfireKind === 'laser' ? 'NO LONGBOWS. LASER HELLFIRES' : 'NO LASER HELLFIRES. LONGBOWS');
+    return false;
+  }
+  const lb = c.hellfireKind === 'longbow';
   // no lock and nothing else to go for: a bridge's span under the crosshair (PLAN.md 24.2)
   if (c.lock === null && !ripple && !hellfireHasTarget(c)) {
     const span = spanInSight(world, eyePos(h), viewAxes(h, 0).fwd, HELLFIRE_BRIDGE_RANGE, HELLFIRE_BRIDGE_AIM, (p) => lineOfSight(world, eyePos(h), p));
@@ -1532,6 +1599,13 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   }
   const target = hellfireTarget(c, h, ripple);
   if (target === null) return false;
+  // realistic: one laser serves one missile at a time. A press too soon after the last, for a target
+  // the laser is not on, waits its turn: fired straight off it would reach its target unlased and miss
+  if (realistic && !lb && !ripple && target !== c.lock && !teamOn(c, target) && mateSpot(c)?.id !== target && c.time - c.hellfireAt < RIPPLE_REALISTIC) {
+    if (c.hellfireQueue < MAX_STORED) c.hellfireQueue++;
+    note(c, `HELLFIRE QUEUED (${c.hellfireQueue})`);
+    return true;
+  }
   // a stored target that moved while you were on the ground: only where it was is known
   const blind = target !== c.lock && !teamOn(c, target) && !!c.stored.find((e) => e.id === target)?.stale;
   const eye = eyePos(h);
@@ -1540,17 +1614,17 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
     note(c, 'HELLFIRE MASKED. CLIMB');
     return false;
   }
-  c.stores.hellfire--;
-  c.spent.hellfire++;
+  spendHellfire(c);
   c.firedAt = c.time;
   shotFrom(c, eye, realistic);
   c.hellfireAt = c.time;
-  c.nextSide = -c.nextSide;
-  const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
-  const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
+  const side = launchSide(c, lb ? 'longbow' : 'hellfire');
+  const p = add(add(eye, nose.right, side * 2.2), nose.up, -2);
+  const out = add(add(nose.fwd, nose.right, side * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
   c.missiles.push({
     kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0, from: eye,
-    target, aim: knownPos(c, target), blind,
+    // a Longbow's radar seeker finds its own target: fire and forget, and smoke does not hide it
+    target, aim: knownPos(c, target), laser: realistic && !lb, spotAt: target === c.lock ? c.time : -99, blind,
     // at the team's target, or the other player's, and not our own lock: their laser code
     code: target === c.lock ? 'own' : teamOn(c, target) ? 'team' : mateSpot(c)?.id === target ? 'mate' : 'own',
     ...clearHeight(world, p, knownPos(c, target)),
@@ -1558,10 +1632,32 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
   c.events.push({ sound: 'hellfire', p: eye });
   const slot = c.stored.findIndex((e) => e.id === target);
   const m = c.missiles[c.missiles.length - 1];
-  if (m.code === 'mate') note(c, `HELLFIRE ON ${c.coop!.mates[0].name}'S LASER`);
-  else if (m.code === 'team') note(c, 'HELLFIRE ON TEAM LASER');
-  else if (slot >= 0) note(c, blind ? `HELLFIRE ON LAST KNOWN ${slot + 1}` : `HELLFIRE ON TARGET ${slot + 1}`);
+  const name = lb ? 'LONGBOW' : 'HELLFIRE';
+  if (m.code === 'mate') note(c, lb ? `LONGBOW AT ${c.coop!.mates[0].name}'S TARGET` : `HELLFIRE ON ${c.coop!.mates[0].name}'S LASER`);
+  else if (m.code === 'team') {
+    // the seeker sees their spot only from near their own line to the target
+    if (m.laser && c.team && !teamAngleOk(c.team, unitCentre(c.units[target]), eye)) note(c, 'POOR ANGLE FOR TEAM LASER');
+    else note(c, lb ? 'LONGBOW AT TEAM TARGET' : 'HELLFIRE ON TEAM LASER');
+  } else if (slot >= 0) note(c, blind ? `${name} ON LAST KNOWN ${slot + 1}` : `${name} ON TARGET ${slot + 1}`);
   return true;
+}
+
+/** Hellfires of one kind aboard. */
+export function hellfiresOf(s: Stores, k: HellfireKind): number {
+  return k === 'longbow' ? s.longbow : s.hellfire - s.longbow;
+}
+
+const otherKind = (k: HellfireKind): HellfireKind => (k === 'laser' ? 'longbow' : 'laser');
+
+/** One Hellfire of the kind up off the rails; true if it was a Longbow. */
+function spendHellfire(c: Combat): boolean {
+  const lb = c.hellfireKind === 'longbow' && c.stores.longbow > 0;
+  c.stores.hellfire--;
+  if (lb) {
+    c.stores.longbow--;
+    c.spent.longbow++;
+  } else c.spent.hellfire++;
+  return lb;
 }
 
 /** Stored targets: the dead drop out, the ones in sight are seen where they are now. */
@@ -1625,11 +1721,25 @@ function timeToGo(m: Missile): number {
   return Math.hypot(m.aim[0] - m.p[0], m.aim[2] - m.p[2]) / Math.max(len(m.v), HELLFIRE_SPEED * 0.5);
 }
 
+/** Realistic: the target of the laser-riding Hellfire due first that TADS can see, or null. */
+function nextLaserTarget(c: Combat, h: Heli, world: World): number | null {
+  const eye = eyePos(h);
+  const due = c.missiles.filter((m) => m.kind === 'hellfire' && m.laser && (m.code ?? 'own') === 'own' && m.target !== undefined).sort((a, b) => timeToGo(a) - timeToGo(b));
+  for (const m of due) {
+    const u = c.units[m.target!];
+    const d = sub(unitCentre(u), eye);
+    if (u.alive && len(d) < TADS_RANGE && inGimbal(h, d) && lineOfSight(world, eye, unitCentre(u))) return u.id;
+  }
+  return null;
+}
+
 /** What the Hellfire readout shows: how many are flying, and the next one's time to impact. */
 export interface HellfireStatus {
   inFlight: number;
   /** Seconds to impact of the one due first. */
   tgo: number;
+  /** Realistic: the one due first has no laser on its target. */
+  needsLaser: boolean;
   /** Its stored target number (1 to 4), or 0. */
   slot: number;
   /** It rides the ground team's laser. */
@@ -1643,6 +1753,7 @@ export function hellfireStatus(c: Combat): HellfireStatus | null {
   return {
     inFlight: flying.length,
     tgo: timeToGo(m),
+    needsLaser: !!m.laser && !m.point && (m.code === 'team' ? teamSpot(c)?.id !== m.target : m.code === 'mate' ? mateSpot(c)?.id !== m.target : c.lock === null || c.lock !== m.target),
     slot: c.stored.findIndex((e) => e.id === m.target) + 1,
     team: m.code === 'team' || m.code === 'mate',
   };
@@ -1824,12 +1935,19 @@ function stepMissiles(c: Combat, world: World, dt: number) {
       }
       explode(c, m, at, hit?.u ?? null, hit?.miss, world);
       alarmAt(c, world, at, m.from);
+      laserDone(c, m);
       continue;
     }
     m.p = p1;
     if (m.life > 0) keep.push(m);
+    else laserDone(c, m);
   }
   c.missiles = keep;
+}
+
+/** A laser-riding Hellfire on the lock is done: the laser may move to the next one's target. */
+function laserDone(c: Combat, m: Missile) {
+  if (m.kind === 'hellfire' && m.laser && (m.code ?? 'own') === 'own' && (c.lock === null || c.lock === m.target)) c.handoff = true;
 }
 
 /**
@@ -1877,11 +1995,42 @@ function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   let tc: Vec3 | null = null;
   // at a bridge: the point stays where it is
   if (m.point) tc = m.point;
-  else {
-    // fire and forget, in both flight modes: it keeps its target, or flies to where it was if
-    // something else got it. A stored target that moved out of sight: where it was last seen
+  else if (!m.laser) {
+    // fire and forget: it keeps its target, or flies to where it was if something else got it
     if (own && own.alive && !m.blind) m.aim = unitCentre(own);
     tc = m.aim ?? null;
+  } else {
+    // the spot of its own code: our laser on the lock, or the ground team's
+    const team = m.code === 'team';
+    const lased = team ? teamSpot(c) : m.code === 'mate' ? mateSpot(c) : c.lock !== null && c.units[c.lock].alive ? c.units[c.lock] : null;
+    const spot = lased ? unitCentre(lased) : null;
+    if (timeToGo(m) > HELLFIRE_TERMINAL) {
+      // the loft, to where its target was last seen; the laser on that target keeps it up to date
+      if (spot && lased!.id === m.target) {
+        m.aim = spot;
+        m.spotAt = c.time;
+      }
+      tc = m.aim ?? null;
+    } else {
+      // the seeker takes the laser spot it can see ahead, whatever it is on
+      const a = spot ? Math.acos(Math.max(-1, Math.min(1, dot(dir, norm(sub(spot, m.p)))))) : Infinity;
+      const angleOk = !team || !c.team || teamAngleOk(c.team, spot ?? m.p, m.p);
+      if (spot && a < HELLFIRE_SEEKER && angleOk && lineOfSight(world, m.p, spot)) {
+        m.aim = spot;
+        m.spotAt = c.time;
+        m.target = lased!.id;
+      } else if (spot && !m.obscured && smokeBlocks(world.smoke, m.p, spot)) {
+        // the spot is behind smoke: the seeker loses it
+        m.obscured = true;
+        note(c, 'TARGET OBSCURED');
+        if (c.time - c.alertAt > 2) {
+          c.alert = 'HELLFIRE: TARGET OBSCURED';
+          c.alertAt = c.time;
+        }
+      }
+      // no spot for a while: it goes straight on
+      tc = c.time - (m.spotAt ?? -99) <= HELLFIRE_GRACE ? (m.aim ?? null) : null;
+    }
   }
   if (tc) {
     const ground = Math.hypot(tc[0] - m.p[0], tc[2] - m.p[2]);
@@ -1933,8 +2082,13 @@ function selectWeapon(c: Combat, w: Weapon) {
       c.selected = 'starstreak';
       return;
     }
-    if (c.selected === 'starstreak') note(c, 'AIM-9');
+    if (c.selected === 'starstreak') note(c, c.stingers ? 'STINGER' : 'AIM-9');
   }
+  // the Hellfire key again, with both kinds aboard: laser or Longbow
+  if (w === 'hellfire' && c.selected === 'hellfire' && hellfiresOf(s, otherKind(c.hellfireKind)) > 0) {
+    c.hellfireKind = otherKind(c.hellfireKind);
+    note(c, c.hellfireKind === 'longbow' ? 'LONGBOW' : 'LASER HELLFIRE');
+  } else if (w === 'hellfire' && hellfiresOf(s, c.hellfireKind) <= 0 && hellfiresOf(s, otherKind(c.hellfireKind)) > 0) c.hellfireKind = otherKind(c.hellfireKind);
   const he = s.rockets - s.flechette;
   if (w === 'rockets' && c.selected === 'rockets') {
     const next: Warhead = c.warhead === 'he' ? 'flechette' : 'he';
@@ -1947,14 +2101,18 @@ function selectWeapon(c: Combat, w: Weapon) {
 }
 
 /** The weapons page: this weapon and warhead, if any is left; a rocket pick without a warhead keeps the one up while it lasts. */
-function pickWeapon(c: Combat, w: Weapon, warhead?: Warhead) {
+function pickWeapon(c: Combat, w: Weapon, warhead?: Warhead, kind?: HellfireKind) {
   const s = c.stores;
   const he = s.rockets - s.flechette;
-  if (w === 'rockets') {
+  if (w === 'hellfire' && s.hellfire > 0) {
+    const want = kind ?? (hellfiresOf(s, c.hellfireKind) > 0 ? c.hellfireKind : otherKind(c.hellfireKind));
+    if (hellfiresOf(s, want) <= 0) return note(c, want === 'longbow' ? 'NO LONGBOWS' : 'NO LASER HELLFIRES');
+    c.hellfireKind = want;
+  } else if (w === 'rockets') {
     const want = warhead ?? (c.warhead === 'flechette' ? (s.flechette > 0 ? 'flechette' : 'he') : he > 0 ? 'he' : 'flechette');
     if ((want === 'he' ? he : s.flechette) <= 0) return note(c, want === 'he' ? 'NO HE ROCKETS' : 'NO FLECHETTES');
     c.warhead = want;
-  } else if (s[w] <= 0) return note(c, `NO ${WEAPON_NAMES[w]}S`.replace('CANNONS', 'ROUNDS'));
+  } else if (s[w] <= 0) return note(c, `NO ${w === 'sidewinder' && c.stingers ? 'STINGER' : WEAPON_NAMES[w]}S`.replace('CANNONS', 'ROUNDS'));
   c.selected = w;
 }
 

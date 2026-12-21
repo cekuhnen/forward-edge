@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_KIOWA, DEFAULT_LOADOUT, storesFor, type AnyLoadout, type Loadout } from '../sim/loadout';
+import { copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, paired, storesFor, type AnyLoadout, type Loadout } from '../sim/loadout';
 import { MFD_SCREEN } from './cockpitLayout';
 import { weaponsPick, type WeaponsPageState } from './weaponsPage';
 
-const page = (loadout: AnyLoadout, kiowa = false): WeaponsPageState => ({ loadout, stores: storesFor(loadout), selected: 'cannon', warhead: 'he', kiowa });
+const page = (loadout: AnyLoadout, kiowa = false): WeaponsPageState => ({ loadout, stores: storesFor(loadout), selected: 'cannon', warhead: 'he', hellfireKind: 'laser', kiowa });
 const r = MFD_SCREEN;
 /** The list's rows start this far down the screen (weaponsPage.ts LIST_DY), 6.5 apart, two columns. */
 const row = (i: number): [number, number] => [r.x + 3 + (i % 2) * (r.w / 2), r.y + 24 + Math.floor(i / 2) * 6.5 + 2];
 
 describe('the weapons page', () => {
   it('a click on a line picks that weapon and warhead', () => {
-    const l: Loadout = { ...DEFAULT_LOADOUT, outerMix: 'he12', inner: 'starstreak' };
+    const l: Loadout = paired('rockets19', 'starstreak', { mixes: ['he12', 'he', 'he', 'he12'] });
     const p = page(l);
     // GUN, HE, FLE, AIM9, STRK, CHF, FLR (no Hellfires aboard)
     expect(weaponsPick(p, ...row(0))).toEqual({ weapon: 'cannon' });
@@ -23,7 +23,7 @@ describe('the weapons page', () => {
   });
 
   it('a click on a station picks what hangs there', () => {
-    const p = page({ ...DEFAULT_LOADOUT });
+    const p = page(copyLoadout(DEFAULT_LOADOUT));
     const cx = r.x + r.w / 2, wy = r.y + 9;
     expect(weaponsPick(p, cx - 10, wy)?.weapon).toBe('hellfire');
     expect(weaponsPick(p, cx + 19, wy)?.weapon).toBe('rockets');

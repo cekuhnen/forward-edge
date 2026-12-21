@@ -52,7 +52,10 @@ function tally(world: World, heading: number, altitude: number, mode: 'wait' | '
   const out = { killed: 0, crippled: 0, missed: 0 };
   for (let seed = 1; seed <= 80; seed++) {
     const { c, h, hind } = hindAt(world, seed, heading, altitude, mode);
-    if (kiowa) h.frame = 'kiowa';
+    if (kiowa) {
+      h.frame = 'kiowa';
+      c.stingers = true;
+    }
     fireAt(c, h, world);
     run(c, h, world, 9);
     if (!hind.alive) out.killed++;

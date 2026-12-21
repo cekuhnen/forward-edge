@@ -10,11 +10,13 @@
 // Pure: no three.js, no DOM.
 
 import type { Stores } from './combat';
-import { storesFor, type Loadout } from './loadout';
+import { copyLoadout, storesFor, type Loadout } from './loadout';
 
-/** What the depot holds: Hellfires, 2.75 in rockets, Sidewinders. */
+/** What the depot holds: laser Hellfires, Longbows, 2.75 in rockets, Sidewinders (and the Stingers). */
 export interface Depot {
   hellfire: number;
+  /** Radar Hellfires (AGM-114L): few, and slow to come (PLAN.md section 30). */
+  longbow: number;
   rockets: number;
   sidewinder: number;
 }
@@ -30,10 +32,10 @@ export interface Company {
 }
 
 export const AIRCRAFT = 4;
-/** The depot at the start, and the most it holds: 24 Hellfires, 12 pods of 19 rockets, 8 Sidewinders. */
-export const DEPOT_START: Depot = { hellfire: 24, rockets: 12 * 19, sidewinder: 8 };
-/** What reaches the depot each war turn: 8 Hellfires, 4 pods' worth of rockets, 2 Sidewinders. */
-export const DEPOT_REFILL: Depot = { hellfire: 8, rockets: 4 * 19, sidewinder: 2 };
+/** The depot at the start, and the most it holds: 24 Hellfires, 8 Longbows, 12 pods of 19 rockets, 8 Sidewinders. */
+export const DEPOT_START: Depot = { hellfire: 24, longbow: 8, rockets: 12 * 19, sidewinder: 8 };
+/** What reaches the depot each war turn: 8 Hellfires, 2 Longbows, 4 pods' worth of rockets, 2 Sidewinders. */
+export const DEPOT_REFILL: Depot = { hellfire: 8, longbow: 2, rockets: 4 * 19, sidewinder: 2 };
 /** Easy flight: the depot refills this many times as fast. */
 export const EASY_REFILL = 2;
 /** A Hind raid put a forward base out of action: this share of the refill gets through. */
@@ -44,6 +46,12 @@ export const DAMAGE_MAX = 3;
 /** War turns a wounded pilot misses, and a downed wingman's crew is away. */
 export const WOUNDED = 1;
 export const WING_CREW = 2;
+
+/** A company saved before the Longbow (PLAN.md section 30) gets its stock. */
+export function fixCompany(c: Company): Company {
+  c.depot.longbow ??= DEPOT_START.longbow;
+  return c;
+}
 
 export function newCompany(): Company {
   return { depot: { ...DEPOT_START }, aircraft: Array.from({ length: AIRCRAFT }, () => 0), pilotOut: 0, wingCrew: 0 };
@@ -62,13 +70,13 @@ export function grounded(c: Company): 'wounded' | 'aircraft' | null {
 export const wingReady = (c: Company) => ready(c) >= 2 && c.wingCrew === 0;
 
 /** What a set of stores takes from the depot. */
-export function needOf(s: Pick<Stores, 'hellfire' | 'rockets' | 'sidewinder'>): Depot {
-  return { hellfire: s.hellfire, rockets: s.rockets, sidewinder: s.sidewinder };
+export function needOf(s: Pick<Stores, 'hellfire' | 'longbow' | 'rockets' | 'sidewinder'>): Depot {
+  return { hellfire: s.hellfire - s.longbow, longbow: s.longbow, rockets: s.rockets, sidewinder: s.sidewinder };
 }
 
 /** The depot holds this much. */
 export function inDepot(c: Company, need: Depot): boolean {
-  return need.hellfire <= c.depot.hellfire && need.rockets <= c.depot.rockets && need.sidewinder <= c.depot.sidewinder;
+  return need.hellfire <= c.depot.hellfire && need.longbow <= c.depot.longbow && need.rockets <= c.depot.rockets && need.sidewinder <= c.depot.sidewinder;
 }
 
 /** What a flight did to the company. */
@@ -88,6 +96,7 @@ export interface Flight {
 
 const take = (d: Depot, n: Depot) => {
   d.hellfire = Math.max(0, d.hellfire - n.hellfire);
+  d.longbow = Math.max(0, d.longbow - n.longbow);
   d.rockets = Math.max(0, d.rockets - n.rockets);
   d.sidewinder = Math.max(0, d.sidewinder - n.sidewinder);
 };
@@ -113,7 +122,7 @@ export function nextTurn(c: Company, o: { easy?: boolean; raided?: boolean } = {
   c.pilotOut = Math.max(0, c.pilotOut - 1);
   c.wingCrew = Math.max(0, c.wingCrew - 1);
   const k = (o.easy ? EASY_REFILL : 1) * (o.raided ? RAIDED_REFILL : 1);
-  for (const key of ['hellfire', 'rockets', 'sidewinder'] as const) {
+  for (const key of ['hellfire', 'longbow', 'rockets', 'sidewinder'] as const) {
     c.depot[key] = Math.min(DEPOT_START[key], c.depot[key] + Math.floor(DEPOT_REFILL[key] * k));
   }
 }
@@ -123,24 +132,29 @@ export function companyLine(c: Company): string {
   return `${ready(c)} OF ${c.aircraft.length} AIRCRAFT READY, ${c.depot.hellfire} HELLFIRES`;
 }
 
-/** What a loadout takes from the depot that isn't there: the first station short, or null. */
-export function shortOf(c: Company, l: Loadout): 'outer' | 'inner' | 'tips' | null {
+/** What a loadout takes from the depot that isn't there: the first station short (0 to 3), the tips, or null. */
+export function shortOf(c: Company, l: Loadout): number | 'tips' | null {
   if (inDepot(c, needOf(storesFor(l)))) return null;
-  if (l.sidewinders && !inDepot(c, needOf(storesFor({ ...l, outer: 'empty', inner: 'empty' })))) return 'tips';
-  return l.outer !== 'empty' ? 'outer' : l.inner !== 'empty' ? 'inner' : 'tips';
+  if (l.tips !== 'empty' && !inDepot(c, needOf(storesFor(copyLoadout(l, { pylons: ['empty', 'empty', 'empty', 'empty'] }))))) return 'tips';
+  // outboard first, then inboard, left before right
+  const i = TRIM_ORDER.find((k) => l.pylons[k] !== 'empty');
+  return i ?? 'tips';
 }
 
-/** Take off what the depot can't fill, outer pair first, until it can. */
+/** The order stations come off when the depot is short: outboard, then inboard. */
+const TRIM_ORDER = [0, 3, 1, 2];
+
+/** Take off what the depot can't fill, outboard first, until it can. */
 export function trimToDepot(c: Company, l: Loadout) {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     const s = shortOf(c, l);
-    if (!s) return;
-    if (s === 'tips') l.sidewinders = false;
-    else l[s] = 'empty';
+    if (s === null) return;
+    if (s === 'tips') l.tips = 'empty';
+    else l.pylons[s] = 'empty';
   }
 }
 
-/** The arming screen's depot line, small: "DEPOT HF 14 RKT 190 AIM 6". */
+/** The arming screen's depot line, small: "HF 14 LB 8 RKT 190 AIM 6" (no room for the word DEPOT beside the Longbows). */
 export function depotLine(c: Company): string {
-  return `DEPOT HF ${c.depot.hellfire} RKT ${c.depot.rockets} AIM ${c.depot.sidewinder}`;
+  return `HF ${c.depot.hellfire} LB ${c.depot.longbow} RKT ${c.depot.rockets} AIM ${c.depot.sidewinder}`;
 }

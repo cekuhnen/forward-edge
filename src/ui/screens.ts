@@ -201,9 +201,9 @@ function drawRadio(g: Gfx, p: PauseInfo) {
 
 const SPOTTERS: [string, string[]][] = [
   ['GROUND TEAM', [
-    'On high ground near the primary: a blue box on the map.',
+    'On high ground near the primary: a blue box on the map, a green arc at the objective.',
     '{red:G} lases your lock, a stored target or the worst armour seen: 6-10 s to find, 25 s of laser, 40 s to move. {red:G} again: off.',
-    'No lock: {red:SPACE} fires at their target; hold it for one after another.',
+    'No lock: {red:SPACE} fires on their laser; hold it for one after another. Realistic: fire from inside the arc.',
     'Spotted, they are pinned: kill both shooters within 40 s or they are lost. A Hind near makes them go quiet.',
   ]],
   ['SCOUT HELICOPTER', [
@@ -410,7 +410,7 @@ export function drawDamage(g: Gfx, l: LandedInfo, hits: Hits, done: () => void) 
   const v = { cx: 57, top: 8, s: 0.72 };
   g.clip(5, 5, 104, 150, () => {
     const s = l.stores;
-    drawAirframeUnder(g, v, { rounds: s.cannon, fuel: l.fuel, chaff: s.chaff, flares: s.flares }, null, null);
+    drawAirframeUnder(g, v, { rounds: s.cannon, fuel: l.fuel, chaff: s.chaff, flares: s.flares }, null);
     const blink = Math.floor(performance.now() / 300) % 2 === 0;
     l.systems.forEach((st, i) => {
       if (!st || (st === 1 && !blink)) return;

@@ -8,7 +8,7 @@ import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './uni
 import { setRegion } from './region';
 import { spot } from './spotting';
 import { norm, type Vec3 } from './vec';
-import { DEFAULT_KIOWA, storesFor } from './loadout';
+import { copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, oneSided, stingersAboard, storesFor, type Loadout } from './loadout';
 
 const DT = 1 / 60;
 
@@ -1178,52 +1178,73 @@ describe('Hellfire targets', () => {
     });
   }
 
-  it('realistic too: two quick presses send both at once, and each kills its own', () => {
+  it('realistic: a press too soon for the laser is queued, and goes 3 s after the last', () => {
     const world = flatWorld();
     const { c, h } = pair(world);
     c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
     c.lock = 0;
     press(c, h, world, { realistic: true });
     press(c, h, world, { realistic: true });
+    expect(c.note).toBe('HELLFIRE QUEUED (1)');
+    expect(c.stores.hellfire).toBe(7);
+    run(c, h, world, 3, { realistic: true });
     expect(c.stores.hellfire).toBe(6);
-    run(c, h, world, 15, { realistic: true });
+    expect(c.hellfireQueue).toBe(0);
+  });
+
+  it('realistic: the laser moves on to the next missile\'s target after the first hits', () => {
+    const world = flatWorld();
+    const { c, h } = pair(world);
+    c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
+    c.lock = 0;
+    press(c, h, world, { realistic: true });
+    run(c, h, world, 3, { realistic: true });
+    press(c, h, world, { realistic: true });
+    let movedOn = false;
+    for (let t = 0; t < 15; t += DT) {
+      stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
+      if (!c.units[0].alive && c.lock === 1) movedOn = true;
+    }
+    expect(movedOn).toBe(true);
     expect(c.units.map((u) => u.alive)).toEqual([false, false]);
   });
 
-  it('fire and forget in both modes: lock something else, or lose the TADS, and it still hits', () => {
+  it('realistic: with the laser gone at the end the missile misses; easy, it still hits', () => {
     for (const realistic of [true, false]) {
-      for (const after of ['relock', 'optics'] as const) {
-        const world = flatWorld();
-        const { c, h } = setup(world, [['tank', 0, -2500], ['tank', 600, -1800]], 40);
-        aimAt(h, c.units[0]);
-        c.selected = 'hellfire';
-        c.lock = 0;
-        press(c, h, world, { realistic });
-        run(c, h, world, 2, { realistic });
-        if (after === 'relock') c.lock = 1;
-        else c.damage.systems[SYS.optics] = 2; // TADS gone: no laser, no new lock
-        run(c, h, world, 12, { realistic });
-        expect(c.units[0].alive, `${realistic ? 'realistic' : 'easy'}, ${after}`).toBe(false);
-        expect(c.units[1].alive).toBe(true);
-      }
+      const world = flatWorld();
+      const { c, h } = setup(world, [['tank', 0, -2500]], 40);
+      aimAt(h, c.units[0]);
+      c.selected = 'hellfire';
+      c.lock = 0;
+      press(c, h, world, { realistic });
+      run(c, h, world, 2, { realistic });
+      c.damage.systems[SYS.optics] = 2; // TADS gone: no laser, no new lock
+      run(c, h, world, 12, { realistic });
+      expect(c.units[0].alive, realistic ? 'realistic' : 'easy').toBe(realistic);
     }
   });
 
-  it('realistic: fired from behind a hill at a stored target, it hits without popping up', () => {
-    const world = flatWorld();
-    const hill = makeHill(0, -1500, 40, 200, 6, 0, 1, 0);
-    world.hills.push(hill);
-    for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
-    const { c, h } = setup(world, [['tank', 0, -2500]], 8);
-    expect(lineOfSight(world, eyePos(h), [0, 1.4, -2500])).toBe(false);
-    h.heading = 0;
-    c.selected = 'hellfire';
-    c.stored = [{ id: 0, p: [0, 1.4, -2500] }];
-    press(c, h, world, { realistic: true });
-    expect(c.stores.hellfire).toBe(7);
-    expect(c.lock).toBeNull();
-    run(c, h, world, 14, { realistic: true });
-    expect(c.units[0].alive).toBe(false);
+  it('realistic: fired from behind a hill at a stored target, it hits if you pop up to lase at the end', () => {
+    for (const popUp of [true, false]) {
+      const world = flatWorld();
+      const hill = makeHill(0, -1500, 40, 200, 6, 0, 1, 0);
+      world.hills.push(hill);
+      for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+      const { c, h } = setup(world, [['tank', 0, -2500]], 8);
+      expect(lineOfSight(world, eyePos(h), [0, 1.4, -2500])).toBe(false);
+      h.heading = 0;
+      c.selected = 'hellfire';
+      c.stored = [{ id: 0, p: [0, 1.4, -2500] }];
+      press(c, h, world, { realistic: true });
+      expect(c.stores.hellfire).toBe(7);
+      expect(c.lock).toBeNull();
+      for (let t = 0; t < 14 && c.missiles.length; t += DT) {
+        const m = c.missiles[0];
+        if (popUp && m && Math.hypot(m.p[0], m.p[2] + 2500) < 1600) h.y = 150;
+        stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
+      }
+      expect(c.units[0].alive, popUp ? 'popped up' : 'stayed down').toBe(!popUp);
+    }
   });
 });
 
@@ -1322,5 +1343,121 @@ describe('rugged terrain and the enemy', () => {
     const eye: [number, number, number] = [world.home.x, terrainHeight(world, world.home.x, world.home.z) + 20, world.home.z];
     const hidden = c.units.filter((u) => !lineOfSight(world, eye, [u.x, u.y + 2, u.z]));
     expect(hidden.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the Apache\'s loads, station by station', () => {
+  const tankAhead = () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -2500], ['tank', 60, -2500]], 40);
+    aimAt(h, c.units[0]);
+    return { world, c, h };
+  };
+  /** Which way from the eye each new missile of this kind started: -1 left, 1 right (facing north, right is +x). */
+  const sidesOf = (c: Combat, h: Heli, kind: string) => c.missiles.filter((m) => m.kind === kind).map((m) => Math.sign(m.p[0] - eyePos(h)[0]));
+
+  it('Hellfires on the left wing only all leave from the left; on both, by turns', () => {
+    for (const pylons of [['empty', 'hellfire', 'empty', 'empty'], ['empty', 'hellfire', 'hellfire', 'empty']] as Loadout['pylons'][]) {
+      const { world, c, h } = tankAhead();
+      c.sides = oneSided(copyLoadout(DEFAULT_LOADOUT, { pylons }));
+      c.selected = 'hellfire';
+      c.lock = 0;
+      press(c, h, world);
+      c.lock = 1;
+      press(c, h, world);
+      expect(sidesOf(c, h, 'hellfire'), pylons.join()).toEqual(pylons[2] === 'empty' ? [-1, -1] : [-1, 1]);
+    }
+  });
+
+  it('a rocket pod on the right wing only fires its pair from the right', () => {
+    const { world, c, h } = tankAhead();
+    const l = copyLoadout(DEFAULT_LOADOUT, { pylons: ['empty', 'hellfire', 'hellfire', 'rockets19'] });
+    c.stores = storesFor(l);
+    c.sides = oneSided(l);
+    c.selected = 'rockets';
+    c.lock = 0;
+    press(c, h, world);
+    expect(sidesOf(c, h, 'rocket')).toEqual([1, 1]);
+  });
+
+  it('Stingers on the tips fly as Stingers, and are named so', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['hind', 0, -2500]]);
+    const u = c.units[0];
+    u.y = 60;
+    u.air = { vx: 0, vy: 0, vz: 0, mode: 'lift', modeTime: 0, gunCool: 0, falling: false };
+    aimAt(h, u);
+    const l = copyLoadout(DEFAULT_LOADOUT, { tips: 'stinger' });
+    c.stores = storesFor(l);
+    c.stingers = stingersAboard(l);
+    select(c, h, world, 'sidewinder');
+    c.lock = 0;
+    press(c, h, world);
+    expect(c.missiles.find((m) => m.kind === 'sidewinder')?.stinger).toBe(true);
+    expect(c.stores.sidewinder).toBe(3);
+    c.stores.sidewinder = 0;
+    press(c, h, world);
+    expect(c.note).toBe('NO STINGERS');
+  });
+});
+
+describe('laser Hellfires and Longbows', () => {
+  /** A tank ahead, the given Hellfires aboard (laser and Longbow), Hellfire up, the tank locked. */
+  const armed = (laser: number, longbow: number) => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -2500], ['tank', 300, -2600]], 40);
+    aimAt(h, c.units[0]);
+    c.stores = { ...c.stores, hellfire: laser + longbow, longbow };
+    select(c, h, world, 'hellfire');
+    c.lock = 0;
+    return { world, c, h };
+  };
+
+  it('6 again switches between them while both are aboard; with only Longbows, they come up at once', () => {
+    const { world, c, h } = armed(4, 4);
+    expect(c.hellfireKind).toBe('laser');
+    select(c, h, world, 'hellfire');
+    expect(c.hellfireKind).toBe('longbow');
+    expect(c.note).toBe('LONGBOW');
+    select(c, h, world, 'hellfire');
+    expect(c.hellfireKind).toBe('laser');
+    const only = armed(0, 4);
+    expect(only.c.hellfireKind).toBe('longbow');
+  });
+
+  it('realistic: with the TADS gone mid-flight a laser Hellfire misses and a Longbow still hits', () => {
+    for (const kind of ['laser', 'longbow'] as const) {
+      const { world, c, h } = kind === 'laser' ? armed(4, 0) : armed(0, 4);
+      press(c, h, world, { realistic: true });
+      expect(c.stores.hellfire).toBe(3);
+      expect(c.stores.longbow).toBe(kind === 'longbow' ? 3 : 0);
+      run(c, h, world, 2, { realistic: true });
+      c.damage.systems[SYS.optics] = 2;
+      run(c, h, world, 12, { realistic: true });
+      expect(c.units[0].alive, kind).toBe(kind === 'laser');
+    }
+  });
+
+  it('realistic: Longbows are not queued for the laser; two quick presses send two', () => {
+    const { world, c, h } = armed(0, 8);
+    c.stored = [{ id: 0, p: [0, 1.4, -2500] }, { id: 1, p: [300, 1.4, -2600] }];
+    press(c, h, world, { realistic: true });
+    press(c, h, world, { realistic: true });
+    expect(c.stores.longbow).toBe(6);
+    expect(c.hellfireQueue).toBe(0);
+    run(c, h, world, 15, { realistic: true });
+    expect(c.units.map((u) => u.alive)).toEqual([false, false]);
+    expect(c.spent).toMatchObject({ hellfire: 0, longbow: 2 });
+  });
+
+  it('out of the kind up, the other comes up; the weapons page picks either', () => {
+    const { world, c, h } = armed(4, 0);
+    c.hellfireKind = 'longbow';
+    press(c, h, world);
+    expect(c.note).toBe('NO LONGBOWS. LASER HELLFIRES');
+    expect(c.hellfireKind).toBe('laser');
+    stepCombat(c, h, world, { ...idle(), pick: { weapon: 'hellfire', hellfire: 'longbow' } }, DT);
+    expect(c.note).toBe('NO LONGBOWS');
+    expect(c.hellfireKind).toBe('laser');
   });
 });

@@ -234,7 +234,7 @@ export const HIND_BREAK_OFF = 0.5;
  * Section 23: our air-to-air missiles. It may see one leave the rail (off its nose, side, tail),
  * less when busy with other prey and much less when it has not seen you; then, a moment later,
  * it drops a flare salvo while it has any and breaks: a hard turn across the missile's line and
- * a dive, holding fire. A Hellfire flies to its target on its own: none of this fools it.
+ * a dive, holding fire. A Hellfire is laser guided: none of this fools it.
  */
 export const LAUNCH_SEEN = { nose: 0.85, side: 0.55, tail: 0.2 };
 const LAUNCH_BUSY = 0.5;

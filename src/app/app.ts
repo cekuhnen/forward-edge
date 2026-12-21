@@ -9,13 +9,13 @@ import { Input } from './input';
 import { Sound } from '../audio/sound';
 import { WorldView } from '../render/world';
 import { loadRoster, saveRoster, type Roster } from '../save/roster';
-import { DEFAULT_KIOWA, DEFAULT_LOADOUT, type KiowaLoadout, type Loadout } from '../sim/loadout';
+import { copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, type KiowaLoadout, type Loadout } from '../sim/loadout';
 import { KiowaArmingScreen } from './kiowaArming';
 import type { Mission, MissionOptions } from '../sim/mission';
 import type { UnitGroup } from '../sim/units';
 import { warOffers, type OfferKind } from '../sim/offers';
 import { markFlanks, type Side } from '../sim/theater';
-import { grounded, newCompany, type Company } from '../sim/company';
+import { fixCompany, grounded, newCompany, type Company } from '../sim/company';
 import { StandDownScreen } from './companyScreens';
 import { ChoiceScreen } from './warScreens';
 import { riskFactor } from '../sim/scoring';
@@ -101,7 +101,7 @@ export class App {
   private turnClock = 0;
   /** The mission being prepared or flown. */
   mission: Mission | null = null;
-  loadout: Loadout = { ...DEFAULT_LOADOUT };
+  loadout: Loadout = copyLoadout(DEFAULT_LOADOUT);
   /** The Kiowa's load, for a co-op pilot in the Kiowa seat. */
   kiowaLoadout: KiowaLoadout = { ...DEFAULT_KIOWA };
 
@@ -221,7 +221,7 @@ export class App {
     if (this.coop?.open && this.coop.role === 'guest') return null;
     const w = this.war;
     if (!w || !this.onOwnSector) return null;
-    return (w.company ??= newCompany());
+    return fixCompany((w.company ??= newCompany()));
   }
 
   /** The flight in progress, for the browser console. */

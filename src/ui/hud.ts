@@ -10,7 +10,7 @@ import { PAL } from '../render/palette';
 import { airspeedKt, torque, vsiFpm } from '../sim/flight';
 import { FT, KT, wrapPi } from '../sim/math';
 import { gridRef } from '../sim/terrain';
-import type { Stores, Warhead, Weapon } from '../sim/combat';
+import type { HellfireKind, Stores, Warhead, Weapon } from '../sim/combat';
 import type { CockpitState, TargetMark } from './cockpit';
 import { wrapText, type FontName } from './font';
 import { Gfx, W, H } from './gfx';
@@ -36,7 +36,8 @@ const CLASSIC_SHADES = ['#505050', '#8c8c8c', '#c8c8c8', '#ffffff'];
 const CLASSIC_RED = '#e0482a';
 
 /** What is left of a weapon; rockets by the warhead up (high explosive, or flechette). */
-export function weaponCount(st: Stores, w: Weapon, warhead: Warhead = 'he'): number {
+export function weaponCount(st: Stores, w: Weapon, warhead: Warhead = 'he', hf: HellfireKind = 'laser'): number {
+  if (w === 'hellfire') return hf === 'longbow' ? st.longbow : st.hellfire - st.longbow;
   if (w !== 'rockets') return st[w];
   return warhead === 'flechette' ? st.flechette : st.rockets - st.flechette;
 }
@@ -166,8 +167,9 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   drawWind(g, s, f.speedRight - 22, f.cy - 17, f.speedRight - 4);
 
   // selected weapon and range to the lock, under the airspeed
-  const count = weaponCount(s.stores, s.selected, s.warhead);
-  const short = s.heli.frame === 'kiowa' && s.selected === 'sidewinder' ? 'STGR' : s.selected === 'rockets' && s.warhead === 'flechette' ? 'FLE' : SHORT[s.selected];
+  const hf = s.hellfireKind ?? 'laser';
+  const count = weaponCount(s.stores, s.selected, s.warhead, hf);
+  const short = s.stingers && s.selected === 'sidewinder' ? 'STGR' : s.selected === 'hellfire' && hf === 'longbow' ? 'LBOW' : s.selected === 'rockets' && s.warhead === 'flechette' ? 'FLE' : SHORT[s.selected];
   hudText(g, `${short} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
   if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
   // decoys left, now the modern panel has no stores strip under the centre screen
@@ -260,8 +262,10 @@ function drawHellfireMarks(g: Gfx, s: CockpitState, cy: number, color: string) {
     hudText(g, 'L', m.x - Math.max(4, m.r) - 6, m.y - Math.max(4, m.r) - 6, TEAM_LASER, 'small');
   }
   if (t.team && (!t.teamAlarm || Math.floor(s.clock * 4) % 2 === 0)) hudText(g, t.team, W / 2 + 14, cy + 12, t.teamAlarm ? PAL.red : color, 'small');
-  // right of the crosshair, clear of the heading scale and the notes
-  if (t.hellfire) hudText(g, t.hellfire, W / 2 + 14, cy + 4, color, 'small');
+  if (t.hellfire && (!t.hellfireLase || Math.floor(s.clock * 4) % 2 === 0)) {
+    // right of the crosshair, clear of the heading scale and the notes
+    hudText(g, t.hellfire, W / 2 + 14, cy + 4, t.hellfireLase ? PROMPT : color, 'small');
+  }
 }
 
 function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {

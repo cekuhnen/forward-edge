@@ -2,11 +2,12 @@
 // on each wing station, and small weapon icons. Drawn in "square" units (equal on screen
 // across and down) and squashed into logical pixels, which are 1.2x taller than wide.
 
-import { MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, type Pod } from '../../sim/loadout';
+import { MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, SIDE_OF, SLOT_OF, type Pod, type Stations, type Tip } from '../../sim/loadout';
 import { PIXEL_ASPECT, type Gfx } from '../gfx';
 import type { Box } from '../widgets';
 
-export type Station = 'outer' | 'inner' | 'tips';
+/** A wing station, 0 to 3 (stations 1 to 4, left outboard to right outboard), or both wingtips. */
+export type Station = 0 | 1 | 2 | 3 | 'tips';
 
 const C = {
   body: '#8c8c96',
@@ -31,7 +32,7 @@ const C = {
 };
 
 /** Station x positions (square units from the centre line) and the wing's centre y. */
-const STATION_X: Record<Station, number> = { inner: 20, outer: 34, tips: 49 };
+const STATION_X = { inner: 20, outer: 34, tips: 49 };
 const WING_Y = 90;
 
 export interface AirframeView {
@@ -72,7 +73,7 @@ function missile(g: Gfx, v: AirframeView, x: number, y0: number, len: number, w:
   rect(g, v, x - h * 0.3, y0 + w * 1.6, h * 0.6, len - w * 2.4, hi);
 }
 
-function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak') {
+function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak' | 'stingers') {
   if (p === 'empty') {
     rect(g, v, x - 2, WING_Y - 3, 4, 6, C.bodyLo, C.line);
     return;
@@ -88,15 +89,26 @@ function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak')
     missile(g, v, x, WING_Y - 13, 26, 2, C.winder, '#ffffff');
     return;
   }
+  // two Stingers side by side on their launcher: smaller than the Sidewinder
+  if (p === 'stingers') {
+    rect(g, v, x - 3, WING_Y - 3, 6, 6, C.bodyLo, C.line);
+    for (const dx of [-1.5, 1.5]) missile(g, v, x + dx, WING_Y - 11, 22, 1.5, C.winder, '#ffffff');
+    return;
+  }
   // the Starstreak launcher: six tubes, two rows of three
   if (p === 'starstreak') {
     rect(g, v, x - 6, WING_Y - 4, 12, 7, C.bodyLo, C.line);
     for (const dx of [-3.4, 0, 3.4]) missile(g, v, x + dx, WING_Y - 12, 23, 1.6, C.winder, '#ffffff');
     return;
   }
-  if (p === 'hellfire') {
+  if (p === 'hellfire' || p === 'longbow') {
     rect(g, v, x - 6, WING_Y - 4, 12, 7, C.bodyLo, C.line); // launcher rails
-    for (const dx of [-3, 3]) missile(g, v, x + dx, WING_Y - 13, 27, 3.2, C.hellfire, C.hellfireHi);
+    // the Longbow a little longer, with the dark radome of its radar seeker on the nose
+    const len = p === 'longbow' ? 29 : 27;
+    for (const dx of [-3, 3]) {
+      missile(g, v, x + dx, WING_Y - 13 - (len - 27), len, 3.2, C.hellfire, C.hellfireHi);
+      if (p === 'longbow') shape(g, v, [[x + dx, WING_Y - 15], [x + dx + 1.6, WING_Y - 11], [x + dx - 1.6, WING_Y - 11]], C.line);
+    }
     return;
   }
   const w = p === 'rockets19' ? 9 : 6;
@@ -108,29 +120,41 @@ function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak')
   rect(g, v, x - w / 2, y0 + len * 0.55, w, 1, C.line);
 }
 
-/** Hang the stores on the wings; returns the click box of each station pair (both sides). */
-function stores(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Station | null, clock: number): Record<Station, Box[]> {
-  const boxes: Record<Station, Box[]> = { inner: [], outer: [], tips: [] };
-  for (const side of [-1, 1]) {
-    for (const st of ['inner', 'outer', 'tips'] as Station[]) {
-      const x = side * STATION_X[st];
-      if (load) store(g, v, x, st === 'tips' ? (load.tipStarstreak ? 'streak' : load.sidewinders ? 'winder' : 'empty') : load[st]);
-      const half = st === 'tips' ? 3.5 : 6.5;
-      const [bx, by] = P(v, x - half, WING_Y - 17);
-      const [ex, ey] = P(v, x + half, WING_Y + 17);
-      const b = { x: Math.floor(bx), y: Math.floor(by), w: Math.ceil(ex - bx), h: Math.ceil(ey - by) };
-      boxes[st].push(b);
-      if (pick === st && Math.floor(clock * 3) % 3 !== 0) g.frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, C.pick);
-    }
+/** Click boxes: one per wing station (0 to 3), and the two wingtips. */
+export interface StationBoxes {
+  pylons: Box[];
+  tips: Box[];
+}
+
+const TIP_ART: Record<Tip, 'winder' | 'stingers' | 'streak' | 'empty'> = { aim9: 'winder', stinger: 'stingers', starstreak: 'streak', empty: 'empty' };
+
+/**
+ * Hang the stores on the wings; returns the click boxes. Seen from below, the left wing (stations
+ * 1 and 2) is on our right. `pick`: the stations to frame.
+ */
+function stores(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Station[], clock: number): StationBoxes {
+  const out: StationBoxes = { pylons: [], tips: [] };
+  const blink = Math.floor(clock * 3) % 3 !== 0;
+  const hang = (x: number, half: number, what: Parameters<typeof store>[3] | null, picked: boolean): Box => {
+    if (what) store(g, v, x, what);
+    const [bx, by] = P(v, x - half, WING_Y - 17);
+    const [ex, ey] = P(v, x + half, WING_Y + 17);
+    const b = { x: Math.floor(bx), y: Math.floor(by), w: Math.ceil(ex - bx), h: Math.ceil(ey - by) };
+    if (picked && blink) g.frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, C.pick);
+    return b;
+  };
+  for (let i = 0; i < 4; i++) {
+    // from below the left wing is on our right
+    const x = -SIDE_OF(i) * STATION_X[SLOT_OF(i)];
+    out.pylons.push(hang(x, 6.5, load ? load.pylons[i] : null, pick.includes(i as Station)));
   }
-  return boxes;
+  for (const side of [-1, 1]) out.tips.push(hang(side * STATION_X.tips, 3.5, load ? TIP_ART[load.tips] : null, pick.includes('tips')));
+  return out;
 }
 
 export interface AirframeLoad {
-  inner: Pod;
-  outer: Pod;
-  sidewinders: boolean;
-  tipStarstreak?: boolean;
+  pylons: Stations<Pod>;
+  tips: Tip;
 }
 
 /** The four blades, see-through; the hub is hidden behind the body from below. */
@@ -172,7 +196,7 @@ export interface BayLevels {
  * port is on our right. Without a load the wings are drawn bare.
  * Returns station click boxes.
  */
-export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station | null, clock = 0): Record<Station, Box[]> {
+export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station[] = [], clock = 0): StationBoxes {
   // the rotor is above the aircraft, so behind everything from here
   rotor(g, v);
 
@@ -240,7 +264,7 @@ export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load
   return stores(g, v, load, pick, clock);
 }
 
-export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder' | 'starstreak';
+export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder' | 'starstreak' | 'stinger';
 
 /** A weapon as a small upright picture, filling the box (logical pixels). */
 export function drawWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim = false) {
@@ -265,6 +289,11 @@ export function drawWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim = false) {
     // a slim missile with its three darts fanned out of the nose
     upright(cx, 1.1, top + 3, bot, true);
     for (const dx of [-2.4, 0, 2.4]) g.poly([[cx + dx, top], [cx + dx + 0.8, top + 2.5], [cx + dx - 0.8, top + 2.5]], hi);
+  } else if (w === 'stinger') {
+    // a pair of small missiles, shorter than the Sidewinder, on one launcher
+    upright(cx - 2.5, 1, top + 3, bot, true);
+    upright(cx + 2.5, 1, top + 3, bot, true);
+    g.rect(cx - 5, bot - 5, 10, 1, lo);
   } else if (w === 'sidewinder') {
     upright(cx, 1.4, top, bot, true);
     g.poly([[cx - 1.4, top + 5], [cx - 3.4, top + 7], [cx + 3.4, top + 7], [cx + 1.4, top + 5]], col);

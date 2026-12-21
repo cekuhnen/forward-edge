@@ -8,8 +8,10 @@
 // the next target (3 s) each time one is destroyed. After that they go quiet and move to a
 // new spot for 40 seconds before they can lase again. G while they work turns the laser off.
 //
-// A Hellfire fired at the team's target goes for the target their laser found, so you can
-// fire from behind cover and never show yourself.
+// A Hellfire fired at the team's target rides the team's laser code: it homes on their spot,
+// not ours, so you can fire from behind cover and never show yourself. In Realistic flight
+// the seeker only sees their spot from within 60 degrees of the team's own line to the
+// target (the green arc on the map); from further round the side it misses.
 //
 // Risk: each second of lasing, every armed enemy that can see the team may spot them. Then
 // they are pinned down by the two nearest, named on the radio, until those are destroyed;
@@ -100,6 +102,8 @@ export const TEAM_ROCKETS = 25;
 const ROCKET_HIT = 0.65;
 const TEAM_BURST = 12;
 const TEAM_BURST_HIT = 0.5;
+/** Realistic: the seeker sees their spot only within this angle of the team's line to the target. */
+export const TEAM_ANGLE = 60 * Math.PI / 180;
 const EYE = 2;
 
 const CALLSIGNS = ['SABRE', 'GHOST', 'DAGGER', 'RANGER', 'TALON', 'VIKING'];
@@ -426,4 +430,12 @@ function bearingName(t: Team, u: Unit): string {
   const dirs = ['NORTH', 'NORTHEAST', 'EAST', 'SOUTHEAST', 'SOUTH', 'SOUTHWEST', 'WEST', 'NORTHWEST'];
   const km = (Math.hypot(u.x - t.p[0], u.z - t.p[2]) / 1000).toFixed(1);
   return `${km} KM ${dirs[Math.round(deg / 45) % 8]}`;
+}
+
+/** Realistic: a missile at `from` sees the team's spot on `target` (angle at the target under TEAM_ANGLE). */
+export function teamAngleOk(t: Team, target: Vec3, from: Vec3): boolean {
+  const a = Math.atan2(from[0] - target[0], from[2] - target[2]);
+  const b = Math.atan2(t.p[0] - target[0], t.p[2] - target[2]);
+  const d = Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  return d <= TEAM_ANGLE;
 }

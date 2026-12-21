@@ -54,7 +54,7 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | T | Store the locked target (Shift + T: clear all) |
 | G | Spotter: lase / laser off |
 | J | Scout helicopter: go forward / move to a new station |
-| 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun |
+| 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun. Pressed again: Starstreak, the other rocket warhead, laser Hellfire or Longbow |
 | F / C | Flare / chaff |
 | Shift + F / Shift + C (or 0 / 8) | IR jammer / radar jammer, on until pressed again (the R and I lamps show a green square while one runs). Enemy radar hears the radar jammer and finds you if it stays on too long; by night the IR jammer shows in their night sights |
 | Q / R / E | Look left / ahead / right |
@@ -125,10 +125,11 @@ A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else s
 
 Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.
 
-**Ground team.** A small team dug in on high ground near the primary objective. On the map they're a blue box.
+**Ground team.** A small team dug in on high ground near the primary objective. On the map they're a blue box, with a green arc at the objective.
 
 - Press **G** and they lase your locked target if they can see it, else your first stored target, else the most dangerous armour in sight. Finding it takes 6–10 seconds; then the laser stays on for 25 seconds, moving to the next target after each kill. After that they need 40 seconds to move. **G** again turns the laser off.
-- With their laser on and no lock of your own, **Space** fires at their target. Hold it to fire one after another.
+- With their laser on and no lock of your own, **Space** fires on their laser. Hold it to fire one after another.
+- In Realistic flight a laser Hellfire only sees their laser spot if you fire from inside the green arc. A Longbow doesn't need to: it finds the target with its own radar.
 - If they're spotted while lasing they get pinned down: kill the two enemies shooting at them within about 40 seconds, or the team is lost. A Hind nearby makes them go quiet until it leaves.
 
 **Scout helicopter (OH-58D).** It waits on the pad at home until you send it.

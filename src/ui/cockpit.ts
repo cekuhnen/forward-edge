@@ -2,7 +2,7 @@
 // (cockpitArt.ts) into the slots defined in cockpitLayout.ts.
 
 import { PAL } from '../render/palette';
-import type { Blip, Stores, Warhead, Weapon } from '../sim/combat';
+import type { Blip, HellfireKind, Stores, Warhead, Weapon } from '../sim/combat';
 import { LAMP_LETTERS, type SystemState } from '../sim/damage';
 import { airspeedKt, groundTrack, torque, vsiFpm, type Env, type Heli } from '../sim/flight';
 import { FT, wrapPi } from '../sim/math';
@@ -66,8 +66,10 @@ export interface Targeting {
   stored: (TargetMark & { n: number; stale?: boolean })[];
   /** The lock's stored number, or 0. */
   lockSlot: number;
-  /** Hellfires in flight: "HF 6S +1", or "HF TEAM 6S" at the ground team's target. */
+  /** Hellfires in flight: "HF 6S +1", or "LASE 2 3S" when the next one needs the laser. */
   hellfire: string;
+  /** The readout asks for the laser: it flashes. */
+  hellfireLase: boolean;
   /** The ground team's state: "TEAM LASE 18S", or empty. */
   team: string;
   /** Pinned down: it flashes red. */
@@ -106,6 +108,10 @@ export interface CockpitState {
   insZ: number;
   look: -1 | 0 | 1;
   stores: Stores;
+  /** The air-to-air missiles are Stingers (the Kiowa's, or the Apache's tip pairs). */
+  stingers?: boolean;
+  /** The Hellfire up: laser or Longbow. */
+  hellfireKind?: HellfireKind;
   selected: Weapon;
   /** The rocket warhead up: high explosive or flechette. */
   warhead?: Warhead;
@@ -701,8 +707,7 @@ function drawTadsPage(g: Gfx, s: CockpitState) {
 /** Weapons and countermeasures: two rows of three cells, the selected one lit. */
 function drawStores(g: Gfx, s: CockpitState) {
   const cells: [keyof Stores, string, string][] = [
-    // the Kiowa's air-to-air missile is the Stinger
-    ['sidewinder', s.heli.frame === 'kiowa' ? 'STG' : 'AIM', '#8cc4ff'],
+    ['sidewinder', s.stingers ? 'STG' : 'AIM', '#8cc4ff'],
     ['rockets', 'FFR', '#ffb040'],
     ['hellfire', 'HEL', '#ff6a5a'],
     ['chaff', 'CHF', '#c8d0d8'],

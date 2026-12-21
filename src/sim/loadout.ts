@@ -1,8 +1,10 @@
 // Arming: what hangs on the wings, how much it weighs, and what that gives the stores panel.
 //
-// Four inner wing stations take Hellfire quads, 19-rocket pods, 7-rocket pods or Starstreak
-// launchers, loaded in mirrored pairs (inboard pair, outboard pair). Wingtips take Sidewinders or
-// one Starstreak each (modern cockpit).
+// Four wing stations, numbered 1 to 4 from the left outboard to the right outboard as on the
+// real aircraft, each take a Hellfire quad, a 19-rocket pod, a 7-rocket pod or a Starstreak
+// launcher, each its own (PLAN.md section 29): the arming screen loads them in pairs unless told
+// otherwise. The wingtips, both alike, take a Sidewinder each, or in the modern cockpit two
+// Stingers or one Starstreak each.
 // Calibration from the reference video: 20,231 lb with 1,200 rounds, 374 gallons, 30 chaff,
 // 30 flares, 8 Hellfires, 38 rockets and 2 Sidewinders; two full 19-rocket pods are 1,040 lb.
 // The other item weights are assumptions.
@@ -10,8 +12,12 @@
 import type { Stores, Weapon } from './combat';
 import { FUEL_LB_PER_GAL } from './flight';
 
-/** `starstreak`: a launcher of six Starstreaks (PLAN.md section 26, modern cockpit only). */
-export type Pod = 'hellfire' | 'rockets19' | 'rockets7' | 'starstreak' | 'empty';
+/**
+ * `hellfire`: four laser Hellfires (AGM-114K, the 114A in the 1989 cockpit). `longbow`: four
+ * radar Hellfires (AGM-114L), fire and forget, modern cockpit only, scarce (PLAN.md section 30).
+ * `starstreak`: a launcher of six Starstreaks (PLAN.md section 26, modern cockpit only).
+ */
+export type Pod = 'hellfire' | 'longbow' | 'rockets19' | 'rockets7' | 'starstreak' | 'empty';
 
 /**
  * A rocket pod pair's warheads: all high explosive (M151), all flechette (M255A1), or the 19-tube
@@ -19,15 +25,17 @@ export type Pod = 'hellfire' | 'rockets19' | 'rockets7' | 'starstreak' | 'empty'
  */
 export type RocketMix = 'he' | 'he12' | 'fl12' | 'fl';
 
+/** What both wingtips carry: a Sidewinder, two Stingers or one Starstreak each, or nothing. */
+export type Tip = 'aim9' | 'stinger' | 'starstreak' | 'empty';
+
+/** Four of a kind, one per wing station, 1 to 4 from left outboard to right outboard. */
+export type Stations<T> = [T, T, T, T];
+
 export interface Loadout {
-  inner: Pod;
-  outer: Pod;
-  /** The warheads in each pair's rocket pods (ignored for Hellfires or nothing). */
-  innerMix: RocketMix;
-  outerMix: RocketMix;
-  sidewinders: boolean;
-  /** A Starstreak on each wingtip instead of the Sidewinders (never both). */
-  tipStarstreak?: boolean;
+  pylons: Stations<Pod>;
+  /** The warheads in each station's rocket pod (ignored for Hellfires or nothing). */
+  mixes: Stations<RocketMix>;
+  tips: Tip;
   rounds: number;
   /** Gallons, both tanks. */
   fuel: number;
@@ -35,19 +43,34 @@ export interface Loadout {
   flares: number;
 }
 
-export const POD_NAMES: Record<Pod, string> = { hellfire: '4 HELLFIRE', rockets19: '19 ROCKETS', rockets7: '7 ROCKETS', starstreak: '6 STARSTREAK', empty: 'EMPTY' };
-export const PODS: Pod[] = ['hellfire', 'rockets19', 'rockets7', 'starstreak', 'empty'];
-/** The pods without the Starstreak, for the 1989 cockpit. */
-export const PODS_1989: Pod[] = PODS.filter((p) => p !== 'starstreak');
+export const POD_NAMES: Record<Pod, string> = { hellfire: '4 HELLFIRE', longbow: '4 LONGBOW', rockets19: '19 ROCKETS', rockets7: '7 ROCKETS', starstreak: '6 STARSTREAK', empty: 'EMPTY' };
+export const PODS: Pod[] = ['hellfire', 'longbow', 'rockets19', 'rockets7', 'starstreak', 'empty'];
+/** The pods without the Longbow and the Starstreak, for the 1989 cockpit. */
+export const PODS_1989: Pod[] = PODS.filter((p) => p !== 'starstreak' && p !== 'longbow');
+/** Either kind of Hellfire quad. */
+export const isHellfirePod = (p: Pod) => p === 'hellfire' || p === 'longbow';
 /** Starstreaks in one pylon's launcher, and on one wingtip. */
 export const STARSTREAK_POD = 6;
 export const STARSTREAK_TIP = 1;
+/** Stingers on one wingtip's launcher (two-round, as on the air-to-air Stinger installation). */
+export const STINGER_TIP = 2;
+export const TIP_NAMES: Record<Tip, string> = { aim9: 'AIM-9L', stinger: '4 STINGER', starstreak: '2 STARSTREAK', empty: 'EMPTY' };
+/** What the wingtips take in each cockpit: the 1989 one only Sidewinders. */
+export const TIPS: Tip[] = ['aim9', 'stinger', 'starstreak', 'empty'];
+export const TIPS_1989: Tip[] = ['aim9', 'empty'];
+/** The station on the other wing from station i: 1 and 4, 2 and 3. */
+export const mirrorOf = (i: number) => 3 - i;
+/** Which side a station is on, and whether it is the outboard or inboard one. */
+export const SIDE_OF = (i: number): -1 | 1 => (i < 2 ? -1 : 1);
+export const SLOT_OF = (i: number): 'outer' | 'inner' => (i === 0 || i === 3 ? 'outer' : 'inner');
 
 /** One station's load, pounds. */
-const POD_LB: Record<Pod, number> = { hellfire: 470, rockets19: 520, rockets7: 230, starstreak: 330, empty: 0 };
-const SIDEWINDER_LB = 190;
-/** A Starstreak on its wingtip rail. */
-const STARSTREAK_TIP_LB = 70;
+/** A Longbow is about 8 lb heavier than a laser Hellfire (49 kg against 45). */
+const POD_LB: Record<Pod, number> = { hellfire: 470, longbow: 500, rockets19: 520, rockets7: 230, starstreak: 330, empty: 0 };
+/** One wingtip's load, pounds: a Sidewinder on its rail, a two-round Stinger launcher, a Starstreak. */
+const TIP_LB: Record<Tip, number> = { aim9: 190, stinger: 95, starstreak: 70, empty: 0 };
+/** Missiles on one wingtip. */
+const TIP_COUNT: Record<Tip, number> = { aim9: 1, stinger: STINGER_TIP, starstreak: STARSTREAK_TIP, empty: 0 };
 const ROUND_LB = 0.75;
 const CARTRIDGE_LB = 1;
 
@@ -64,7 +87,20 @@ export function maxWeight(tempF: number): number {
   return MAX_WEIGHT - Math.max(0, Math.round(tempF - 50)) * 40;
 }
 
-export const DEFAULT_LOADOUT: Loadout = { inner: 'hellfire', outer: 'rockets19', innerMix: 'he', outerMix: 'he', sidewinders: true, rounds: 1200, fuel: 374, chaff: 30, flares: 30 };
+export const DEFAULT_LOADOUT: Readonly<Loadout> = {
+  pylons: ['rockets19', 'hellfire', 'hellfire', 'rockets19'], mixes: ['he', 'he', 'he', 'he'], tips: 'aim9', rounds: 1200, fuel: 374, chaff: 30, flares: 30,
+};
+
+/** A copy that shares no arrays with the one it came from: change it freely. */
+export function copyLoadout(l: Readonly<Loadout>, change: Partial<Loadout> = {}): Loadout {
+  const c = { ...l, ...change };
+  return { ...c, pylons: [...c.pylons] as Stations<Pod>, mixes: [...c.mixes] as Stations<RocketMix> };
+}
+
+/** The same load on both stations of each pair: outboard on 1 and 4, inboard on 2 and 3. */
+export function paired(outer: Pod, inner: Pod, change: Partial<Loadout> = {}): Loadout {
+  return copyLoadout(DEFAULT_LOADOUT, { pylons: [outer, inner, inner, outer], ...change });
+}
 
 /** The warhead mixes a pod can take, in the order the arming screen steps through them. */
 export function mixesFor(p: Pod): RocketMix[] {
@@ -95,7 +131,7 @@ export function mixName(p: Pod, m: RocketMix): string {
 }
 
 function storesWeight(l: Loadout): number {
-  return 2 * (POD_LB[l.inner] + POD_LB[l.outer]) + (l.tipStarstreak ? 2 * STARSTREAK_TIP_LB : l.sidewinders ? 2 * SIDEWINDER_LB : 0) + l.rounds * ROUND_LB + (l.chaff + l.flares) * CARTRIDGE_LB;
+  return l.pylons.reduce((a, p) => a + POD_LB[p], 0) + 2 * TIP_LB[l.tips] + l.rounds * ROUND_LB + (l.chaff + l.flares) * CARTRIDGE_LB;
 }
 
 /** Empty airframe with crew, calibrated so the video's loadout weighs 20,231 lb. */
@@ -120,14 +156,16 @@ export function fuelTanks(l: AnyLoadout): [number, number] {
 
 export function storesFor(l: AnyLoadout): Stores {
   if (isKiowa(l)) return kiowaStores(l);
-  const count = (p: Pod, what: 'hellfire' | 'rockets') =>
-    what === 'hellfire' ? (p === 'hellfire' ? 4 : 0) : p === 'rockets19' ? 19 : p === 'rockets7' ? 7 : 0;
+  const sum = (f: (p: Pod, i: number) => number) => l.pylons.reduce((a, p, i) => a + f(p, i), 0);
+  // the Stingers share the air-to-air store with the Sidewinders: the tips carry one or the other
+  const tip = 2 * TIP_COUNT[l.tips];
   return {
-    sidewinder: l.sidewinders && !l.tipStarstreak ? 2 : 0,
-    starstreak: (l.tipStarstreak ? 2 * STARSTREAK_TIP : 0) + 2 * STARSTREAK_POD * ((l.inner === 'starstreak' ? 1 : 0) + (l.outer === 'starstreak' ? 1 : 0)),
-    rockets: 2 * (count(l.inner, 'rockets') + count(l.outer, 'rockets')),
-    flechette: 2 * (flechettesIn(l.inner, l.innerMix) + flechettesIn(l.outer, l.outerMix)),
-    hellfire: 2 * (count(l.inner, 'hellfire') + count(l.outer, 'hellfire')),
+    sidewinder: l.tips === 'aim9' || l.tips === 'stinger' ? tip : 0,
+    starstreak: (l.tips === 'starstreak' ? tip : 0) + sum((p) => (p === 'starstreak' ? STARSTREAK_POD : 0)),
+    rockets: sum((p) => (p === 'rockets19' ? 19 : p === 'rockets7' ? 7 : 0)),
+    flechette: sum((p, i) => flechettesIn(p, l.mixes[i])),
+    hellfire: sum((p) => (isHellfirePod(p) ? 4 : 0)),
+    longbow: sum((p) => (p === 'longbow' ? 4 : 0)),
     cannon: l.rounds,
     chaff: l.chaff,
     flares: l.flares,
@@ -155,6 +193,45 @@ export interface KiowaLoadout {
 }
 
 export type AnyLoadout = Loadout | KiowaLoadout;
+
+/** What leaves from a wing: each missile kind, and the rockets by warhead. */
+export type LaunchKey = 'hellfire' | 'longbow' | 'starstreak' | 'sidewinder' | 'he' | 'flechette';
+
+/**
+ * The weapons that hang on one wing only, and which (-1 left, 1 right): they leave from that side
+ * instead of taking turns, and a rocket pair comes off the one pod.
+ */
+export function oneSided(l: AnyLoadout): Partial<Record<LaunchKey, -1 | 1>> {
+  const at: [-1 | 1, LaunchKey][] = [];
+  const pod = (side: -1 | 1, p: Pod | KiowaPod, mix: RocketMix = 'he') => {
+    if (p === 'hellfire' || p === 'longbow' || p === 'starstreak') at.push([side, p]);
+    else if (p === 'stinger') at.push([side, 'sidewinder']);
+    else if (p === 'flechette7') at.push([side, 'flechette']);
+    else if (p === 'rockets7' || p === 'rockets19') {
+      const fl = flechettesIn(p, mix), tubes = p === 'rockets19' ? 19 : 7;
+      if (fl > 0) at.push([side, 'flechette']);
+      if (fl < tubes) at.push([side, 'he']);
+    }
+  };
+  if (isKiowa(l)) {
+    pod(-1, l.left);
+    pod(1, l.right);
+  } else {
+    l.pylons.forEach((p, i) => pod(SIDE_OF(i), p, l.mixes[i]));
+    if (l.tips !== 'empty') for (const side of [-1, 1] as const) at.push([side, l.tips === 'starstreak' ? 'starstreak' : 'sidewinder']);
+  }
+  const out: Partial<Record<LaunchKey, -1 | 1>> = {};
+  for (const k of new Set(at.map(([, k]) => k))) {
+    const sides = new Set(at.filter(([, kk]) => kk === k).map(([s]) => s));
+    if (sides.size === 1) out[k] = [...sides][0];
+  }
+  return out;
+}
+
+/** The air-to-air missiles aboard are Stingers: always on the Kiowa, on the Apache's tips if chosen. */
+export function stingersAboard(l: AnyLoadout): boolean {
+  return isKiowa(l) ? true : l.tips === 'stinger';
+}
 
 export function isKiowa(l: AnyLoadout): l is KiowaLoadout {
   return (l as KiowaLoadout).frame === 'kiowa';
@@ -200,6 +277,7 @@ function kiowaStores(l: KiowaLoadout): Stores {
     flechette: n('flechette7', 7),
     starstreak: 0,
     hellfire: n('hellfire', 2),
+    longbow: 0,
     sidewinder: n('stinger', 2),
     chaff: l.chaff,
     flares: l.flares,
@@ -214,7 +292,7 @@ export interface StationLoad {
   side: -1 | 1;
   /** Apache: tip, outer or inner; Kiowa: its one station a side. */
   slot: 'tip' | 'outer' | 'inner' | 'station';
-  kind: 'aim9' | 'stinger' | 'starstreak' | 'hellfire' | 'rockets19' | 'rockets7' | 'flechette7' | 'gun' | 'empty';
+  kind: 'aim9' | 'stinger' | 'starstreak' | 'hellfire' | 'longbow' | 'rockets19' | 'rockets7' | 'flechette7' | 'gun' | 'empty';
   /** Left now, and when loaded. */
   count: number;
   full: number;
@@ -223,7 +301,7 @@ export interface StationLoad {
 }
 
 const WEAPON_OF: Record<StationLoad['kind'], Weapon | null> = {
-  aim9: 'sidewinder', stinger: 'sidewinder', starstreak: 'starstreak', hellfire: 'hellfire', rockets19: 'rockets', rockets7: 'rockets', flechette7: 'rockets', gun: 'cannon', empty: null,
+  aim9: 'sidewinder', stinger: 'sidewinder', starstreak: 'starstreak', hellfire: 'hellfire', longbow: 'hellfire', rockets19: 'rockets', rockets7: 'rockets', flechette7: 'rockets', gun: 'cannon', empty: null,
 };
 
 /**
@@ -247,16 +325,13 @@ export function stationLoads(l: AnyLoadout, st: Stores): StationLoad[] {
     pools = [[['gun'], st.cannon], [['rockets7'], st.rockets - st.flechette], [['flechette7'], st.flechette], [['hellfire'], st.hellfire], [['stinger'], st.sidewinder]];
   } else {
     const pod = (p: Pod): [StationLoad['kind'], number] =>
-      p === 'hellfire' ? ['hellfire', 4] : p === 'rockets19' ? ['rockets19', 19] : p === 'rockets7' ? ['rockets7', 7] : p === 'starstreak' ? ['starstreak', STARSTREAK_POD] : ['empty', 0];
-    const tip = (): [StationLoad['kind'], number] => (l.tipStarstreak ? ['starstreak', STARSTREAK_TIP] : l.sidewinders ? ['aim9', 1] : ['empty', 0]);
-    const pair = (slot: 'tip' | 'outer' | 'inner') => {
-      const k = slot === 'tip' ? tip() : pod(slot === 'outer' ? l.outer : l.inner);
-      return [at(-1, slot, ...k), at(1, slot, ...k)];
-    };
-    const [lt, rt] = pair('tip'), [lo, ro] = pair('outer'), [li, ri] = pair('inner');
+      isHellfirePod(p) ? [p, 4] : p === 'rockets19' ? ['rockets19', 19] : p === 'rockets7' ? ['rockets7', 7] : p === 'starstreak' ? ['starstreak', STARSTREAK_POD] : ['empty', 0];
+    const tip: [StationLoad['kind'], number] = [l.tips, TIP_COUNT[l.tips]];
+    const [lo, li, ri, ro] = l.pylons.map((p, i) => at(SIDE_OF(i), SLOT_OF(i), ...pod(p)));
+    const lt = at(-1, 'tip', ...tip), rt = at(1, 'tip', ...tip);
     stations = [lt, lo, li, ri, ro, rt];
     keep = [[li, ri], [lo, ro], [lt, rt]];
-    pools = [[['aim9'], st.sidewinder], [['starstreak'], st.starstreak], [['hellfire'], st.hellfire], [['rockets19', 'rockets7'], st.rockets]];
+    pools = [[['aim9', 'stinger'], st.sidewinder], [['starstreak'], st.starstreak], [['hellfire'], st.hellfire - st.longbow], [['longbow'], st.longbow], [['rockets19', 'rockets7'], st.rockets]];
   }
   for (const [kinds, total] of pools) {
     let n = total;

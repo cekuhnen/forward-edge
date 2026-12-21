@@ -70,7 +70,11 @@ export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false) {
   const s = storesFor(loadout);
   const sides = 2 - c.damage.wingLost.filter(Boolean).length;
   const load = (full: number, now: number) => (hot ? Math.max(now, Math.floor((full / 2) * sides * 0.5)) : (full / 2) * sides);
+  const longbow = load(s.longbow, c.stores.longbow);
   s.hellfire = load(s.hellfire, c.stores.hellfire);
+  // the Longbows come back in the same share as the laser Hellfires, as the flechettes do
+  s.longbow = Math.min(s.hellfire, longbow);
+  s.starstreak = load(s.starstreak, c.stores.starstreak);
   const flechette = load(s.flechette, c.stores.flechette);
   s.rockets = load(s.rockets, c.stores.rockets);
   // the flechettes come back in the same share of the pods (never more than the rockets aboard)

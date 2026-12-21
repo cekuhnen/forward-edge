@@ -8,8 +8,8 @@
 //   the group's tanks and BMPs, the ones nearest the hit, fire a salvo (two each) after a crew
 //   reaction of SMOKE_DELAY. It makes a cloud about 25 m in front of the vehicle, toward where they
 //   think the shot came from (smoke.ts): a screen for that vehicle, not a wall for the group.
-//   Thick smoke blocks every line of sight, so your lock on a target behind it is lost (and a
-//   Starstreak riding it loses the beam). Trucks and the rest carry no launchers.
+//   Thick smoke blocks every line of sight, so your lock on a target behind it is lost and a
+//   Realistic Hellfire loses the spot. Trucks and the rest carry no launchers.
 // - Scatter: vehicles and infantry drive to cover nearby, out of sight of where they think the
 //   shot came from (behind a rise, in a wood) or else away from it; they wait there, then go back.
 // - Search: the group's air defence looks hard toward where the shot came from for SEARCH_TIME:

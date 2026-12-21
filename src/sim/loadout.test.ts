@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCombat } from './combat';
 import { createFlyingHeli } from './flight';
 import {
-  DEFAULT_KIOWA, DEFAULT_LOADOUT, fitMix, flechettesIn, KIOWA_PODS, loadoutWeight, mixesFor, mixName, PODS_1989, stationLoads, storesFor, type AnyLoadout, type KiowaLoadout, type Loadout,
+  copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, fitMix, flechettesIn, KIOWA_PODS, loadoutWeight, mixesFor, mixName, oneSided, paired, PODS_1989, stationLoads, stingersAboard, storesFor, TIPS_1989, type AnyLoadout, type KiowaLoadout, type Loadout,
 } from './loadout';
 import { rearm } from './bases';
 import { generateWorld } from './terrain';
@@ -26,7 +26,7 @@ describe('rocket warheads', () => {
   });
 
   it('the stores count the flechettes among the rockets, both pods of a pair', () => {
-    const l: Loadout = { ...DEFAULT_LOADOUT, inner: 'rockets7', innerMix: 'fl', outer: 'rockets19', outerMix: 'he12' };
+    const l: Loadout = paired('rockets19', 'rockets7', { mixes: ['he12', 'fl', 'fl', 'he12'] });
     const s = storesFor(l);
     expect(s.rockets).toBe(52);
     expect(s.flechette).toBe(14 + 14);
@@ -49,7 +49,7 @@ describe('rocket warheads', () => {
     const world = generateWorld(1986);
     const c = createCombat(world, 3);
     const h = createFlyingHeli(0, 0, 0, 0);
-    const l: Loadout = { ...DEFAULT_LOADOUT, outerMix: 'fl12' };
+    const l: Loadout = copyLoadout(DEFAULT_LOADOUT, { mixes: ['fl12', 'he', 'he', 'fl12'] });
     c.stores = { ...storesFor(l), rockets: 4, flechette: 1 };
     rearm(c, h, l);
     expect(c.stores.rockets).toBe(38);
@@ -65,17 +65,52 @@ describe('rocket warheads', () => {
 
 describe('Starstreak loads', () => {
   it('two on the wingtips instead of the Sidewinders, six a pylon', () => {
-    const tips: Loadout = { ...DEFAULT_LOADOUT, tipStarstreak: true };
+    const tips: Loadout = copyLoadout(DEFAULT_LOADOUT, { tips: 'starstreak' });
     expect(storesFor(tips).starstreak).toBe(2);
     expect(storesFor(tips).sidewinder).toBe(0);
-    const pods: Loadout = { ...DEFAULT_LOADOUT, outer: 'starstreak', inner: 'starstreak' };
+    const pods: Loadout = paired('starstreak', 'starstreak');
     expect(storesFor(pods).starstreak).toBe(24);
     expect(storesFor(pods).sidewinder).toBe(2);
     expect(storesFor(DEFAULT_LOADOUT).starstreak).toBe(0);
     // lighter than the Hellfires they replace, lighter than the Sidewinders on the tips
-    expect(loadoutWeight({ ...DEFAULT_LOADOUT, inner: 'starstreak' })).toBeLessThan(loadoutWeight(DEFAULT_LOADOUT));
+    expect(loadoutWeight(paired('rockets19', 'starstreak'))).toBeLessThan(loadoutWeight(DEFAULT_LOADOUT));
     expect(loadoutWeight(tips)).toBeLessThan(loadoutWeight(DEFAULT_LOADOUT));
     expect(PODS_1989).not.toContain('starstreak');
+  });
+});
+
+describe('each station its own, and Stingers on the tips', () => {
+  it('a different load on every station: all four weapons in one sortie', () => {
+    const l = copyLoadout(DEFAULT_LOADOUT, { pylons: ['rockets19', 'hellfire', 'starstreak', 'rockets7'], mixes: ['he12', 'he', 'he', 'fl'], tips: 'stinger' });
+    const s = storesFor(l);
+    expect([s.rockets, s.flechette, s.hellfire, s.starstreak, s.sidewinder]).toEqual([26, 7 + 7, 4, 6, 4]);
+    expect(stingersAboard(l)).toBe(true);
+    expect(stingersAboard(DEFAULT_LOADOUT)).toBe(false);
+    expect(stingersAboard(DEFAULT_KIOWA)).toBe(true);
+    // one Hellfire quad off one side weighs what it weighs
+    const lighter = copyLoadout(DEFAULT_LOADOUT, { pylons: ['rockets19', 'empty', 'hellfire', 'rockets19'] });
+    expect(loadoutWeight(DEFAULT_LOADOUT) - loadoutWeight(lighter)).toBe(470);
+  });
+
+  it('four Stingers on the tips, lighter than two Sidewinders; not in the 1989 cockpit', () => {
+    const l = copyLoadout(DEFAULT_LOADOUT, { tips: 'stinger' });
+    expect(storesFor(l).sidewinder).toBe(4);
+    expect(loadoutWeight(l)).toBeLessThan(loadoutWeight(DEFAULT_LOADOUT));
+    expect(TIPS_1989).not.toContain('stinger');
+  });
+
+  it('a copy shares no arrays with the default', () => {
+    const l = copyLoadout(DEFAULT_LOADOUT);
+    l.pylons[0] = 'empty';
+    l.mixes[0] = 'fl';
+    expect(DEFAULT_LOADOUT.pylons[0]).toBe('rockets19');
+    expect(DEFAULT_LOADOUT.mixes[0]).toBe('he');
+  });
+
+  it('the weapons page shows each station as loaded, Stingers two a tip', () => {
+    const l = copyLoadout(DEFAULT_LOADOUT, { pylons: ['rockets19', 'hellfire', 'empty', 'starstreak'], tips: 'stinger' });
+    expect(stationLoads(l, storesFor(l)).map((s) => `${s.kind}:${s.count}`))
+      .toEqual(['stinger:2', 'rockets19:19', 'hellfire:4', 'empty:0', 'starstreak:6', 'stinger:2']);
   });
 });
 
@@ -83,16 +118,16 @@ describe('what is left on each station', () => {
   const show = (l: AnyLoadout, st = storesFor(l)) => stationLoads(l, st).map((s) => `${s.kind}:${s.count}`);
 
   it('full: each station as loaded, left to right', () => {
-    const l: Loadout = { ...DEFAULT_LOADOUT, inner: 'starstreak', outer: 'rockets19', tipStarstreak: true };
+    const l: Loadout = paired('rockets19', 'starstreak', { tips: 'starstreak' });
     expect(show(l)).toEqual(['starstreak:1', 'rockets19:19', 'starstreak:6', 'starstreak:6', 'rockets19:19', 'starstreak:1']);
   });
 
   it('the tips empty first, then outboard, then inboard; a pair shares what is left', () => {
-    const l: Loadout = { ...DEFAULT_LOADOUT, inner: 'starstreak', outer: 'starstreak', tipStarstreak: true };
+    const l: Loadout = paired('starstreak', 'starstreak', { tips: 'starstreak' });
     const st = storesFor(l);
     expect(show(l, { ...st, starstreak: 13 })).toEqual(['starstreak:0', 'starstreak:1', 'starstreak:6', 'starstreak:6', 'starstreak:0', 'starstreak:0']);
     // two 19-pods and two 7-pods: the inboard 7s hold the last
-    const r: Loadout = { ...DEFAULT_LOADOUT, inner: 'rockets7', outer: 'rockets19' };
+    const r: Loadout = paired('rockets19', 'rockets7');
     expect(show(r, { ...storesFor(r), rockets: 15 })).toEqual(['aim9:1', 'rockets19:1', 'rockets7:7', 'rockets7:7', 'rockets19:0', 'aim9:1']);
   });
 
@@ -104,3 +139,14 @@ describe('what is left on each station', () => {
   });
 });
 
+
+describe('Longbow Hellfires', () => {
+  it('four a quad among the Hellfires, a little heavier, not in the 1989 cockpit', () => {
+    const l = paired('rockets19', 'hellfire', { pylons: ['rockets19', 'longbow', 'hellfire', 'rockets19'] });
+    expect(storesFor(l)).toMatchObject({ hellfire: 8, longbow: 4 });
+    expect(loadoutWeight(l)).toBe(loadoutWeight(DEFAULT_LOADOUT) + 30);
+    expect(PODS_1989).not.toContain('longbow');
+    expect(stationLoads(l, storesFor(l)).map((s) => s.kind)).toEqual(['aim9', 'rockets19', 'longbow', 'hellfire', 'rockets19', 'aim9']);
+    expect(oneSided(l)).toMatchObject({ longbow: -1, hellfire: 1 });
+  });
+});

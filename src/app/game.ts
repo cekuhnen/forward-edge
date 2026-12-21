@@ -31,7 +31,8 @@ import { weaponsPick, type WeaponPick, type WeaponsPageState } from '../ui/weapo
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
-import { dryWeight, fuelTanks, isKiowa, storesFor, type AnyLoadout } from '../sim/loadout';
+import { needOf } from '../sim/company';
+import { dryWeight, fuelTanks, isKiowa, oneSided, stingersAboard, storesFor, type AnyLoadout } from '../sim/loadout';
 import { objectiveDone, SKIES, type Mission } from '../sim/mission';
 import { decideFate, enemyNear, type Fate, type PilotStatus } from '../sim/fate';
 import type { Ending } from '../sim/scoring';
@@ -163,8 +164,8 @@ export interface FlightReport {
   orbat?: Orbat;
   style?: FlightStyle;
   /** For the company's depot (company.ts): missiles and rockets fired, and what was still aboard at the end. */
-  spent?: { hellfire: number; rockets: number; sidewinder: number };
-  aboard?: { hellfire: number; rockets: number; sidewinder: number };
+  spent?: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
+  aboard?: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
   /** The AI wingman went down. */
   wingLost?: boolean;
 }
@@ -453,7 +454,8 @@ export class Game {
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
       losses: this.losses().map((l) => l.loss),
       spent: { ...this.combat.spent },
-      aboard: { hellfire: this.combat.stores.hellfire, rockets: this.combat.stores.rockets, sidewinder: this.combat.stores.sidewinder },
+      // laser Hellfires and Longbows apart, as the depot keeps them
+      aboard: needOf(this.combat.stores),
       wingLost: !!this.combat.wing && (this.combat.wing.mode === 'down' || this.combat.wing.mode === 'wreck'),
       killsAt: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => ({ kind: u.kind, x: u.x, z: u.z })),
       lossesAt: this.losses(),
@@ -539,6 +541,8 @@ export class Game {
     this.fuelFull = Math.max(1, this.heli.fuel[0] + this.heli.fuel[1]);
     this.helpAt = 240 + (this.mission.seed % 120);
     this.combat.stores = storesFor(this.loadout);
+    this.combat.stingers = stingersAboard(this.loadout);
+    this.combat.sides = oneSided(this.loadout);
     this.combat.skill = SKILL[this.mission.line];
     this.combat.line = this.mission.line;
     this.combat.night = this.night;
@@ -591,7 +595,7 @@ export class Game {
   /** What the weapons page shows and picks from. */
   private weaponsState(): WeaponsPageState {
     const c = this.combat;
-    return { loadout: this.loadout, stores: c.stores, selected: c.selected, warhead: c.warhead, kiowa: this.heli.frame === 'kiowa' };
+    return { loadout: this.loadout, stores: c.stores, selected: c.selected, warhead: c.warhead, hellfireKind: c.hellfireKind, kiowa: this.heli.frame === 'kiowa' };
   }
 
   /** The mast radar (PLAN.md 22.4): Realistic flight, the modern Apache; the Kiowa and the 1989 panel have none. */
@@ -1527,7 +1531,7 @@ export class Game {
   private record(storesBefore: Stores, aliveBefore: boolean[]) {
     const c = this.combat, h = this.heli, t = h.time;
     for (const w of ['hellfire', 'rockets', 'sidewinder', 'cannon'] as const) {
-      if (c.stores[w] < storesBefore[w]) mark(this.log, { t, x: h.x, z: h.z, kind: 'fired', label: SHOT_NAMES[w] });
+      if (c.stores[w] < storesBefore[w]) mark(this.log, { t, x: h.x, z: h.z, kind: 'fired', label: w === 'sidewinder' && c.stingers ? 'STINGER' : SHOT_NAMES[w] });
     }
     if (c.hitAt === c.time) mark(this.log, { t, x: h.x, z: h.z, kind: 'hit', label: c.alert.replace(/^HIT!?\s*/, '') || 'HIT' });
     c.units.forEach((u, i) => {
@@ -1546,7 +1550,7 @@ export class Game {
       }
     });
     for (const w of ['hellfire', 'rockets', 'sidewinder', 'cannon'] as const) {
-      if (storesBefore[w] > 0 && c.stores[w] === 0 && !this.training) this.chatter({ kind: 'winchester', weapon: WINCHESTER[w] });
+      if (storesBefore[w] > 0 && c.stores[w] === 0 && !this.training) this.chatter({ kind: 'winchester', weapon: w === 'sidewinder' && c.stingers ? 'STINGERS' : WINCHESTER[w] });
     }
   }
 
@@ -1743,6 +1747,8 @@ export class Game {
       insZ: this.insZ,
       look: this.look,
       stores: this.combat.stores,
+      stingers: this.combat.stingers,
+      hellfireKind: this.combat.hellfireKind,
       selected: this.combat.selected,
       warhead: this.combat.warhead,
       targeting,
@@ -1896,7 +1902,7 @@ export class Game {
       const e = eyePos(h);
       const p = unitCentre(aim);
       const off = noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az;
-      accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air, h.frame === 'kiowa');
+      accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air, c.stingers);
     }
     // a small box on every spotted unit in sight (spotting.ts); easy flight shows our own in blue.
     // Any unit in sight can be clicked or tapped, spotted or not: finding it yourself counts
@@ -1927,7 +1933,9 @@ export class Game {
     });
     const hf = hellfireStatus(c);
     const secs = hf ? `${Math.max(0, Math.ceil(hf.tgo))}S` : '';
-    const hellfire = !hf ? '' : hf.team ? `HF TEAM ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
+    const hellfireLase = !!hf && hf.needsLaser;
+    const hellfire = !hf ? '' : hf.team ? (hellfireLase ? `NO TEAM LASER ${secs}` : `HF TEAM ${secs}`)
+      : hellfireLase ? `LASE${hf.slot ? ` ${hf.slot}` : ''} ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
     const team = this.teamLine();
     const spot = teamSpot(c);
     return {
@@ -1948,6 +1956,7 @@ export class Game {
       teamMark: spot ? mark(spot.id) : null,
       lockSlot: c.stored.findIndex((e) => e.id === c.lock) + 1,
       hellfire,
+      hellfireLase,
       lockName: locked ? unitName(locked.kind) : '',
       lockState: locked ? gunState(c, locked) : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
@@ -2019,9 +2028,9 @@ export class Game {
     const spot = teamSpot(this.combat);
     const s = t.scout;
     return {
-      x: t.p[0], z: t.p[2], callsign: t.callsign, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined,
-      // the scout: drawn as a helicopter; on the pad it is at home
-      air: !!s, hidden: s?.mode === 'pad',
+      x: t.p[0], z: t.p[2], callsign: t.callsign, over: this.mission.primary, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined,
+      // the scout: drawn as a helicopter, the arc only once on station; on the pad it is at home
+      air: !!s, arc: !s || s.mode === 'station', hidden: s?.mode === 'pad',
     };
   }
 

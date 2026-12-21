@@ -35,20 +35,41 @@ export interface MapTeam {
   x: number;
   z: number;
   callsign: string;
+  /** The objective it overlooks: the green arc of good firing positions is drawn there. */
+  over: { x: number; z: number };
   lost?: boolean;
   /** Where its laser is, when lasing. */
   laser?: { x: number; z: number };
   /** A scout helicopter, drawn as one. */
   air?: boolean;
+  /** Draw the firing arc (false while a scout is not on station). */
+  arc?: boolean;
   /** Not drawn (a scout on the pad). */
   hidden?: boolean;
 }
 
 const TEAM_BLUE = '#70b0ff';
+const ARC_GREEN = '#70ff70';
+/** How far out the arc is drawn, metres. */
+const ARC_RADIUS = 4500;
 
-/** The team as a friendly box, and its laser as a red line. */
+/**
+ * The team as a friendly box, its laser as a red line, and at the objective the arc a
+ * Hellfire riding its laser must come from (within 60 degrees of the team's own line).
+ */
 export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number, labels?: MapLabels) {
   if (t.hidden) return;
+  const b = Math.atan2(t.x - t.over.x, -(t.z - t.over.z));
+  if (!t.lost && t.arc !== false) {
+    const pts: [number, number][] = [];
+    for (let k = -6; k <= 6; k++) {
+      const a = b + (k / 6) * (Math.PI / 3);
+      pts.push(toScreen(v, t.over.x + Math.sin(a) * ARC_RADIUS, t.over.z - Math.cos(a) * ARC_RADIUS));
+    }
+    const o = toScreen(v, t.over.x, t.over.z);
+    g.polyline([pts[0], o, pts[pts.length - 1]], ARC_GREEN, 0.5);
+    g.polyline(pts, ARC_GREEN, 0.8);
+  }
   const [x, y] = toScreen(v, t.x, t.z);
   if (t.laser && Math.floor(clock * 4) % 2 === 0) {
     g.line(x, y, ...toScreen(v, t.laser.x, t.laser.z), '#ff4040', 0.6);

@@ -17,7 +17,7 @@ import type { FlightReport } from './game';
 import { Menu } from './menu';
 import { WarScreen } from './warScreens';
 
-const NONE: Depot = { hellfire: 0, rockets: 0, sidewinder: 0 };
+const NONE: Depot = { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0 };
 
 /** The depot refills faster in Easy flight. */
 const easy = (app: App) => !app.ctx.settings.realisticFlight;
@@ -111,7 +111,7 @@ export class StandDownScreen extends Menu {
       const due = c.aircraft.filter((t) => t > 0).sort((a, b) => a - b);
       const lines = [
         `Apaches ready: {blue:${ready(c)} of ${c.aircraft.length}}${due.length ? `, the next back in {blue:${due[0]}} turn${due[0] > 1 ? 's' : ''}` : ''}.`,
-        `Depot: {blue:${c.depot.hellfire}} Hellfires, {blue:${c.depot.rockets}} rockets, {blue:${c.depot.sidewinder}} Sidewinders.`,
+        `Depot: {blue:${c.depot.hellfire}} Hellfires, {blue:${c.depot.longbow}} Longbows, {blue:${c.depot.rockets}} rockets, {blue:${c.depot.sidewinder}} Sidewinders.`,
       ];
       for (const l of lines) y += g.rich(l, 14, y, W - 28, P.text, PAPER_COLORS) + 3;
     }

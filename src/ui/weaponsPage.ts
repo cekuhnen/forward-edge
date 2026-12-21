@@ -3,8 +3,8 @@
 // weapon aboard with its count, chaff and flares too. The selected weapon is lit in both. A
 // click or tap on a station or a line selects that weapon (and the rocket warhead).
 
-import type { Stores, Warhead, Weapon } from '../sim/combat';
-import { stationLoads, type AnyLoadout, type StationLoad } from '../sim/loadout';
+import type { HellfireKind, Stores, Warhead, Weapon } from '../sim/combat';
+import { flechettesIn, stationLoads, type AnyLoadout, type StationLoad } from '../sim/loadout';
 import { MFD_SCREEN } from './cockpitLayout';
 import type { Gfx } from './gfx';
 
@@ -12,6 +12,7 @@ import type { Gfx } from './gfx';
 export interface WeaponPick {
   weapon: Weapon;
   warhead?: Warhead;
+  hellfire?: HellfireKind;
 }
 
 export interface WeaponsPageState {
@@ -19,6 +20,7 @@ export interface WeaponsPageState {
   stores: Stores;
   selected: Weapon;
   warhead: Warhead;
+  hellfireKind: HellfireKind;
   kiowa: boolean;
 }
 
@@ -27,7 +29,7 @@ const LINE = '#3a9c52';
 const INK = '#d8ffe0';
 const EMPTY = '#ff4a3a';
 const COLOR: Record<StationLoad['kind'], string> = {
-  aim9: '#8cc4ff', stinger: '#8cc4ff', starstreak: '#70ffd0', hellfire: '#ff6a5a', rockets19: '#ffb040', rockets7: '#ffb040', flechette7: '#ffd8a0', gun: '#ffe060', empty: '#4a5a50',
+  aim9: '#8cc4ff', stinger: '#8cc4ff', starstreak: '#70ffd0', hellfire: '#ff6a5a', longbow: '#ff9a7a', rockets19: '#ffb040', rockets7: '#ffb040', flechette7: '#ffd8a0', gun: '#ffe060', empty: '#4a5a50',
 };
 
 /** The wing line, and how far out each station sits from the middle (screen pixels). */
@@ -50,13 +52,15 @@ function lines(p: WeaponsPageState): Line[] {
   const s = p.stores;
   const loads = stationLoads(p.loadout, s);
   const has = (k: StationLoad['kind'][]) => loads.some((l) => k.includes(l.kind));
-  const sel = (w: Weapon, h?: Warhead) => p.selected === w && (h === undefined || p.warhead === h);
+  const sel = (pk: WeaponPick) => p.selected === pk.weapon && (pk.warhead === undefined || p.warhead === pk.warhead) && (pk.hellfire === undefined || p.hellfireKind === pk.hellfire);
   const out: Line[] = [];
   const add = (label: string, count: number, color: string, pick: WeaponPick | null) =>
-    out.push({ label, count, color, pick, lit: pick !== null && sel(pick.weapon, pick.warhead) });
+    out.push({ label, count, color, pick, lit: pick !== null && sel(pick) });
   // the Apache's chain gun is under the nose, not on a station
   if (!p.kiowa || has(['gun'])) add(p.kiowa ? '.50' : 'GUN', s.cannon, COLOR.gun, { weapon: 'cannon' });
-  if (has(['hellfire'])) add('HF', s.hellfire, COLOR.hellfire, { weapon: 'hellfire' });
+  // laser Hellfires and Longbows apart (6 again switches in flight)
+  if (has(['hellfire'])) add('HF', s.hellfire - s.longbow, COLOR.hellfire, { weapon: 'hellfire', hellfire: 'laser' });
+  if (has(['longbow'])) add('LBHF', s.longbow, COLOR.longbow, { weapon: 'hellfire', hellfire: 'longbow' });
   const fl = s.flechette, he = s.rockets - fl;
   const flechettesLoaded = has(['flechette7']) || (!p.kiowa && rocketMixHasFlechette(p.loadout));
   if (has(['rockets19', 'rockets7']) && (he > 0 || !flechettesLoaded)) add('HE', he, COLOR.rockets19, { weapon: 'rockets', warhead: 'he' });
@@ -71,8 +75,7 @@ function lines(p: WeaponsPageState): Line[] {
 
 function rocketMixHasFlechette(l: AnyLoadout): boolean {
   if ('frame' in l) return false;
-  const rockets = (p: string) => p === 'rockets19' || p === 'rockets7';
-  return (rockets(l.inner) && l.innerMix !== 'he') || (rockets(l.outer) && l.outerMix !== 'he');
+  return l.pylons.some((p, i) => flechettesIn(p, l.mixes[i]) > 0);
 }
 
 /** Where each station and line sits, for drawing and for picking. */
@@ -85,7 +88,7 @@ function layout(p: WeaponsPageState) {
 }
 
 const pickOf = (s: StationLoad, p: WeaponsPageState): WeaponPick | null =>
-  s.weapon === null ? null : s.weapon === 'rockets' ? { weapon: 'rockets', warhead: s.kind === 'flechette7' ? 'flechette' : s.kind === 'rockets7' && p.kiowa ? 'he' : undefined } : { weapon: s.weapon };
+  s.weapon === null ? null : s.weapon === 'rockets' ? { weapon: 'rockets', warhead: s.kind === 'flechette7' ? 'flechette' : s.kind === 'rockets7' && p.kiowa ? 'he' : undefined } : s.weapon === 'hellfire' ? { weapon: 'hellfire', hellfire: s.kind === 'longbow' ? 'longbow' : 'laser' } : { weapon: s.weapon };
 
 /** The weapon a click at x, y picks: a line, or a station (within reach). */
 export function weaponsPick(p: WeaponsPageState, x: number, y: number, reach = 4): WeaponPick | null {
@@ -104,6 +107,7 @@ function glyph(g: Gfx, s: StationLoad, x: number, y: number) {
   const c = s.count > 0 ? COLOR[s.kind] : GRID;
   switch (s.kind) {
     case 'hellfire':
+    case 'longbow':
       for (const dx of [-1.5, 1.5]) g.rect(x + dx - 0.5, y - 3, 1, 6, c);
       break;
     case 'rockets19':
@@ -142,7 +146,8 @@ export function drawWeaponsPage(g: Gfx, p: WeaponsPageState) {
   g.rect(cx - span, wy - 0.5, span * 2, 1, LINE);
   for (const { s, x, y } of stations) {
     glyph(g, s, x, y);
-    if (s.weapon !== null && s.weapon === p.selected && s.count > 0) g.frame(x - 3, y - 5, 6, 10, INK, 0.5);
+    const kindUp = s.weapon !== 'hellfire' || (s.kind === 'longbow') === (p.hellfireKind === 'longbow');
+    if (s.weapon !== null && s.weapon === p.selected && kindUp && s.count > 0) g.frame(x - 3, y - 5, 6, 10, INK, 0.5);
     if (s.full > 0) g.text(String(s.count), x, y + 6, s.count > 0 ? INK : EMPTY, 'small', 'center');
   }
   g.rect(r.x + 2, r.y + LIST_DY - 2.5, r.w - 4, 0.5, GRID);

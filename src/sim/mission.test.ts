@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyRoster, loadRoster, newPilot, recordMission, saveRoster, type KeyValue } from '../save/roster';
 import { createCombat } from './combat';
-import { DEFAULT_LOADOUT, loadoutWeight, MAX_WEIGHT, maxWeight, storesFor } from './loadout';
+import { DEFAULT_LOADOUT, loadoutWeight, MAX_WEIGHT, maxWeight, paired, storesFor } from './loadout';
 import { generateMission, objectiveDone } from './mission';
 import { riskFactor, scoreMission, timeFactor } from './scoring';
 import { generateWorld } from './terrain';
@@ -13,12 +13,12 @@ describe('loadout', () => {
   });
 
   it('two full 19-rocket pods weigh 1,040 lb', () => {
-    const without = { ...DEFAULT_LOADOUT, outer: 'empty' as const };
+    const without = paired('empty', 'hellfire');
     expect(loadoutWeight(DEFAULT_LOADOUT) - loadoutWeight(without)).toBe(1040);
   });
 
   it('gives the video stores: 8 Hellfires, 38 rockets, 2 Sidewinders, 60 bursts', () => {
-    expect(storesFor(DEFAULT_LOADOUT)).toEqual({ sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 });
+    expect(storesFor(DEFAULT_LOADOUT)).toEqual({ sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, longbow: 0, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 });
   });
 
   it('lifts less on a hot day', () => {
@@ -28,8 +28,8 @@ describe('loadout', () => {
   });
 
   it('can be overloaded', () => {
-    expect(loadoutWeight({ ...DEFAULT_LOADOUT, inner: 'rockets19' })).toBeLessThan(MAX_WEIGHT);
-    expect(loadoutWeight({ ...DEFAULT_LOADOUT, inner: 'rockets19', outer: 'rockets19' })).toBeGreaterThan(MAX_WEIGHT - 2000);
+    expect(loadoutWeight(paired('rockets19', 'rockets19'))).toBeLessThan(MAX_WEIGHT);
+    expect(loadoutWeight(paired('rockets19', 'rockets19'))).toBeGreaterThan(MAX_WEIGHT - 2000);
   });
 });
 
