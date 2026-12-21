@@ -27,6 +27,7 @@ import { newMouseStick, stepMouseStick, type MouseStick } from './mouseflight';
 import { rng } from '../sim/math';
 import { clockTime } from './menu';
 import { CLASSIC_PICKS, SHIELD_PICKS, SIDE_PICKS, MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA, windowBottom } from '../ui/cockpitLayout';
+import { weaponsPick, type WeaponPick, type WeaponsPageState } from '../ui/weaponsPage';
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -92,14 +93,14 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
-type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar';
+type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'wpn';
 /** The centre screen's pages in N order; the radar page only where there is a radar (radarOn). */
-const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar'];
+const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar', 'wpn'];
 /** Seconds within which a map pick pressed again walks on through the same order. */
 const MAP_PICK_AGAIN = 3;
 /** Seconds the wingman's order menu waits for a number. */
 const WING_MENU_TIME = 5;
-const WINCHESTER: Record<Weapon, string> = { hellfire: 'HELLFIRES', rockets: 'ROCKETS', sidewinder: 'SIDEWINDERS', cannon: 'GUN' };
+const WINCHESTER: Record<Weapon, string> = { hellfire: 'HELLFIRES', rockets: 'ROCKETS', sidewinder: 'SIDEWINDERS', cannon: 'GUN', starstreak: 'STARSTREAKS' };
 /** The ground unit that asks for help with the secondary. */
 const HELP_CALLSIGN = 'IRON 6';
 /** Radio messages kept for the pause card. */
@@ -110,7 +111,7 @@ function clockHour(h: Heli, x: number, z: number): number {
   const hour = ((Math.round((b / (2 * Math.PI)) * 12) % 12) + 12) % 12;
   return hour === 0 ? 12 : hour;
 }
-const SHOT_NAMES: Record<Weapon, string> = { hellfire: 'HELLFIRE', rockets: 'ROCKETS', sidewinder: 'AIM-9', cannon: '30MM GUN' };
+const SHOT_NAMES: Record<Weapon, string> = { hellfire: 'HELLFIRE', rockets: 'ROCKETS', sidewinder: 'AIM-9', cannon: '30MM GUN', starstreak: 'STARSTREAK' };
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
 export interface FlightReport {
@@ -359,11 +360,14 @@ export class Game {
   private padWeapon(): string {
     const c = this.combat;
     if (c.selected === 'rockets' && c.warhead === 'he' && c.stores.flechette > 0) return 'Digit5';
+    // AIM-9, then the Starstreak
+    if (c.selected === 'sidewinder' && c.stores.starstreak > 0) return 'Digit4';
     const order = ['Digit4', 'Digit5', 'Digit6', 'Digit7'];
-    const now = order.findIndex((k) => WEAPON_KEYS[k] === this.combat.selected);
+    const now = order.findIndex((k) => WEAPON_KEYS[k] === (c.selected === 'starstreak' ? 'sidewinder' : c.selected));
+    const left = (k: string) => c.stores[WEAPON_KEYS[k]] + (k === 'Digit4' ? c.stores.starstreak : 0);
     for (let i = 1; i <= order.length; i++) {
       const k = order[(now + i) % order.length];
-      if (this.combat.stores[WEAPON_KEYS[k]] > 0) return k;
+      if (left(k) > 0) return k;
     }
     return order[(now + 1) % order.length];
   }
@@ -574,9 +578,20 @@ export class Game {
 
   /** Step the centre screen through its pages: forward with N or a click on it, back with Shift+N. */
   private cycleCrt(step: 1 | -1) {
-    const pages = CRT_PAGES.filter((p) => p !== 'radar' || this.radarOn());
+    const pages = CRT_PAGES.filter((p) => (p !== 'radar' || this.radarOn()) && (p !== 'wpn' || this.weaponsPageOn()));
     const i = pages.indexOf(this.crtMode);
     this.setCrt(pages[(i + step + pages.length) % pages.length]);
+  }
+
+  /** The weapons page: on the panels without the stores strip (the modern Apache's, the Kiowa's). */
+  private weaponsPageOn(): boolean {
+    return this.heli.frame === 'kiowa' || this.settings.cockpit !== 'classic';
+  }
+
+  /** What the weapons page shows and picks from. */
+  private weaponsState(): WeaponsPageState {
+    const c = this.combat;
+    return { loadout: this.loadout, stores: c.stores, selected: c.selected, warhead: c.warhead, kiowa: this.heli.frame === 'kiowa' };
   }
 
   /** The mast radar (PLAN.md 22.4): Realistic flight, the modern Apache; the Kiowa and the 1989 panel have none. */
@@ -776,6 +791,8 @@ export class Game {
       if (this.mode === 'flying' && onMfd) {
         // on the radar page a click on the picture picks a contact (a miss does nothing)
         if (this.crtMode === 'radar' && onRadarScreen(x, y)) this.radarClick(x, y);
+        // on the weapons page a click on a station or a line selects that weapon
+        else if (this.crtMode === 'wpn' && onRadarScreen(x, y)) this.pendingWeaponPick = weaponsPick(this.weaponsState(), x, y, this.input.touchActive ? 6 : 4) ?? this.pendingWeaponPick;
         // a click on the centre screen or its title line turns the page
         else this.cycleCrt(1);
         continue;
@@ -1208,6 +1225,8 @@ export class Game {
   private pendingLock: number | null = null;
   /** A contact clicked on the radar page, for the next combat step; and the last such click. */
   private pendingRadarPick: number | null = null;
+  /** A weapon picked on the weapons page, for the next step. */
+  private pendingWeaponPick: WeaponPick | null = null;
   private lastRadarPick: PickedBlip | null = null;
   /** The pad's brackets on the radar page while LT is held (radarPick.ts stepRadarCursor). */
   private radarCursor: number | null = null;
@@ -1429,6 +1448,7 @@ export class Game {
       friendTarget: flying && edges.includes('BracketRight'),
       lockUnit: flying ? this.pendingLock : null,
       radarPick: flying ? this.pendingRadarPick : null,
+      pick: flying ? this.pendingWeaponPick : null,
       // T on the radar page with nothing locked stores the radar's contacts
       storeTarget: flying && edges.includes('KeyT') && !(this.crtMode === 'radar' && this.combat.lock === null),
       storeRadar: flying && edges.includes('KeyT') && this.crtMode === 'radar' && this.combat.lock === null,
@@ -1448,6 +1468,7 @@ export class Game {
     };
     this.pendingLock = null;
     this.pendingRadarPick = null;
+    this.pendingWeaponPick = null;
     if (this.mode === 'map') for (const e of edges) if ((MAP_PICK_CODES as readonly string[]).includes(e)) this.mapPick(e as MapPickCode);
     const picked = flying ? edges.find((e) => CLASSIC_PICKS.some((p) => p.code === e)) : undefined;
     if (picked) [this.pickCode, this.pickAt] = [picked, this.clock];
@@ -1478,6 +1499,7 @@ export class Game {
       this.crtMode = 'radar';
     }
     if (this.crtMode === 'radar' && !this.radarOn()) this.crtMode = 'msg';
+    if (this.crtMode === 'wpn' && !this.weaponsPageOn()) this.crtMode = 'msg';
     // a new lock, or a new TARGET prompt, brings up the target camera (a prompt not over the radar page:
     // the sweep finds what it finds, and the page stays up to show it)
     const prompted = c.lock === null && c.candidate !== null && promptBefore === null && this.crtMode !== 'radar';
@@ -1713,6 +1735,7 @@ export class Game {
       world: this.world,
       crtMode: this.crtMode,
       radar: this.crtMode === 'radar' ? this.radarPicture() : undefined,
+      weapons: this.crtMode === 'wpn' ? this.weaponsState() : undefined,
       message: this.message,
       unread: this.unread,
       messageAge: h.time - this.messageAt,

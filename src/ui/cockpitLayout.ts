@@ -69,7 +69,12 @@ export const VSI: Dial = { x: 219, y: 180, r: DIAL_R };
 
 export const MFD: Rect = { x: 121, y: 127, w: 78, h: 70 };
 export const MFD_TITLE: Rect = { x: 126, y: 129, w: 68, h: 8 };
-export const MFD_SCREEN: Rect = { x: 126, y: 139, w: 68, h: 40 };
+/**
+ * The centre screen. The modern panel (and the Kiowa's) has no stores strip under it, so the
+ * screen runs on down; the weapons page shows the stores instead. Classic: 40 tall, the strip under it.
+ */
+export const MFD_SCREEN: Rect = { x: 126, y: 139, w: 68, h: 55 };
+/** The stores strip under the screen: the Classic panel only. */
 export const STORES: Rect = { x: 124, y: 182, w: 72, h: 13 };
 
 export const THREAT_BOX: Rect = { x: 240, y: 128, w: 39, h: 33 };
@@ -92,7 +97,7 @@ export const PLATE_MARGIN = 4;
 
 export type CockpitStyle = 'modern' | 'classic';
 
-const MOVED = { THREAT_BOX, THREAT, COMPASS_BOX, COMPASS, BARS, BAR_SLOTS, NAV_BOX, LAMP_BOX, LAMP_R, LAMP_I, CLOCK_BOX };
+const MOVED = { THREAT_BOX, THREAT, COMPASS_BOX, COMPASS, BARS, BAR_SLOTS, NAV_BOX, LAMP_BOX, LAMP_R, LAMP_I, CLOCK_BOX, MFD_SCREEN };
 type Moved = typeof MOVED;
 
 const MODERN_SLOTS: Moved = JSON.parse(JSON.stringify(MOVED));
@@ -109,6 +114,7 @@ const CLASSIC_SLOTS: Moved = {
   LAMP_R: { x: 9, y: 130 },
   LAMP_I: { x: 9, y: 143 },
   CLOCK_BOX: { x: 282, y: 161, w: 33, h: 35 },
+  MFD_SCREEN: { x: 126, y: 139, w: 68, h: 40 },
 };
 
 let style: CockpitStyle = 'modern';

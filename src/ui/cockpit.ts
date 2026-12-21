@@ -15,6 +15,7 @@ import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
 import { drawCockpitHud, drawTargeting, LOCK_SHADES, weaponCount } from './hud';
+import { drawWeaponsPage, type WeaponsPageState } from './weaponsPage';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, SIDE_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
@@ -94,7 +95,9 @@ export interface CockpitState {
   heli: Heli;
   env: Env;
   world: World;
-  crtMode: 'tads' | 'map' | 'down' | 'msg' | 'radar';
+  crtMode: 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'wpn';
+  /** The weapons page's picture (modern and Kiowa panels). */
+  weapons?: WeaponsPageState;
   /** What the radar page shows, while it is up. */
   radar?: RadarPicture;
   message: string;
@@ -234,7 +237,8 @@ export function drawCockpit(g: Gfx, s: CockpitState) {
   }
   drawThreat(g, s.threats, s.clock);
   drawMfd(g, s);
-  drawStores(g, s);
+  // the stores strip is the Classic panel's; the others show the stores on the weapons page
+  if (cockpitStyle() === 'classic') drawStores(g, s);
   drawNav(g, s);
   drawClock(g, s);
   drawPickButtons(g, cockpitStyle() === 'classic' ? CLASSIC_PICKS : SHIELD_PICKS, s.pickLit ?? null);
@@ -497,7 +501,7 @@ function drawRadioLine(g: Gfx, s: CockpitState) {
 function drawMfd(g: Gfx, s: CockpitState) {
   const blink = Math.floor(s.clock * 2.5) % 2 === 0;
   const tx = MFD_TITLE.x + MFD_TITLE.w / 2;
-  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : s.crtMode === 'radar' ? 'RADAR' : 'MESSAGE';
+  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : s.crtMode === 'radar' ? 'RADAR' : s.crtMode === 'wpn' ? 'WEAPONS' : 'MESSAGE';
   if (s.unread && s.crtMode !== 'msg') {
     // the prompt line lights up, as in the original
     const t = MFD_TITLE;
@@ -515,6 +519,7 @@ function drawMfd(g: Gfx, s: CockpitState) {
   if (s.crtMode === 'tads') drawTadsPage(g, s);
   else if (s.crtMode === 'down') drawBelowPage(g);
   else if (s.crtMode === 'radar') drawRadarPage(g, s);
+  else if (s.crtMode === 'wpn' && s.weapons) drawWeaponsPage(g, s.weapons);
   else if (s.crtMode === 'map') {
     const h = s.heli;
     const v = { ...r, cx: h.x, cz: h.z, scale: s.mapScale };
@@ -541,8 +546,8 @@ function drawMfd(g: Gfx, s: CockpitState) {
     g.rect(r.x, r.y, r.w, r.h, '#031008');
     // short messages in the big digits; a long one drops to the small font so all of it fits
     const big = wrapText(s.message, 11);
-    if (big.length <= 4) big.forEach((l, i) => g.text(l, r.x + 2, r.y + 3 + i * 9, DIGITS));
-    else wrapText(s.message, 16).slice(0, 6).forEach((l, i) => g.text(l, r.x + 2, r.y + 2 + i * 6.3, DIGITS, 'small'));
+    if (big.length <= Math.floor((r.h - 3) / 9)) big.forEach((l, i) => g.text(l, r.x + 2, r.y + 3 + i * 9, DIGITS));
+    else wrapText(s.message, 16).slice(0, Math.floor((r.h - 2) / 6.3)).forEach((l, i) => g.text(l, r.x + 2, r.y + 2 + i * 6.3, DIGITS, 'small'));
   }
   // scanlines over the screen
   for (let y = r.y + 1; y < r.y + r.h; y += 2) g.rect(r.x, y, r.w, 0.35, 'rgba(0,0,0,0.25)');
@@ -710,12 +715,14 @@ function drawStores(g: Gfx, s: CockpitState) {
   cells.forEach(([key, label, col], i) => {
     const x = STORES.x + (i % 3) * cw;
     const y = STORES.y + Math.floor(i / 3) * 6.5;
-    const lit = s.selected === (key as string);
+    // the air-to-air cell: the Starstreak when it is up, or when it is all there is
+    const streak = key === 'sidewinder' && s.stores.starstreak > 0 && (s.selected === 'starstreak' || s.stores.sidewinder === 0);
+    const lit = s.selected === (key as string) || (streak && s.selected === 'starstreak');
     if (lit) g.rect(x + 0.5, y + 0.5, cw - 1, 5.5, col);
     // the rockets cell: the warhead up and how many of it (FLE for flechettes)
     const fle = key === 'rockets' && s.warhead === 'flechette';
-    g.text(fle ? 'FLE' : label, x + 1.5, y + 1, lit ? '#000' : col, 'small');
-    const n = key === 'rockets' ? weaponCount(s.stores, 'rockets', s.warhead) : s.stores[key];
+    g.text(fle ? 'FLE' : streak ? 'STK' : label, x + 1.5, y + 1, lit ? '#000' : col, 'small');
+    const n = key === 'rockets' ? weaponCount(s.stores, 'rockets', s.warhead) : streak ? s.stores.starstreak : s.stores[key];
     g.text(String(n), x + cw - 1.5, y + 1, lit ? '#000' : PAL.white, 'small', 'right');
   });
 }

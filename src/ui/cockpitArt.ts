@@ -283,8 +283,8 @@ function paintMfd(g: Gfx) {
   g.rect(MFD_SCREEN.x - 0.5, MFD_SCREEN.y - 0.5, MFD_SCREEN.w + 1, MFD_SCREEN.h + 1, ART.shadow);
   // the screen itself is left clear: the target camera shows through, other pages paint it
   g.ctx.clearRect(MFD_SCREEN.x, MFD_SCREEN.y, MFD_SCREEN.w, MFD_SCREEN.h);
-  // soft keys down both sides
-  for (let i = 0; i < 4; i++) {
+  // soft keys down both sides, as many as the screen is tall
+  for (let i = 0; i < Math.floor((MFD_SCREEN.h - 2) / 9.5); i++) {
     const y = MFD_SCREEN.y + 3 + i * 9.5;
     for (const x of [MFD.x + 1.2, MFD.x + MFD.w - 3.6]) {
       g.rect(x, y, 2.6, 5, ART.shadow);
@@ -292,10 +292,7 @@ function paintMfd(g: Gfx) {
       g.ctx.fillRect(x, y, 2.2, 4.5);
     }
   }
-  // stores panel
-  g.rect(STORES.x, STORES.y, STORES.w, STORES.h, '#050607');
-  g.line(STORES.x, STORES.y + 6.5, STORES.x + STORES.w, STORES.y + 6.5, '#2a3036', 0.6);
-  for (const k of [1, 2]) g.line(STORES.x + (STORES.w * k) / 3, STORES.y, STORES.x + (STORES.w * k) / 3, STORES.y + STORES.h, '#2a3036', 0.6);
+  // no stores strip on this panel: the weapons page shows them (the Classic panel keeps its strip)
 }
 
 function paintSmallBoxes(g: Gfx) {

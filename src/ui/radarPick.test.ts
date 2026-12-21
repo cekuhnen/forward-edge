@@ -1,13 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { MFD_SCREEN } from './cockpitLayout';
+import { MFD_SCREEN, setCockpitStyle } from './cockpitLayout';
 import { AGAIN_TIME, onRadarScreen, radarBlipAt, radarScreenPos, stepRadarCursor } from './radarPick';
 
 describe('picking on the radar page', () => {
-  it('places the nose up, apex at the foot of the screen, 8 km at the top', () => {
+  it('places the nose up, apex at the foot of the screen, the whole 8 km wedge on the screen', () => {
     const [x0, y0] = radarScreenPos(0, 0);
     expect(x0).toBe(MFD_SCREEN.x + MFD_SCREEN.w / 2);
     expect(y0).toBe(MFD_SCREEN.y + MFD_SCREEN.h - 2);
-    expect(radarScreenPos(8000, 0)[1]).toBeCloseTo(MFD_SCREEN.y + 2);
+    // as tall as the screen, or as wide: the 45 degree edges at 8 km stay on it
+    expect(radarScreenPos(8000, 0)[1]).toBeGreaterThanOrEqual(MFD_SCREEN.y + 2 - 1e-9);
+    const edge = radarScreenPos(8000 * Math.SQRT1_2, 8000 * Math.SQRT1_2);
+    expect(edge[0]).toBeLessThanOrEqual(MFD_SCREEN.x + MFD_SCREEN.w);
+    expect(edge[1]).toBeGreaterThanOrEqual(MFD_SCREEN.y);
+    for (const style of ['classic', 'modern'] as const) {
+      setCockpitStyle(style);
+      const top = radarScreenPos(8000, 0)[1], side = radarScreenPos(8000 * Math.SQRT1_2, 8000 * Math.SQRT1_2)[0];
+      // one of the two fills the screen
+      expect(Math.abs(top - (MFD_SCREEN.y + 2)) < 1e-6 || Math.abs(side - (MFD_SCREEN.x + MFD_SCREEN.w - 2)) < 1e-6).toBe(true);
+    }
+    setCockpitStyle('modern');
     expect(radarScreenPos(4000, 1000)[0]).toBeGreaterThan(x0);
   });
 

@@ -18,7 +18,7 @@ describe('loadout', () => {
   });
 
   it('gives the video stores: 8 Hellfires, 38 rockets, 2 Sidewinders, 60 bursts', () => {
-    expect(storesFor(DEFAULT_LOADOUT)).toEqual({ sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, cannon: 1200, chaff: 30, flares: 30 });
+    expect(storesFor(DEFAULT_LOADOUT)).toEqual({ sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 });
   });
 
   it('lifts less on a hot day', () => {

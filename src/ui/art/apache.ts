@@ -72,7 +72,7 @@ function missile(g: Gfx, v: AirframeView, x: number, y0: number, len: number, w:
   rect(g, v, x - h * 0.3, y0 + w * 1.6, h * 0.6, len - w * 2.4, hi);
 }
 
-function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder') {
+function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak') {
   if (p === 'empty') {
     rect(g, v, x - 2, WING_Y - 3, 4, 6, C.bodyLo, C.line);
     return;
@@ -81,6 +81,17 @@ function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder') {
     missile(g, v, x, WING_Y - 16, 32, 2.6, C.winder, '#ffffff');
     // canards
     shape(g, v, [[x - 1.3, WING_Y - 9], [x - 3.2, WING_Y - 7], [x + 3.2, WING_Y - 7], [x + 1.3, WING_Y - 9]], C.winder);
+    return;
+  }
+  // a Starstreak on the wingtip rail: slimmer and shorter than the Sidewinder
+  if (p === 'streak') {
+    missile(g, v, x, WING_Y - 13, 26, 2, C.winder, '#ffffff');
+    return;
+  }
+  // the Starstreak launcher: six tubes, two rows of three
+  if (p === 'starstreak') {
+    rect(g, v, x - 6, WING_Y - 4, 12, 7, C.bodyLo, C.line);
+    for (const dx of [-3.4, 0, 3.4]) missile(g, v, x + dx, WING_Y - 12, 23, 1.6, C.winder, '#ffffff');
     return;
   }
   if (p === 'hellfire') {
@@ -103,7 +114,7 @@ function stores(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Statio
   for (const side of [-1, 1]) {
     for (const st of ['inner', 'outer', 'tips'] as Station[]) {
       const x = side * STATION_X[st];
-      if (load) store(g, v, x, st === 'tips' ? (load.sidewinders ? 'winder' : 'empty') : load[st]);
+      if (load) store(g, v, x, st === 'tips' ? (load.tipStarstreak ? 'streak' : load.sidewinders ? 'winder' : 'empty') : load[st]);
       const half = st === 'tips' ? 3.5 : 6.5;
       const [bx, by] = P(v, x - half, WING_Y - 17);
       const [ex, ey] = P(v, x + half, WING_Y + 17);
@@ -119,6 +130,7 @@ export interface AirframeLoad {
   inner: Pod;
   outer: Pod;
   sidewinders: boolean;
+  tipStarstreak?: boolean;
 }
 
 /** The four blades, see-through; the hub is hidden behind the body from below. */
@@ -228,7 +240,7 @@ export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load
   return stores(g, v, load, pick, clock);
 }
 
-export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder';
+export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder' | 'starstreak';
 
 /** A weapon as a small upright picture, filling the box (logical pixels). */
 export function drawWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim = false) {
@@ -249,6 +261,10 @@ export function drawWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim = false) {
     upright(cx - 3, 1.6, top, bot, true);
     upright(cx + 3, 1.6, top, bot, true);
     g.rect(cx - 6, bot - 6, 12, 1, lo);
+  } else if (w === 'starstreak') {
+    // a slim missile with its three darts fanned out of the nose
+    upright(cx, 1.1, top + 3, bot, true);
+    for (const dx of [-2.4, 0, 2.4]) g.poly([[cx + dx, top], [cx + dx + 0.8, top + 2.5], [cx + dx - 0.8, top + 2.5]], hi);
   } else if (w === 'sidewinder') {
     upright(cx, 1.4, top, bot, true);
     g.poly([[cx - 1.4, top + 5], [cx - 3.4, top + 7], [cx + 3.4, top + 7], [cx + 1.4, top + 5]], col);

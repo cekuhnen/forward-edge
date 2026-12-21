@@ -105,7 +105,7 @@ describe('ground crew', () => {
   it('rearm and refuel restore the arming choice; a lost wing carries nothing', () => {
     const c = createCombat(world, 3);
     const h = createFlyingHeli(0, 0, 0, 0);
-    c.stores = { sidewinder: 0, rockets: 0, flechette: 0, hellfire: 1, cannon: 3, chaff: 0, flares: 2 };
+    c.stores = { sidewinder: 0, rockets: 0, flechette: 0, hellfire: 1, starstreak: 0, cannon: 3, chaff: 0, flares: 2 };
     h.fuel = [10, 10];
     rearm(c, h, DEFAULT_LOADOUT);
     expect(c.stores).toEqual(storesFor(DEFAULT_LOADOUT));
@@ -120,7 +120,7 @@ describe('ground crew', () => {
     const c = createCombat(world, 3);
     const h = createFlyingHeli(0, 0, 0, 0);
     const full = storesFor(DEFAULT_LOADOUT);
-    c.stores = { sidewinder: 0, rockets: 0, flechette: 0, hellfire: 1, cannon: 3, chaff: 0, flares: 2 };
+    c.stores = { sidewinder: 0, rockets: 0, flechette: 0, hellfire: 1, starstreak: 0, cannon: 3, chaff: 0, flares: 2 };
     h.fuel = [10, 10];
     rearm(c, h, DEFAULT_LOADOUT, true);
     expect(c.stores.hellfire).toBe(Math.floor(full.hellfire / 2));

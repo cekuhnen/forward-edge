@@ -8,7 +8,7 @@ import { medalLine } from '../sim/career';
 import { createCombat } from '../sim/combat';
 import { clamp } from '../sim/math';
 import {
-  fitMix, loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, mixesFor, mixName, PODS, storesFor, type Loadout, type Pod,
+  fitMix, loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, mixesFor, mixName, PODS, PODS_1989, storesFor, type Loadout, type Pod,
 } from '../sim/loadout';
 import { chooseSupport, type SupportChoice } from '../sim/mission';
 import type { TeamPlan } from '../sim/team';
@@ -384,17 +384,29 @@ const STATION_NAMES: Record<Station, string> = { outer: 'OUTBOARD PAIR', inner: 
 
 interface Tile {
   icon: WeaponIcon;
+  /** A small line over the big name. */
   lines: [string, string];
   /** What goes on the station; null for the Sidewinder, which only fits the wingtips. */
   pod: Pod | null;
 }
+
+/** The Starstreak goes on a pylon (six) or the wingtips (one each); modern cockpit only. */
+const STREAK_TILE: Tile = { icon: 'starstreak', lines: ['HVM', 'STARSTREAK'], pod: 'starstreak' };
 
 const TILES: Tile[] = [
   { icon: 'hellfire', lines: ['AGM-114A', 'HELLFIRE'], pod: 'hellfire' },
   { icon: 'rockets7', lines: ['2.75" FFAR', 'POD X 7'], pod: 'rockets7' },
   { icon: 'sidewinder', lines: ['AIM-9L', 'SIDEWINDER'], pod: null },
   { icon: 'rockets19', lines: ['2.75" FFAR', 'POD X 19'], pod: 'rockets19' },
+  STREAK_TILE,
 ];
+
+type TipLoad = 'aim9' | 'starstreak' | 'empty';
+const tipLoad = (l: Loadout): TipLoad => (l.tipStarstreak ? 'starstreak' : l.sidewinders ? 'aim9' : 'empty');
+function setTips(l: Loadout, t: TipLoad) {
+  l.sidewinders = t === 'aim9';
+  l.tipStarstreak = t === 'starstreak';
+}
 
 /** Stores come off the wings by station pairs; cannon, fuel and decoys by +/- bars. */
 export class ArmingScreen extends Menu {
@@ -409,6 +421,18 @@ export class ArmingScreen extends Menu {
     // the company's depot holds only so much: what it can't fill comes off
     const c = app.company;
     if (c) trimToDepot(c, app.loadout);
+    // no Starstreak in the 1989 cockpit: the tips go back to Sidewinders, the pylons empty
+    if (!this.modern) {
+      const l = app.loadout;
+      if (l.tipStarstreak) setTips(l, 'aim9');
+      if (l.inner === 'starstreak') l.inner = 'empty';
+      if (l.outer === 'starstreak') l.outer = 'empty';
+    }
+  }
+
+  /** The modern cockpit: the Starstreak can be loaded (PLAN.md section 26). */
+  private get modern() {
+    return this.app.ctx.settings.cockpit !== 'classic';
   }
 
   /** Undo a change the depot can't fill, and say so. */
@@ -450,9 +474,9 @@ export class ArmingScreen extends Menu {
   private change(r: ArmRow, dir: number) {
     const l = this.app.loadout;
     const before = { ...l };
-    if (r === 'outer' || r === 'inner') l[r] = cycle(PODS, l[r], dir);
+    if (r === 'outer' || r === 'inner') l[r] = cycle(this.modern ? PODS : PODS_1989, l[r], dir);
     this.fitMixes();
-    if (r === 'tips') l.sidewinders = !l.sidewinders;
+    if (r === 'tips') setTips(l, cycle<TipLoad>(this.modern ? ['aim9', 'starstreak', 'empty'] : ['aim9', 'empty'], tipLoad(l), dir));
     if (r === 'rounds') l.rounds = clamp(l.rounds + dir * 100, 0, MAX_ROUNDS);
     if (r === 'fuel') l.fuel = clamp(l.fuel + dir * 20, 100, MAX_FUEL);
     if (r === 'chaff' || r === 'flares') l[r] = clamp(l[r] + dir * 5, 0, MAX_CARTRIDGES);
@@ -463,9 +487,12 @@ export class ArmingScreen extends Menu {
   private load(t: Tile) {
     const l = this.app.loadout;
     const before = { ...l };
-    if (t.pod === null) {
+    if (t === STREAK_TILE && !this.modern) return;
+    // the Sidewinder, or the Starstreak with the wingtips chosen: on or off the tips
+    if (t.pod === null || (t === STREAK_TILE && this.station === 'tips')) {
       this.setRow(ARM_ROWS.indexOf('tips'));
-      l.sidewinders = !l.sidewinders;
+      const want: TipLoad = t.pod === null ? 'aim9' : 'starstreak';
+      setTips(l, tipLoad(l) === want ? 'empty' : want);
       this.depotCheck(before);
       return;
     }
@@ -477,7 +504,7 @@ export class ArmingScreen extends Menu {
   }
 
   private clear() {
-    Object.assign(this.app.loadout, { inner: 'empty', outer: 'empty', sidewinders: false, rounds: 0, fuel: 100, chaff: 0, flares: 0 });
+    Object.assign(this.app.loadout, { inner: 'empty', outer: 'empty', sidewinders: false, tipStarstreak: false, rounds: 0, fuel: 100, chaff: 0, flares: 0 });
   }
 
   private accept() {
@@ -554,22 +581,29 @@ export class ArmingScreen extends Menu {
       area(this.hits, { x: rx, y, w: rw, h: 7 }, () => this.setRow(ARM_ROWS.indexOf(r)));
     });
 
-    // --- weapon tiles
+    // --- weapon tiles: three rows of two, a small line over the big name
     TILES.forEach((t, i) => {
-      const x = bx + 4 + (i % 2) * 100, y = 59 + Math.floor(i / 2) * 24;
-      const fits = t.pod === null || this.station !== 'tips';
+      const x = bx + 4 + (i % 2) * 100, y = 59 + Math.floor(i / 2) * 16;
+      const streak = t === STREAK_TILE;
+      const fits = streak ? this.modern : t.pod === null || this.station !== 'tips';
       // frame what hangs on the chosen station
-      const loaded = this.station === 'tips' ? t.pod === null && l.sidewinders : l[this.station] === t.pod;
+      const tips = tipLoad(l);
+      const loaded = this.station === 'tips' ? (t.pod === null ? tips === 'aim9' : streak && tips === 'starstreak') : l[this.station] === t.pod;
       // the name box wide enough for ten bold letters with a margin
-      const icon = { x, y, w: 19, h: 20 }, name = { x: x + 21, y, w: 75, h: 20 };
-      const hover = this.hits.over({ x, y, w: 96, h: 20 });
+      const icon = { x, y, w: 19, h: 15 }, name = { x: x + 21, y, w: 75, h: 15 };
+      const hover = fits && this.hits.over({ x, y, w: 96, h: 15 });
       inset(g, icon.x, icon.y, icon.w, icon.h, hover ? '#3048e0' : METAL.sky);
       drawWeaponIcon(g, icon, t.icon, !fits);
       inset(g, name.x, name.y, name.w, name.h);
-      t.lines.forEach((s, k) => g.text(s, name.x + name.w / 2, name.y + 3 + k * 8, fits ? '#ffffff' : '#606870', 'big', 'center'));
-      if (loaded) g.frame(x - 2, y - 2, 100, 24, METAL.title);
-      area(this.hits, { x, y, w: 96, h: 20 }, () => this.load(t));
+      const ink = fits ? '#ffffff' : '#606870';
+      g.text(t.lines[0], name.x + name.w / 2, name.y + 1, fits ? METAL.hi : '#606870', 'small', 'center');
+      g.text(t.lines[1], name.x + name.w / 2, name.y + 7, ink, 'big', 'center');
+      if (loaded) g.frame(x - 1, y - 1, 98, 17, METAL.title);
+      if (fits) area(this.hits, { x, y, w: 96, h: 15 }, () => this.load(t));
     });
+    // beside the Starstreak: what it is for, or why it is not offered
+    g.text(this.modern ? 'HELOS AND APCS' : 'MODERN COCKPIT', bx + 152, 91 + 1, METAL.hi, 'small', 'center');
+    g.text(this.modern ? 'LOCK AND HOLD' : 'ONLY (1997)', bx + 152, 91 + 8, METAL.hi, 'small', 'center');
 
     // --- readout
     const rx = 116, ry = 110;
@@ -578,7 +612,9 @@ export class ArmingScreen extends Menu {
     const pad = (v: number, n: number) => String(v).padStart(n, '0');
     const left: [string, string][] = [['30MM RDS', pad(l.rounds, 4)], ['FUEL', pad(l.fuel, 4)], ['CHAFF', pad(l.chaff, 4)], ['FLARES', pad(l.flares, 4)]];
     // the rockets by warhead: high explosive and flechette
-    const right: [string, string][] = [['HELLFIRE', pad(st.hellfire, 2)], ['FFAR HE', pad(st.rockets - st.flechette, 2)], ['FFAR FLE', pad(st.flechette, 2)], ['AIM-9L', pad(st.sidewinder, 2)]];
+    const right: [string, string][] = [['HELLFIRE', pad(st.hellfire, 2)], ['FFAR HE', pad(st.rockets - st.flechette, 2)], ['FFAR FLE', pad(st.flechette, 2)],
+      // the air-to-air row: Sidewinders, Starstreaks, or both
+      st.starstreak === 0 ? ['AIM-9L', pad(st.sidewinder, 2)] : st.sidewinder === 0 ? ['STRSTRK', pad(st.starstreak, 2)] : ['AIM9/STK', `${st.sidewinder}/${pad(st.starstreak, 2)}`]];
     const col = (rows: [string, string][], lx: number) => rows.forEach(([k, v], i) => {
       const y = ry + 4 + i * 9;
       g.text(k, lx, y, '#ffffff', 'big', 'right');

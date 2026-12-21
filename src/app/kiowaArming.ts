@@ -81,11 +81,16 @@ export class KiowaArmingScreen extends Menu {
     const st = storesFor(l);
     const ry = 120;
     inset(g, 8, ry, W - 16, 56);
-    const items: [string, number][] = [['.50', st.cannon], ['ROCKETS', st.rockets], ['HELLFIRE', st.hellfire], ['STINGER', st.sidewinder]];
+    // rockets by warhead: high explosive and flechette
+    const items: [string, number][] = [['.50', st.cannon], ['HE', st.rockets - st.flechette], ['FLE', st.flechette], ['HELLFIRE', st.hellfire], ['STINGER', st.sidewinder]];
+    // spread evenly across the panel by their drawn widths
+    const widths = items.map(([k, v]) => textWidth(k, 'bold') + 4 + textWidth(String(v), 'bold'));
+    const gap = (W - 28 - widths.reduce((a, b) => a + b, 0)) / (items.length - 1);
+    let x = 14;
     items.forEach(([k, v], i) => {
-      const x = 14 + i * 76;
       g.text(k, x, ry + 5, '#ffffff', 'bold');
-      g.text(String(v), x + textWidth(k, 'bold') + 5, ry + 5, METAL.readout, 'bold');
+      g.text(String(v), x + textWidth(k, 'bold') + 4, ry + 5, METAL.readout, 'bold');
+      x += widths[i] + gap;
     });
     const gross = loadoutWeight(l);
     const over = gross > this.limit;

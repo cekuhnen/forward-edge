@@ -19,7 +19,8 @@ const AGAIN_NEAR = 4;
 /** The radar page's apex and scale: screen pixels per metre up the screen and across it. */
 export function radarFrame() {
   const r = MFD_SCREEN;
-  const ry = (r.h - 4) / RANGE;
+  // the wedge as tall as the screen, unless that makes it wider: then as wide as the screen
+  const ry = Math.min((r.h - 4) / RANGE, (r.w / 2 - 2) / (RANGE * Math.SQRT1_2 * PIXEL_ASPECT));
   return { ax: r.x + r.w / 2, ay: r.y + r.h - 2, ry, rx: ry * PIXEL_ASPECT };
 }
 

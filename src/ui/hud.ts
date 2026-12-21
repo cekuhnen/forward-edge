@@ -41,7 +41,7 @@ export function weaponCount(st: Stores, w: Weapon, warhead: Warhead = 'he'): num
   return warhead === 'flechette' ? st.flechette : st.rockets - st.flechette;
 }
 
-const SHORT: Record<Weapon, string> = { sidewinder: 'AIM-9', rockets: 'FFR', hellfire: 'HELL', cannon: 'GUN' };
+const SHORT: Record<Weapon, string> = { sidewinder: 'AIM-9', rockets: 'FFR', hellfire: 'HELL', cannon: 'GUN', starstreak: 'STRK' };
 
 export interface HudState extends CockpitState {
   /** Seconds since the last radio message arrived. */
@@ -170,6 +170,10 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   const short = s.heli.frame === 'kiowa' && s.selected === 'sidewinder' ? 'STGR' : s.selected === 'rockets' && s.warhead === 'flechette' ? 'FLE' : SHORT[s.selected];
   hudText(g, `${short} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
   if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
+  // decoys left, now the modern panel has no stores strip under the centre screen
+  // (under MASKED, which shares the line above with the radar altitude)
+  hudText(g, `C${s.stores.chaff}`, f.speedRight - 30, f.cy + 40, s.stores.chaff > 0 ? HUD : WARN, 'small');
+  hudText(g, `F${s.stores.flares}`, f.speedRight - 15, f.cy + 40, s.stores.flares > 0 ? HUD : WARN, 'small');
 
   // altitude and climb rate, right of the ladder
   const ft = Math.max(0, h.y / FT);

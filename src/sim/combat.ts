@@ -70,7 +70,8 @@ import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './
 import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar } from './radar';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
-export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
+/** `starstreak`: the laser beam-riding missile (PLAN.md section 26), on 4 again after the AIM-9. */
+export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon' | 'starstreak';
 
 export interface Stores {
   sidewinder: number;
@@ -78,12 +79,14 @@ export interface Stores {
   /** How many of the rockets are flechette (M255A1); the rest are high explosive. */
   flechette: number;
   hellfire: number;
+  /** Starstreak beam riders (modern Apache only). */
+  starstreak: number;
   cannon: number; // rounds
   chaff: number; // cartridges
   flares: number;
 }
 
-export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, cannon: 1200, chaff: 30, flares: 30 };
+export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, flechette: 0, hellfire: 8, starstreak: 0, cannon: 1200, chaff: 30, flares: 30 };
 
 /** The rocket warhead fired next. */
 export type Warhead = 'he' | 'flechette';
@@ -113,7 +116,7 @@ export interface Shell {
 }
 
 export interface Missile {
-  kind: 'rocket' | 'hellfire' | 'sidewinder';
+  kind: 'rocket' | 'hellfire' | 'sidewinder' | 'starstreak';
   /** Sidewinder: the air unit its seeker locked at launch. Hellfire: the unit it was fired at, or whose laser spot it took. */
   target?: number;
   /** Hellfire: where it is flying to, the target where last seen or lased. */
@@ -150,6 +153,8 @@ export interface Missile {
   aimOff?: Vec3;
   /** Air-to-air: it took a flare, and flies after it, here. */
   lure?: Vec3;
+  /** A Starstreak that has left its beam: it flies on unguided. */
+  lost?: boolean;
   /** Air-to-air: the target has rolled whether it saw the launch, and if it did, when it reacts (enemy.ts). */
   judged?: boolean;
   reactAt?: number;
@@ -197,6 +202,8 @@ export interface CombatInput {
   /** A click or tap on a unit's box: lock that one. */
   lockUnit?: number | null;
   select: Weapon | null;
+  /** A click on the weapons page: exactly this weapon (and warhead), if any is left. */
+  pick?: { weapon: Weapon; warhead?: Warhead } | null;
   look: -1 | 0 | 1;
   chaff?: boolean;
   flare?: boolean;
@@ -467,6 +474,25 @@ const SIDEWINDER_TURN = 0.9;
 export const SIDEWINDER_FUSE = 9;
 /** Low over the ground its motor and speed carry it this long, about 5 km (section 23). */
 const SIDEWINDER_LIFE = 8;
+
+// Starstreak (PLAN.md section 26): a two-stage motor throws it to about Mach 3.3 inside 400 m and
+// three darts ride the TADS laser beam to the target. Lock first and hold it: lose the lock, the
+// line of sight or the nose optics and they fly on unguided. No seeker, so flares do nothing. [A]
+export const STARSTREAK_SPEED = 1100;
+const STARSTREAK_ACCEL = 5000;
+export const STARSTREAK_RANGE = 7000;
+const STARSTREAK_MIN = 300;
+const STARSTREAK_LIFE = 9;
+/** Seconds off the rail before it steers, and how fast it turns once it does, radians a second. */
+const STARSTREAK_COAST = 0.12;
+const STARSTREAK_TURN = 2.5;
+/** The beam steers it to a point on the line of sight this far ahead of it, metres. */
+const STARSTREAK_BEAM_AHEAD = 250;
+/** The darts strike within this of the target's centre, metres; they wander about it by STARSTREAK_WANDER. */
+const STARSTREAK_STRIKE = 3;
+const STARSTREAK_WANDER = 1.2;
+/** Seconds of motor smoke behind it: the darts leave none. */
+const STARSTREAK_SMOKE = 0.4;
 /** Inside this the blast does its full damage; at the fuse's edge SIDEWINDER_EDGE of it. */
 const SIDEWINDER_FULL = 3;
 const SIDEWINDER_EDGE = 0.4;
@@ -492,7 +518,7 @@ const SIDEWINDER_COAST = 0.35;
 const SIDEWINDER_BITE = 1.1;
 const GUN_AZIMUTH = 95 * DEG;
 
-export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder' | 'flechette';
+export type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder' | 'flechette' | 'starstreak';
 // The 30 mm HEDP round (M789) gets through 25 mm of armour plate at 50 degrees: the light carriers'
 // 15-20 mm sides, a tank's roof, engine deck and rear, never its front (gunAspect). From the front
 // quarters or above it shreds the sights and periscopes outside the armour (gunSights): enough of
@@ -507,6 +533,8 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   // darts: men, trucks and open gun crews (FLECHETTE_EXPOSED); they glance off any armour and earthworks
   flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
+  // three tungsten darts, each with a small charge: through a helicopter or an APC, not a tank's armour
+  starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 1, field: 1 },
 };
 /** A round coming down at least this steeply strikes a tank's roof or engine deck. */
 const TOP_ATTACK = 30 * DEG;
@@ -641,7 +669,7 @@ export function pinnedNow(c: Combat, u: Unit): boolean {
 export function pinnedTrack(full: number): number {
   return full * PIN_TRACK;
 }
-const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
+const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6, starstreak: 3 };
 
 // The M255A1 flechette warhead: its fuze, set from the aim range at launch, bursts it this far short
 // of the aim point (never closer to the helicopter than FLECHETTE_ARM), and its 1,179 darts fly on
@@ -670,7 +698,7 @@ export const GUN_DUST_LIFE = 4;
 
 const BLAST_LIFE: Record<BlastKind, number> = { darts: 0.9, spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
 
-export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
+export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON', starstreak: 'STARSTREAK' };
 
 // ---------------------------------------------------------------- vectors
 
@@ -1111,6 +1139,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
 
   keepStored(c);
   if (input.select) selectWeapon(c, input.select);
+  if (input.pick) pickWeapon(c, input.pick.weapon, input.pick.warhead);
   // realistic: the laser moves on to the target of the next Hellfire on its way
   if (input.realistic && optics < 2 && (c.handoff || c.lock === null)) {
     const next = nextLaserTarget(c, h, world);
@@ -1374,7 +1403,75 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
     case 'hellfire':
       fireHellfire(c, h, world, look, realistic, false);
       return;
+    case 'starstreak':
+      fireStarstreak(c, h, world);
+      return;
   }
+}
+
+/** A Starstreak at the lock: it needs the lock in the arc, in range, and room ahead to climb out. */
+function fireStarstreak(c: Combat, h: Heli, world: World) {
+  const s = c.stores;
+  if (s.starstreak <= 0) {
+    note(c, 'NO STARSTREAKS');
+    return;
+  }
+  const t = c.lock !== null ? c.units[c.lock] : null;
+  if (!t || !t.alive) {
+    note(c, 'STARSTREAK NEEDS A LOCK');
+    return;
+  }
+  if (c.damage.systems[SYS.optics] === 2) {
+    note(c, 'NO LASER: OPTICS OUT');
+    return;
+  }
+  const eye = eyePos(h);
+  const nose = viewAxes(h, 0);
+  const range = len(sub(unitCentre(t), eye));
+  if (range > STARSTREAK_RANGE) return note(c, 'OUT OF RANGE');
+  if (range < STARSTREAK_MIN) return note(c, 'TOO CLOSE');
+  if (!hellfireInArc(c, h)(t.id)) return note(c, 'TARGET OUT OF ARC');
+  if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
+  s.starstreak--;
+  c.firedAt = c.time;
+  const p = add(add(eye, nose.right, c.nextSide * 2.5), nose.up, -1.8);
+  c.nextSide = -c.nextSide;
+  const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
+  const wander = Math.abs(gauss(c.rand)) * STARSTREAK_WANDER;
+  c.missiles.push({
+    kind: 'starstreak', target: t.id, p, v: add([h.vx, h.vy, h.vz], norm(sub(unitCentre(t), p)), 60), life: STARSTREAK_LIFE, travelled: 0, trail: 0,
+    aimOff: [off[0] * wander, off[1] * wander, off[2] * wander], from: [...eye] as Vec3,
+  });
+  c.events.push({ sound: 'sidewinder', p: eye });
+}
+
+/** The beam is on a Starstreak's target: our lock, alive, the nose optics working and nothing in the way. */
+function beamOn(c: Combat, world: World, m: Missile): boolean {
+  if (m.target === undefined || c.lock !== m.target || c.damage.systems[SYS.optics] === 2) return false;
+  const t = c.units[m.target];
+  return t.alive && lineOfSight(world, c.react.shooter, unitCentre(t));
+}
+
+/** Ride the beam: steer for a point on the line from the cockpit to the target just ahead of it; off the beam, fly on. */
+function guideStarstreak(c: Combat, m: Missile, world: World, dt: number) {
+  const speed = Math.min(STARSTREAK_SPEED, len(m.v) + STARSTREAK_ACCEL * dt);
+  let dir = norm(m.v);
+  if (!m.lost && !beamOn(c, world, m)) {
+    m.lost = true;
+    if (!m.by) note(c, 'STARSTREAK OFF THE BEAM');
+  }
+  if (m.lost) {
+    m.v = [dir[0] * speed, dir[1] * speed - G * dt, dir[2] * speed];
+    return;
+  }
+  const eye = c.react.shooter;
+  const tc = add(unitCentre(c.units[m.target!]), m.aimOff ?? [0, 0, 0]);
+  const beam = norm(sub(tc, eye));
+  const along = Math.min(len(sub(tc, eye)), dot(sub(m.p, eye), beam) + STARSTREAK_BEAM_AHEAD);
+  const goal = add(eye, beam, along);
+  const bite = (m.age ?? 0) > STARSTREAK_COAST ? 1 : 0;
+  dir = turnToward(dir, norm(sub(goal, m.p)), STARSTREAK_TURN * bite * dt);
+  m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
 }
 
 /** Where a target is known to be: in sight, where it is; stored, where it was last seen. */
@@ -1743,13 +1840,14 @@ function stepMissiles(c: Combat, world: World, dt: number) {
   for (const m of c.missiles) {
     if (m.kind === 'rocket') m.v[1] -= G * 0.3 * dt;
     else if (m.kind === 'hellfire') guideHellfire(c, m, world, dt);
+    else if (m.kind === 'starstreak') guideStarstreak(c, m, world, dt);
     else guideSidewinder(c, m, dt);
     m.age = (m.age ?? 0) + dt;
     const p1 = add(m.p, m.v, dt);
     m.travelled += len(m.v) * dt;
     m.life -= dt;
     m.trail -= dt;
-    if (m.trail <= 0) {
+    if (m.trail <= 0 && !(m.kind === 'starstreak' && (m.age ?? 0) > STARSTREAK_SMOKE)) {
       // a Hellfire's trail hangs over most of its flight, back to where it came off the rail
       if (m.kind === 'hellfire') c.blasts.push({ kind: 'smoke', p: [...m.p] as Vec3, age: 0, life: HELLFIRE_SMOKE_LIFE });
       else blast(c, 'smoke', [...m.p] as Vec3);
@@ -1764,6 +1862,12 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     }
     let hit: { u: Unit; p: Vec3; miss?: number } | null = null;
     if (m.kind !== 'sidewinder') hit = hitUnit(c, m.p, p1);
+    // the darts on the beam: they strike their target when they pass close enough
+    if (!hit && m.kind === 'starstreak' && !m.lost && m.target !== undefined) {
+      const t = c.units[m.target];
+      const near = t.alive ? closestApproach(m.p, p1, add(unitCentre(t), m.aimOff ?? [0, 0, 0])) : null;
+      if (near && near.d < STARSTREAK_STRIKE) hit = { u: t, p: near.p };
+    }
     else if (m.target !== undefined && !m.lure) {
       const t = c.units[m.target];
       const near = t.alive ? closestApproach(m.p, p1, unitCentre(t)) : null;
@@ -1922,6 +2026,15 @@ export function aamHarm(miss: number, stinger: boolean, roll: number): number {
  */
 function selectWeapon(c: Combat, w: Weapon) {
   const s = c.stores;
+  // the air-to-air key: AIM-9, then Starstreak on a second press (or at once with no AIM-9 aboard)
+  if (w === 'sidewinder' && s.starstreak > 0) {
+    if (c.selected === 'sidewinder' || s.sidewinder <= 0) {
+      if (c.selected === 'sidewinder') note(c, 'STARSTREAK');
+      c.selected = 'starstreak';
+      return;
+    }
+    if (c.selected === 'starstreak') note(c, 'AIM-9');
+  }
   const he = s.rockets - s.flechette;
   if (w === 'rockets' && c.selected === 'rockets') {
     const next: Warhead = c.warhead === 'he' ? 'flechette' : 'he';
@@ -1930,6 +2043,18 @@ function selectWeapon(c: Combat, w: Weapon) {
       note(c, next === 'he' ? 'HE ROCKETS' : 'FLECHETTES');
     }
   } else if (w === 'rockets') c.warhead = he > 0 || s.flechette === 0 ? 'he' : 'flechette';
+  c.selected = w;
+}
+
+/** The weapons page: this weapon and warhead, if any is left; a rocket pick without a warhead keeps the one up while it lasts. */
+function pickWeapon(c: Combat, w: Weapon, warhead?: Warhead) {
+  const s = c.stores;
+  const he = s.rockets - s.flechette;
+  if (w === 'rockets') {
+    const want = warhead ?? (c.warhead === 'flechette' ? (s.flechette > 0 ? 'flechette' : 'he') : he > 0 ? 'he' : 'flechette');
+    if ((want === 'he' ? he : s.flechette) <= 0) return note(c, want === 'he' ? 'NO HE ROCKETS' : 'NO FLECHETTES');
+    c.warhead = want;
+  } else if (s[w] <= 0) return note(c, `NO ${WEAPON_NAMES[w]}S`.replace('CANNONS', 'ROUNDS'));
   c.selected = w;
 }
 
@@ -1983,9 +2108,13 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: nu
     note(c, 'HELLFIRE DID NOT ARM');
     return;
   }
-  blast(c, m.kind === 'sidewinder' ? 'rocket' : m.kind, at);
+  // the darts' small charges: a flash and sparks, not a fireball
+  if (m.kind === 'starstreak') {
+    blast(c, 'flash', at);
+    blast(c, direct ? 'spark' : 'dust', at);
+  } else blast(c, m.kind === 'sidewinder' ? 'rocket' : m.kind, at);
   // into the ground: a flash, and earth thrown up where it struck
-  if (!direct && m.kind !== 'sidewinder') {
+  if (!direct && m.kind !== 'sidewinder' && m.kind !== 'starstreak') {
     blast(c, 'flash', [at[0], at[1] + 1, at[2]]);
     blast(c, 'earth', [at[0], at[1] + 1, at[2]]);
   }
@@ -2008,7 +2137,8 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: nu
     damage(c, u, m.kind, 1 - d / R, m.by);
   }
   // a bridge's span under it (PLAN.md 24.2): worn, and dropped when worn through
-  if (world?.bridges?.length) {
+  // (the darts' small charges do nothing to concrete)
+  if (world?.bridges?.length && m.kind !== 'starstreak') {
     const hits = spanHits(world, at, m.kind);
     if (!hits.length) return;
     // a co-op guest's go to the host, whose bridges are the ones that count
@@ -2131,6 +2261,9 @@ export function weaponAccuracy(weapon: Weapon, range: number, offNose: number, a
     case 'sidewinder':
       if (!air) return 0;
       return range < 300 ? 1 : stinger ? band(2500, 4500) : band(3000, 5000);
+    case 'starstreak':
+      if (off > HELLFIRE_ARC || range < STARSTREAK_MIN) return 0;
+      return band(4500, STARSTREAK_RANGE);
   }
 }
 

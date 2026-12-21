@@ -8,6 +8,7 @@ import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './uni
 import { setRegion } from './region';
 import { spot } from './spotting';
 import { norm, type Vec3 } from './vec';
+import { DEFAULT_KIOWA, storesFor } from './loadout';
 
 const DT = 1 / 60;
 
@@ -54,6 +55,113 @@ function press(c: Combat, h: Heli, world: World, extra: Partial<CombatInput> = {
 function select(c: Combat, h: Heli, world: World, w: Weapon) {
   stepCombat(c, h, world, { ...idle(), select: w }, DT);
 }
+
+describe('Starstreak', () => {
+  /** A Hind hovering ahead at this range, locked, with Starstreaks up. */
+  const hind = (range: number, n = 4) => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['hind', 0, -range]]);
+    const u = c.units[0];
+    u.y = 60;
+    u.air = { vx: 0, vy: 0, vz: 0, mode: 'lift', modeTime: 0, gunCool: 0, falling: false };
+    aimAt(h, u);
+    c.stores.starstreak = n;
+    select(c, h, world, 'sidewinder');
+    select(c, h, world, 'sidewinder');
+    c.lock = 0;
+    c.candidate = null;
+    return { world, c, h, u };
+  };
+
+  it('4 again brings up the Starstreak after the AIM-9; with no AIM-9 aboard, at once', () => {
+    const { world, c, h } = hind(3000);
+    expect(c.selected).toBe('starstreak');
+    expect(c.note).toBe('STARSTREAK');
+    select(c, h, world, 'sidewinder');
+    expect(c.selected).toBe('sidewinder');
+    c.stores.sidewinder = 0;
+    select(c, h, world, 'cannon');
+    select(c, h, world, 'sidewinder');
+    expect(c.selected).toBe('starstreak');
+    // none aboard: 4 is the AIM-9 as before
+    c.stores.starstreak = 0;
+    select(c, h, world, 'cannon');
+    select(c, h, world, 'sidewinder');
+    expect(c.selected).toBe('sidewinder');
+  });
+
+  it('rides the beam to a Hind 4 km out in about four seconds and kills it', () => {
+    const { world, c, h, u } = hind(4000);
+    press(c, h, world);
+    expect(c.stores.starstreak).toBe(3);
+    expect(c.missiles.some((m) => m.kind === 'starstreak')).toBe(true);
+    let t = 0;
+    while (u.alive && t < 8) {
+      stepCombat(c, h, world, idle(), DT);
+      t += DT;
+    }
+    expect(u.alive).toBe(false);
+    expect(t).toBeGreaterThan(3);
+    expect(t).toBeLessThan(5);
+  });
+
+  it('follows a crossing Hind as long as the lock holds', () => {
+    const { world, c, h, u } = hind(3000);
+    u.air!.vx = 50;
+    press(c, h, world);
+    for (let t = 0; t < 6 && u.alive; t += DT) {
+      u.x += 50 * DT;
+      stepCombat(c, h, world, idle(), DT);
+    }
+    expect(u.alive).toBe(false);
+  });
+
+  it('let go of the lock mid-flight and it flies on and misses', () => {
+    const { world, c, h, u } = hind(4000);
+    press(c, h, world);
+    run(c, h, world, 1);
+    c.lock = null;
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.note).toBe('STARSTREAK OFF THE BEAM');
+    u.y = 200; // and the Hind climbs out of the way of the unguided darts
+    run(c, h, world, 8);
+    expect(u.alive).toBe(true);
+    expect(c.missiles.filter((m) => m.kind === 'starstreak')).toHaveLength(0);
+  });
+
+  it('kills an APC, only dents a tank', () => {
+    const one = (kind: UnitKind) => {
+      const world = flatWorld();
+      const { c, h } = setup(world, [[kind, 0, -2500]], 40);
+      aimAt(h, c.units[0]);
+      c.stores.starstreak = 2;
+      c.stores.sidewinder = 0;
+      select(c, h, world, 'sidewinder');
+      c.lock = 0;
+      press(c, h, world);
+      run(c, h, world, 4);
+      return c.units[0];
+    };
+    expect(one('bmp').alive).toBe(false);
+    const tank = one('tank');
+    expect(tank.alive).toBe(true);
+    expect(tank.hp).toBeLessThan(UNIT_TYPES.tank.hp);
+  });
+
+  it('needs a lock (so no farther than the TADS holds one) and 300 m', () => {
+    const far = hind(7500);
+    press(far.c, far.h, far.world);
+    expect(far.c.note).toBe('STARSTREAK NEEDS A LOCK');
+    expect(far.c.stores.starstreak).toBe(4);
+    const near = hind(200);
+    press(near.c, near.h, near.world);
+    expect(near.c.note).toBe('TOO CLOSE');
+    const none = hind(3000);
+    none.c.lock = null;
+    stepCombat(none.c, none.h, none.world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    expect(none.c.stores.starstreak).toBe(4);
+  });
+});
 
 describe('unit placement', () => {
   const world = generateWorld(1986);
@@ -718,6 +826,45 @@ describe('weapons', () => {
     expect(c.units.slice(0, 4).every((u) => !u.alive)).toBe(true);
     expect(c.units[4].hp).toBe(UNIT_TYPES.bmp.hp);
     expect(c.units[5].hp).toBe(UNIT_TYPES.tank.hp);
+  });
+
+  it('the weapons page picks exactly the weapon and warhead clicked, if any is left', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800]]);
+    c.stores.flechette = 10;
+    c.stores.starstreak = 2;
+    const pick = (weapon: Weapon, warhead?: 'he' | 'flechette') => stepCombat(c, h, world, { ...idle(), pick: { weapon, warhead } }, DT);
+    pick('rockets', 'flechette');
+    expect([c.selected, c.warhead]).toEqual(['rockets', 'flechette']);
+    pick('starstreak');
+    expect(c.selected).toBe('starstreak');
+    // a rocket pick with no warhead keeps the one up
+    pick('rockets');
+    expect(c.warhead).toBe('flechette');
+    c.stores.hellfire = 0;
+    pick('hellfire');
+    expect(c.selected).toBe('rockets');
+    expect(c.note).toBe('NO HELLFIRES');
+  });
+
+  it('a Kiowa with a flechette pod fires them the same way', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['infantry', 0, -700], ['infantry', 12, -690]]);
+    h.frame = 'kiowa';
+    c.stores = storesFor({ ...DEFAULT_KIOWA, left: 'gun', right: 'flechette7' });
+    aimAt(h, c.units[0]);
+    select(c, h, world, 'rockets');
+    expect(c.warhead).toBe('flechette');
+    c.lock = 0;
+    press(c, h, world);
+    expect(c.stores.flechette).toBe(5);
+    let burst = false;
+    for (let t = 0; t < 2; t += DT) {
+      stepCombat(c, h, world, idle(), DT);
+      burst ||= c.blasts.some((b) => b.kind === 'darts');
+    }
+    expect(burst).toBe(true);
+    expect(c.units.every((u) => !u.alive)).toBe(true);
   });
 
   it('high explosive at the same spread group leaves men standing that flechettes would get', () => {
