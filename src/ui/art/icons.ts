@@ -7,6 +7,7 @@ import type { Style } from '../../sim/scoring';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
 import { drawDutyPatch } from './badges';
+import { pixelArt } from './pixel';
 import { paintPortrait } from './portraits';
 import { at, bands, box, drop, ellipse, INK, line, oval, path, scene, shape, within, type Ctx, type Pt, type Tones } from './paint';
 
@@ -21,9 +22,11 @@ const WHITE = '#f4f4f0';
 
 export function drawIcon(g: Gfx, b: Box, icon: Icon, dim = false) {
   if (icon === 'style') return drawStyleTile(g, b, 'volunteer', dim);
-  if (icon === 'transfer') transfer(g, b);
-  else scene(g, b, (c, h) => PAINT[icon](c, h));
-  finish(g, b, dim);
+  pixelArt(g, b, `icon:${icon}:${dim}`, (g) => {
+    if (icon === 'transfer') transfer(g, b);
+    else scene(g, b, (c, h) => PAINT[icon](c, h));
+    finish(g, b, dim);
+  });
 }
 
 /** A crisp edge round the tile, and the wash over it when the choice cannot be taken. */
@@ -45,14 +48,16 @@ const BACKDROP: Record<Style, [string, string]> = {
 
 /** A style's portrait as a picture tile, for the choice lists. */
 export function drawStyleTile(g: Gfx, b: Box, st: Style, dim = false) {
-  scene(g, b, (c, h) => {
-    const [back, disc] = BACKDROP[st];
-    box(c, 0, 0, 100, h, back);
-    const k = Math.min(1.15, h / 106);
-    oval(c, 50, h + 2 - 78 * k, 46 * k, 46 * k, disc);
-    paintPortrait(c, 50, h + 2, k, st);
+  pixelArt(g, b, `style:${st}:${dim}`, (g) => {
+    scene(g, b, (c, h) => {
+      const [back, disc] = BACKDROP[st];
+      box(c, 0, 0, 100, h, back);
+      const k = Math.min(1.15, h / 106);
+      oval(c, 50, h + 2 - 78 * k, 46 * k, 46 * k, disc);
+      paintPortrait(c, 50, h + 2, k, st);
+    });
+    finish(g, b, dim);
   });
-  finish(g, b, dim);
 }
 
 const PAINT: Record<Exclude<Icon, 'transfer' | 'style'>, (c: Ctx, h: number) => void> = {

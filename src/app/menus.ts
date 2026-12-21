@@ -593,7 +593,7 @@ export class ArmingScreen extends Menu {
     // --- the airframe, stations clickable
     inset(g, 5, 5, 104, 174);
     g.clip(5, 5, 104, 174, () => {
-      const boxes = drawAirframeUnder(g, { cx: 57, top: 9, s: 0.86 }, l, l, this.touched(this.station), this.clock);
+      const boxes = drawAirframeUnder(g, { cx: 57, top: 9, s: 0.86 }, l, l, this.touched(this.station), this.clock, { x: 5, y: 5, w: 104, h: 174 });
       boxes.pylons.forEach((b, i) => area(this.hits, b, () => this.setRow(ARM_ROWS.indexOf(i as Station))));
       for (const b of boxes.tips) area(this.hits, b, () => this.setRow(ARM_ROWS.indexOf('tips')));
     });

@@ -410,7 +410,7 @@ export function drawDamage(g: Gfx, l: LandedInfo, hits: Hits, done: () => void) 
   const v = { cx: 57, top: 8, s: 0.72 };
   g.clip(5, 5, 104, 150, () => {
     const s = l.stores;
-    drawAirframeUnder(g, v, { rounds: s.cannon, fuel: l.fuel, chaff: s.chaff, flares: s.flares }, null);
+    drawAirframeUnder(g, v, { rounds: s.cannon, fuel: l.fuel, chaff: s.chaff, flares: s.flares }, null, [], 0, { x: 5, y: 5, w: 104, h: 150 });
     const blink = Math.floor(performance.now() / 300) % 2 === 0;
     l.systems.forEach((st, i) => {
       if (!st || (st === 1 && !blink)) return;

@@ -5,6 +5,7 @@
 import { MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, SIDE_OF, SLOT_OF, type Pod, type Stations, type Tip } from '../../sim/loadout';
 import { PIXEL_ASPECT, type Gfx } from '../gfx';
 import type { Box } from '../widgets';
+import { pixelArt } from './pixel';
 
 /** A wing station, 0 to 3 (stations 1 to 4, left outboard to right outboard), or both wingtips. */
 export type Station = 0 | 1 | 2 | 3 | 'tips';
@@ -132,9 +133,14 @@ const TIP_ART: Record<Tip, 'winder' | 'stingers' | 'streak' | 'empty'> = { aim9:
  * Hang the stores on the wings; returns the click boxes. Seen from below, the left wing (stations
  * 1 and 2) is on our right. `pick`: the stations to frame.
  */
+/** The frame round the picked station shows two thirds of the time. */
+function blinkOn(clock: number): boolean {
+  return Math.floor(clock * 3) % 3 !== 0;
+}
+
 function stores(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Station[], clock: number): StationBoxes {
   const out: StationBoxes = { pylons: [], tips: [] };
-  const blink = Math.floor(clock * 3) % 3 !== 0;
+  const blink = blinkOn(clock);
   const hang = (x: number, half: number, what: Parameters<typeof store>[3] | null, picked: boolean): Box => {
     if (what) store(g, v, x, what);
     const [bx, by] = P(v, x - half, WING_Y - 17);
@@ -196,7 +202,14 @@ export interface BayLevels {
  * port is on our right. Without a load the wings are drawn bare.
  * Returns station click boxes.
  */
-export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station[] = [], clock = 0): StationBoxes {
+export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station[] = [], clock = 0, area?: Box): StationBoxes {
+  if (!area) return paintAirframeUnder(g, v, bays, load, pick, clock);
+  // in hard pixels like the other menu pictures; baked again when what it shows changes
+  const key = `airframe:${JSON.stringify([v, bays, load, pick, pick.length ? blinkOn(clock) : 0])}`;
+  return pixelArt(g, area, key, (g) => paintAirframeUnder(g, v, bays, load, pick, clock));
+}
+
+function paintAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station[], clock: number): StationBoxes {
   // the rotor is above the aircraft, so behind everything from here
   rotor(g, v);
 
@@ -268,6 +281,10 @@ export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder' | 
 
 /** A weapon as a small upright picture, filling the box (logical pixels). */
 export function drawWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim = false) {
+  pixelArt(g, b, `weapon:${w}:${dim}`, (g) => paintWeaponIcon(g, b, w, dim));
+}
+
+function paintWeaponIcon(g: Gfx, b: Box, w: WeaponIcon, dim: boolean) {
   const col = dim ? '#606878' : '#e0e0e8';
   const hi = dim ? '#808898' : '#ffffff';
   const lo = dim ? '#404858' : '#9090a0';

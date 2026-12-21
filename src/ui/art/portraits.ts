@@ -7,6 +7,7 @@ import type { Style } from '../../sim/scoring';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
 import { artImage, PORTRAIT_IMAGES } from './images';
+import { pixelArt } from './pixel';
 import { box, ellipse, INK, line, oval, path, scene, shape, within, type Ctx, type Tones } from './paint';
 
 const SKIN: Tones = { hi: '#f8c8a0', mid: '#e8a878', lo: '#c07a4c' };
@@ -20,7 +21,7 @@ export function drawPortrait(g: Gfx, b: Box, style: Style) {
     return;
   }
   // the bust stands on the bottom of the box; the drawing is 100 wide and about 112 tall
-  scene(g, b, (c, h) => paintPortrait(c, 50, h, Math.min(1, h / 112), style), false);
+  pixelArt(g, b, `portrait:${style}`, (g) => scene(g, b, (c, h) => paintPortrait(c, 50, h, Math.min(1, h / 112), style), false), 2);
 }
 
 /** The bust with the middle of its base at (x, y), `k` times its 100 x 112 size. */

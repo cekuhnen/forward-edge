@@ -6,6 +6,7 @@
 
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
+import { pixelArt } from './pixel';
 import { arcText, at, box, ellipse, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
 
 export type Duty = 'training' | 'seasia' | 'camerica' | 'mideast' | 'europe';
@@ -17,14 +18,14 @@ const GREEN_EDGE = '#24402c';
 
 /** `onCloth` darkens the shadow, for patches laid on the olive sleeve. */
 export function drawDutyPatch(g: Gfx, b: Box, d: Duty, onCloth = false) {
-  scene(g, b, (c, h) => {
+  pixelArt(g, b, `patch:${d}:${onCloth}`, (g) => scene(g, b, (c, h) => {
     const k = Math.min(1, h / 125);
     c.translate(50, h / 2);
     c.scale(k, k);
     c.translate(-50, -62.5);
     shadow = onCloth ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.22)';
     PATCH[d](c);
-  }, false);
+  }, false), 2);
 }
 
 let shadow = 'rgba(0,0,0,0.22)';

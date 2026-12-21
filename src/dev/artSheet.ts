@@ -1,5 +1,6 @@
 // Dev page (art.html): every menu picture at the size the game shows it, to check them by eye.
 // ?s=4 sets how many screen pixels a logical pixel is across (it is 1.2 times that tall).
+// ?px=2 sets the art's pixels per logical pixel (0: smooth vector, 1: the 320 x 200 grid).
 
 import type { Medal } from '../sim/career';
 import type { Style } from '../sim/scoring';
@@ -8,8 +9,11 @@ import { drawDutyPatch, type Duty } from '../ui/art/badges';
 import { drawIcon, drawStyleTile, type Icon } from '../ui/art/icons';
 import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
 import { drawPortrait } from '../ui/art/portraits';
+import { setArtPixels } from '../ui/art/pixel';
 
-const s = Number(new URLSearchParams(location.search).get('s') ?? 4);
+const params = new URLSearchParams(location.search);
+const s = Number(params.get('s') ?? 4);
+setArtPixels(Number(params.get('px') ?? 2));
 const LW = 400, LH = 400;
 const canvas = document.createElement('canvas');
 canvas.width = LW * s;

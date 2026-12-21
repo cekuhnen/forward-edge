@@ -5,6 +5,7 @@
 import type { Medal } from '../../sim/career';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
+import { pixelArt } from './pixel';
 import { arcText, at, box, ellipse, facetStar, INK, line, medallion, oval, path, relief, scene, shape, starPts, within, type Ctx, type Pt, type Tones } from './paint';
 
 type Stripes = [string, number][];
@@ -44,11 +45,13 @@ function stripes(g: Gfx, x: number, y: number, w: number, h: number, s: Stripes)
 
 /** A ribbon bar as worn on the chest: the stripes, a lit top edge and a shaded bottom one. */
 export function drawRibbon(g: Gfx, b: Box, m: Medal) {
-  stripes(g, b.x, b.y, b.w, b.h, RIBBONS[m]);
-  const t = Math.min(0.6, b.h * 0.14);
-  g.rect(b.x, b.y, b.w, t, 'rgba(255,255,255,0.3)');
-  g.rect(b.x, b.y + b.h - t, b.w, t, 'rgba(0,0,0,0.3)');
-  g.frame(b.x, b.y, b.w, b.h, 'rgba(0,0,0,0.55)', 0.4);
+  pixelArt(g, b, `ribbon:${m}`, (g) => {
+    stripes(g, b.x, b.y, b.w, b.h, RIBBONS[m]);
+    const t = Math.min(0.6, b.h * 0.14);
+    g.rect(b.x, b.y, b.w, t, 'rgba(255,255,255,0.3)');
+    g.rect(b.x, b.y + b.h - t, b.w, t, 'rgba(0,0,0,0.3)');
+    g.frame(b.x, b.y, b.w, b.h, 'rgba(0,0,0,0.55)', 0.4);
+  });
 }
 
 const BRONZE: Tones = { hi: '#f2c878', mid: '#c48a3a', lo: '#7a4c1a' };
@@ -151,6 +154,10 @@ function neckRibbon(c: Ctx, rh: number) {
 
 /** Medal hanging from its ribbon, filling the box (about 1 wide : 2 tall). */
 export function drawMedal(g: Gfx, b: Box, m: Medal) {
+  pixelArt(g, b, `medal:${m}`, (g) => paintMedal(g, b, m), 1);
+}
+
+function paintMedal(g: Gfx, b: Box, m: Medal) {
   scene(g, b, (c, h) => {
     const rh = h * 0.42;
     if (m === 'moh') neckRibbon(c, rh);
@@ -385,6 +392,10 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
 
 /** Rank insignia, about 18 x 12 logical pixels: metal pins lit from the upper left, cloth chevrons. */
 export function drawInsignia(g: Gfx, b: Box, rank: number) {
+  pixelArt(g, b, `rank:${rank}`, (g) => paintInsignia(g, b, rank), 1);
+}
+
+function paintInsignia(g: Gfx, b: Box, rank: number) {
   scene(g, b, (c, h) => {
     const cy = h / 2;
     const metal = rank === 2 || rank === 5 ? GOLDEN : SILVERY;
