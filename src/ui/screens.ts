@@ -201,9 +201,9 @@ function drawRadio(g: Gfx, p: PauseInfo) {
 
 const SPOTTERS: [string, string[]][] = [
   ['GROUND TEAM', [
-    'On high ground near the primary: a blue box on the map, a green arc at the objective.',
+    'On high ground near the primary: a blue box on the map.',
     '{red:G} lases your lock, a stored target or the worst armour seen: 6-10 s to find, 25 s of laser, 40 s to move. {red:G} again: off.',
-    'No lock: {red:SPACE} fires on their laser; hold it for one after another. Realistic: fire from inside the arc.',
+    'No lock: {red:SPACE} fires at their target; hold it for one after another.',
     'Spotted, they are pinned: kill both shooters within 40 s or they are lost. A Hind near makes them go quiet.',
   ]],
   ['SCOUT HELICOPTER', [

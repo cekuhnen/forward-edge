@@ -1178,73 +1178,52 @@ describe('Hellfire targets', () => {
     });
   }
 
-  it('realistic: a press too soon for the laser is queued, and goes 3 s after the last', () => {
+  it('realistic too: two quick presses send both at once, and each kills its own', () => {
     const world = flatWorld();
     const { c, h } = pair(world);
     c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
     c.lock = 0;
     press(c, h, world, { realistic: true });
     press(c, h, world, { realistic: true });
-    expect(c.note).toBe('HELLFIRE QUEUED (1)');
-    expect(c.stores.hellfire).toBe(7);
-    run(c, h, world, 3, { realistic: true });
     expect(c.stores.hellfire).toBe(6);
-    expect(c.hellfireQueue).toBe(0);
-  });
-
-  it('realistic: the laser moves on to the next missile\'s target after the first hits', () => {
-    const world = flatWorld();
-    const { c, h } = pair(world);
-    c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
-    c.lock = 0;
-    press(c, h, world, { realistic: true });
-    run(c, h, world, 3, { realistic: true });
-    press(c, h, world, { realistic: true });
-    let movedOn = false;
-    for (let t = 0; t < 15; t += DT) {
-      stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
-      if (!c.units[0].alive && c.lock === 1) movedOn = true;
-    }
-    expect(movedOn).toBe(true);
+    run(c, h, world, 15, { realistic: true });
     expect(c.units.map((u) => u.alive)).toEqual([false, false]);
   });
 
-  it('realistic: with the laser gone at the end the missile misses; easy, it still hits', () => {
+  it('fire and forget in both modes: lock something else, or lose the TADS, and it still hits', () => {
     for (const realistic of [true, false]) {
-      const world = flatWorld();
-      const { c, h } = setup(world, [['tank', 0, -2500]], 40);
-      aimAt(h, c.units[0]);
-      c.selected = 'hellfire';
-      c.lock = 0;
-      press(c, h, world, { realistic });
-      run(c, h, world, 2, { realistic });
-      c.damage.systems[SYS.optics] = 2; // TADS gone: no laser, no new lock
-      run(c, h, world, 12, { realistic });
-      expect(c.units[0].alive, realistic ? 'realistic' : 'easy').toBe(realistic);
+      for (const after of ['relock', 'optics'] as const) {
+        const world = flatWorld();
+        const { c, h } = setup(world, [['tank', 0, -2500], ['tank', 600, -1800]], 40);
+        aimAt(h, c.units[0]);
+        c.selected = 'hellfire';
+        c.lock = 0;
+        press(c, h, world, { realistic });
+        run(c, h, world, 2, { realistic });
+        if (after === 'relock') c.lock = 1;
+        else c.damage.systems[SYS.optics] = 2; // TADS gone: no laser, no new lock
+        run(c, h, world, 12, { realistic });
+        expect(c.units[0].alive, `${realistic ? 'realistic' : 'easy'}, ${after}`).toBe(false);
+        expect(c.units[1].alive).toBe(true);
+      }
     }
   });
 
-  it('realistic: fired from behind a hill at a stored target, it hits if you pop up to lase at the end', () => {
-    for (const popUp of [true, false]) {
-      const world = flatWorld();
-      const hill = makeHill(0, -1500, 40, 200, 6, 0, 1, 0);
-      world.hills.push(hill);
-      for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
-      const { c, h } = setup(world, [['tank', 0, -2500]], 8);
-      expect(lineOfSight(world, eyePos(h), [0, 1.4, -2500])).toBe(false);
-      h.heading = 0;
-      c.selected = 'hellfire';
-      c.stored = [{ id: 0, p: [0, 1.4, -2500] }];
-      press(c, h, world, { realistic: true });
-      expect(c.stores.hellfire).toBe(7);
-      expect(c.lock).toBeNull();
-      for (let t = 0; t < 14 && c.missiles.length; t += DT) {
-        const m = c.missiles[0];
-        if (popUp && m && Math.hypot(m.p[0], m.p[2] + 2500) < 1600) h.y = 150;
-        stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
-      }
-      expect(c.units[0].alive, popUp ? 'popped up' : 'stayed down').toBe(!popUp);
-    }
+  it('realistic: fired from behind a hill at a stored target, it hits without popping up', () => {
+    const world = flatWorld();
+    const hill = makeHill(0, -1500, 40, 200, 6, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    const { c, h } = setup(world, [['tank', 0, -2500]], 8);
+    expect(lineOfSight(world, eyePos(h), [0, 1.4, -2500])).toBe(false);
+    h.heading = 0;
+    c.selected = 'hellfire';
+    c.stored = [{ id: 0, p: [0, 1.4, -2500] }];
+    press(c, h, world, { realistic: true });
+    expect(c.stores.hellfire).toBe(7);
+    expect(c.lock).toBeNull();
+    run(c, h, world, 14, { realistic: true });
+    expect(c.units[0].alive).toBe(false);
   });
 });
 

@@ -1927,9 +1927,7 @@ export class Game {
     });
     const hf = hellfireStatus(c);
     const secs = hf ? `${Math.max(0, Math.ceil(hf.tgo))}S` : '';
-    const hellfireLase = !!hf && hf.needsLaser;
-    const hellfire = !hf ? '' : hf.team ? (hellfireLase ? `NO TEAM LASER ${secs}` : `HF TEAM ${secs}`)
-      : hellfireLase ? `LASE${hf.slot ? ` ${hf.slot}` : ''} ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
+    const hellfire = !hf ? '' : hf.team ? `HF TEAM ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
     const team = this.teamLine();
     const spot = teamSpot(c);
     return {
@@ -1950,7 +1948,6 @@ export class Game {
       teamMark: spot ? mark(spot.id) : null,
       lockSlot: c.stored.findIndex((e) => e.id === c.lock) + 1,
       hellfire,
-      hellfireLase,
       lockName: locked ? unitName(locked.kind) : '',
       lockState: locked ? gunState(c, locked) : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
@@ -2022,9 +2019,9 @@ export class Game {
     const spot = teamSpot(this.combat);
     const s = t.scout;
     return {
-      x: t.p[0], z: t.p[2], callsign: t.callsign, over: this.mission.primary, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined,
-      // the scout: drawn as a helicopter, the arc only once on station; on the pad it is at home
-      air: !!s, arc: !s || s.mode === 'station', hidden: s?.mode === 'pad',
+      x: t.p[0], z: t.p[2], callsign: t.callsign, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined,
+      // the scout: drawn as a helicopter; on the pad it is at home
+      air: !!s, hidden: s?.mode === 'pad',
     };
   }
 

@@ -229,7 +229,7 @@ describe('ground team', () => {
     expect(c.missiles[0]?.code).toBe('team');
   });
 
-  it('realistic: from too far round the side of their line, the seeker misses their spot; easy, it hits', () => {
+  it('from far round the side of their line it still hits, in either flight mode (fire and forget)', () => {
     for (const realistic of [true, false]) {
       const world = hillWorld();
       // the team is east of the target, the helicopter south behind the hill: 90 degrees apart
@@ -237,9 +237,9 @@ describe('ground team', () => {
       step(c, h, world, { callTeam: true, realistic });
       run(c, h, world, 10.5, { realistic });
       step(c, h, world, { firePressed: true, fireHeld: true, realistic });
-      if (realistic) expect(c.note).toBe('POOR ANGLE FOR TEAM LASER');
+      expect(c.note).toBe('HELLFIRE ON TEAM LASER');
       run(c, h, world, 12, { realistic });
-      expect(c.units[0].alive, realistic ? 'realistic' : 'easy').toBe(realistic);
+      expect(c.units[0].alive, realistic ? 'realistic' : 'easy').toBe(false);
     }
   });
 

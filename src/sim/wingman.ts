@@ -284,7 +284,7 @@ function engage(c: Combat, w: Wingman, u: Unit, world: World, dt: number): boole
     const dir = norm(add(norm(sub(tc, p)), [0, 0.12, 0]));
     c.missiles.push({
       kind: 'hellfire', p, v: [dir[0] * 60, dir[1] * 60, dir[2] * 60], life: 22, travelled: 0, trail: 0,
-      target: u.id, aim: tc, laser: false, code: 'own', by: 'wing', ...clearHeight(world, p, tc),
+      target: u.id, aim: tc, code: 'own', by: 'wing', ...clearHeight(world, p, tc),
     });
     c.events.push({ sound: 'hellfire', p });
     return true;

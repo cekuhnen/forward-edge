@@ -125,11 +125,10 @@ A thumb pad starts wherever your thumb lands in its corner. Taps anywhere else s
 
 Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.
 
-**Ground team.** A small team dug in on high ground near the primary objective. On the map they're a blue box, with a green arc at the objective.
+**Ground team.** A small team dug in on high ground near the primary objective. On the map they're a blue box.
 
 - Press **G** and they lase your locked target if they can see it, else your first stored target, else the most dangerous armour in sight. Finding it takes 6–10 seconds; then the laser stays on for 25 seconds, moving to the next target after each kill. After that they need 40 seconds to move. **G** again turns the laser off.
-- With their laser on and no lock of your own, **Space** fires on their laser. Hold it to fire one after another.
-- In Realistic flight the missile only sees their laser spot if you fire from inside the green arc.
+- With their laser on and no lock of your own, **Space** fires at their target. Hold it to fire one after another.
 - If they're spotted while lasing they get pinned down: kill the two enemies shooting at them within about 40 seconds, or the team is lost. A Hind nearby makes them go quiet until it leaves.
 
 **Scout helicopter (OH-58D).** It waits on the pad at home until you send it.

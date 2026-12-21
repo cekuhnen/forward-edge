@@ -260,10 +260,8 @@ function drawHellfireMarks(g: Gfx, s: CockpitState, cy: number, color: string) {
     hudText(g, 'L', m.x - Math.max(4, m.r) - 6, m.y - Math.max(4, m.r) - 6, TEAM_LASER, 'small');
   }
   if (t.team && (!t.teamAlarm || Math.floor(s.clock * 4) % 2 === 0)) hudText(g, t.team, W / 2 + 14, cy + 12, t.teamAlarm ? PAL.red : color, 'small');
-  if (t.hellfire && (!t.hellfireLase || Math.floor(s.clock * 4) % 2 === 0)) {
-    // right of the crosshair, clear of the heading scale and the notes
-    hudText(g, t.hellfire, W / 2 + 14, cy + 4, t.hellfireLase ? PROMPT : color, 'small');
-  }
+  // right of the crosshair, clear of the heading scale and the notes
+  if (t.hellfire) hudText(g, t.hellfire, W / 2 + 14, cy + 4, color, 'small');
 }
 
 function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {

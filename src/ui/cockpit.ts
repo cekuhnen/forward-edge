@@ -66,10 +66,8 @@ export interface Targeting {
   stored: (TargetMark & { n: number; stale?: boolean })[];
   /** The lock's stored number, or 0. */
   lockSlot: number;
-  /** Hellfires in flight: "HF 6S +1", or "LASE 2 3S" when the next one needs the laser. */
+  /** Hellfires in flight: "HF 6S +1", or "HF TEAM 6S" at the ground team's target. */
   hellfire: string;
-  /** The readout asks for the laser: it flashes. */
-  hellfireLase: boolean;
   /** The ground team's state: "TEAM LASE 18S", or empty. */
   team: string;
   /** Pinned down: it flashes red. */

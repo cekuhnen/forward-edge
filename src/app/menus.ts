@@ -319,7 +319,7 @@ export class BriefingScreen extends Menu {
         { ...m.secondary, name: 'SEC', done: false },
       ],
       note: 'BRIEFING',
-      team: m.team && m.team.kind !== 'scout' ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign, over: m.primary } : undefined,
+      team: m.team && m.team.kind !== 'scout' ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign } : undefined,
       overlay: m.ground?.column ? (gg, v) => drawRoute(gg, v, m.ground!.column!.route) : undefined,
       lines: [
         ...objectiveLines(m.primary, m.secondary),
