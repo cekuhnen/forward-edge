@@ -1749,6 +1749,8 @@ export class Game {
       stores: this.combat.stores,
       stingers: this.combat.stingers,
       hellfireKind: this.combat.hellfireKind,
+      sweepFirst: this.settings.realisticFlight && this.combat.selected === 'hellfire' && this.combat.hellfireKind === 'longbow' && this.combat.stores.longbow > 0
+        && this.combat.lock !== null && !this.combat.radar.contacts.has(this.combat.lock),
       selected: this.combat.selected,
       warhead: this.combat.warhead,
       targeting,

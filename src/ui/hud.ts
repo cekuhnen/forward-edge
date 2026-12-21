@@ -172,6 +172,8 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   const short = s.stingers && s.selected === 'sidewinder' ? 'STGR' : s.selected === 'hellfire' && hf === 'longbow' ? 'LBOW' : s.selected === 'rockets' && s.warhead === 'flechette' ? 'FLE' : SHORT[s.selected];
   hudText(g, `${short} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
   if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
+  // a Longbow in Realistic flight needs the lock found by the radar first
+  if (s.targeting.locked && s.sweepFirst) hudText(g, 'SWEEP', f.speedRight - 6, f.cy + 25, WARN, 'small');
   // decoys left, now the modern panel has no stores strip under the centre screen
   // (under MASKED, which shares the line above with the radar altitude)
   hudText(g, `C${s.stores.chaff}`, f.speedRight - 30, f.cy + 40, s.stores.chaff > 0 ? HUD : WARN, 'small');

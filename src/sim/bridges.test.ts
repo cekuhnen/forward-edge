@@ -176,6 +176,33 @@ describe('dropping a span in flight', () => {
   });
 });
 
+describe('a Longbow at a bridge', () => {
+  const idle = (): CombatInput => ({ firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 });
+  it('Easy: it takes the span like a laser Hellfire; Realistic: no, the radar finds no bridge', () => {
+    for (const realistic of [false, true]) {
+      fresh();
+      const c = createCombat(world, 7);
+      const b = world.bridges![0];
+      const p = spanMiddle(b, 0);
+      c.units = [];
+      c.los = [];
+      c.threats = createThreatStates(c.units);
+      c.react.on = false;
+      c.stores = { ...c.stores, hellfire: 4, longbow: 4 };
+      const hx = p[0] - b.ux * 2500, hz = p[2] - b.uz * 2500;
+      const h = createFlyingHeli(hx, hz, 0, terrainHeight(world, hx, hz) + 120);
+      const e = eyePos(h);
+      h.heading = Math.atan2(p[0] - e[0], -(p[2] - e[2]));
+      h.pitch = Math.atan2(p[1] - e[1], Math.hypot(p[0] - e[0], p[2] - e[2]));
+      stepCombat(c, h, world, { ...idle(), select: 'hellfire', realistic }, 1 / 60);
+      stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true, realistic }, 1 / 60);
+      expect(c.spent.longbow, realistic ? 'realistic' : 'easy').toBe(realistic ? 0 : 1);
+      if (realistic) expect(c.note).toBe('LONGBOW NEEDS A LOCK');
+    }
+    fresh();
+  });
+});
+
 describe('a pontoon in flight (PLAN.md 24.4)', () => {
   const withPontoon = () => {
     const states = bridgeStates(world, null);

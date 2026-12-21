@@ -1509,16 +1509,21 @@ function knownPos(c: Combat, id: number): Vec3 {
  * the arc that no Hellfire is on its way to. A fresh press may put a second one on the lock;
  * the ripple of held Space does not. Returns null, with a note, when there is none.
  */
-function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
+/**
+ * The next Hellfire's target. `radar`: a Longbow in Realistic flight, which takes only a target
+ * the mast radar found (a contact from a sweep in the last CONTACT_LIFE seconds, radar.ts).
+ */
+function hellfireTarget(c: Combat, h: Heli, ripple: boolean, radar = false): number | null {
   const engaged = hellfireEngaged(c);
   const inArc = hellfireInArc(c, h);
   const team = c.team && (c.team.state === 'acquiring' || c.team.state === 'lasing') ? c.team.target : null;
   const mate = mateSpot(c)?.id ?? null;
   const ids = [...new Set([...(c.lock !== null ? [c.lock] : []), ...(team !== null ? [team] : []), ...(mate !== null ? [mate] : []), ...c.stored.map((e) => e.id)])].filter((id) => c.units[id].alive);
-  const free = ids.find((id) => !engaged.has(id) && inArc(id));
+  const usable = radar ? ids.filter((id) => c.radar.contacts.has(id)) : ids;
+  const free = usable.find((id) => !engaged.has(id) && inArc(id));
   if (free !== undefined) return free;
-  if (!ripple && c.lock !== null && inArc(c.lock)) return c.lock;
-  if (!ripple) note(c, ids.length === 0 ? 'HELLFIRE NEEDS A LOCK' : 'TARGET OUT OF ARC');
+  if (!ripple && c.lock !== null && inArc(c.lock) && usable.includes(c.lock)) return c.lock;
+  if (!ripple) note(c, ids.length === 0 ? `${radar ? 'LONGBOW' : 'HELLFIRE'} NEEDS A LOCK` : usable.length === 0 ? 'LONGBOW: NO RADAR CONTACT' : 'TARGET OUT OF ARC');
   return null;
 }
 
@@ -1592,12 +1597,14 @@ function fireHellfire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realis
     return false;
   }
   const lb = c.hellfireKind === 'longbow';
+  // Realistic: a Longbow's target comes from the mast radar (PLAN.md section 31)
+  const radar = realistic && lb;
   // no lock and nothing else to go for: a bridge's span under the crosshair (PLAN.md 24.2)
-  if (c.lock === null && !ripple && !hellfireHasTarget(c)) {
+  if (c.lock === null && !ripple && !radar && !hellfireHasTarget(c)) {
     const span = spanInSight(world, eyePos(h), viewAxes(h, 0).fwd, HELLFIRE_BRIDGE_RANGE, HELLFIRE_BRIDGE_AIM, (p) => lineOfSight(world, eyePos(h), p));
     if (span) return fireAtSpan(c, h, world, realistic, span.p);
   }
-  const target = hellfireTarget(c, h, ripple);
+  const target = hellfireTarget(c, h, ripple, radar);
   if (target === null) return false;
   // realistic: one laser serves one missile at a time. A press too soon after the last, for a target
   // the laser is not on, waits its turn: fired straight off it would reach its target unlased and miss

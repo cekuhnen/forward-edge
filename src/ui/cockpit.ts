@@ -112,6 +112,8 @@ export interface CockpitState {
   stingers?: boolean;
   /** The Hellfire up: laser or Longbow. */
   hellfireKind?: HellfireKind;
+  /** Realistic, Longbow up: the lock is not a radar contact, so sweep first (PLAN.md section 31). */
+  sweepFirst?: boolean;
   selected: Weapon;
   /** The rocket warhead up: high explosive or flechette. */
   warhead?: Warhead;

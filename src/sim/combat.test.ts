@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, rocketCue, easyRocketCue, gunSigma, sheafShare, FLECHETTE_STANDOFF, FLECHETTE_REACH, type Blast, type Combat, type CombatInput, type Weapon } from './combat';
+import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, unitCentre, rocketCue, easyRocketCue, gunSigma, sheafShare, FLECHETTE_STANDOFF, FLECHETTE_REACH, type Blast, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -7,6 +7,7 @@ import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } 
 import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { setRegion } from './region';
 import { spot } from './spotting';
+import { CONTACT_LIFE } from './radar';
 import { norm, type Vec3 } from './vec';
 import { copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, oneSided, stingersAboard, storesFor, type Loadout } from './loadout';
 
@@ -1412,6 +1413,10 @@ describe('laser Hellfires and Longbows', () => {
     c.lock = 0;
     return { world, c, h };
   };
+  /** The mast radar found these, now (radar.ts contacts). */
+  const swept = (c: Combat, ...ids: number[]) => {
+    for (const id of ids) c.radar.contacts.set(id, { id, kind: 'tracked', p: unitCentre(c.units[id]), at: c.time, moving: false });
+  };
 
   it('6 again switches between them while both are aboard; with only Longbows, they come up at once', () => {
     const { world, c, h } = armed(4, 4);
@@ -1428,6 +1433,7 @@ describe('laser Hellfires and Longbows', () => {
   it('realistic: with the TADS gone mid-flight a laser Hellfire misses and a Longbow still hits', () => {
     for (const kind of ['laser', 'longbow'] as const) {
       const { world, c, h } = kind === 'laser' ? armed(4, 0) : armed(0, 4);
+      swept(c, 0);
       press(c, h, world, { realistic: true });
       expect(c.stores.hellfire).toBe(3);
       expect(c.stores.longbow).toBe(kind === 'longbow' ? 3 : 0);
@@ -1441,6 +1447,7 @@ describe('laser Hellfires and Longbows', () => {
   it('realistic: Longbows are not queued for the laser; two quick presses send two', () => {
     const { world, c, h } = armed(0, 8);
     c.stored = [{ id: 0, p: [0, 1.4, -2500] }, { id: 1, p: [300, 1.4, -2600] }];
+    swept(c, 0, 1);
     press(c, h, world, { realistic: true });
     press(c, h, world, { realistic: true });
     expect(c.stores.longbow).toBe(6);
@@ -1448,6 +1455,28 @@ describe('laser Hellfires and Longbows', () => {
     run(c, h, world, 15, { realistic: true });
     expect(c.units.map((u) => u.alive)).toEqual([false, false]);
     expect(c.spent).toMatchObject({ hellfire: 0, longbow: 2 });
+  });
+
+  it('realistic: a Longbow fires only at what the radar found in the last 30 s; in Easy at any lock', () => {
+    const { world, c, h } = armed(0, 8);
+    press(c, h, world, { realistic: true });
+    expect(c.note).toBe('LONGBOW: NO RADAR CONTACT');
+    expect(c.stores.longbow).toBe(8);
+    // the lock was not found, a stored one was: it goes for that one
+    c.stored = [{ id: 1, p: [300, 1.4, -2600] }];
+    swept(c, 1);
+    press(c, h, world, { realistic: true });
+    expect(c.missiles.find((m) => m.kind === 'hellfire')?.target).toBe(1);
+    // a contact fades after 30 s
+    c.missiles = [];
+    c.stored = [];
+    swept(c, 0);
+    run(c, h, world, CONTACT_LIFE + 1, { realistic: true });
+    press(c, h, world, { realistic: true });
+    expect(c.note).toBe('LONGBOW: NO RADAR CONTACT');
+    // Easy flight has no radar: the lock is enough
+    press(c, h, world);
+    expect(c.missiles.some((m) => m.kind === 'hellfire' && m.target === 0)).toBe(true);
   });
 
   it('out of the kind up, the other comes up; the weapons page picks either', () => {
