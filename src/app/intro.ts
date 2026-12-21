@@ -17,6 +17,7 @@ import {
   type HeliPose,
 } from '../ui/art/intro';
 import { Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
+import { pixelArt } from '../ui/art/pixel';
 import { area } from '../ui/widgets';
 import type { App } from './app';
 import { Menu } from './menu';
@@ -282,6 +283,7 @@ export class IntroScreen extends Menu {
     area(this.hits, { x: 0, y: 0, w: W, h: H }, () => this.press());
     const t = this.t;
     const c = g.ctx;
+    const screen = { x: 0, y: 0, w: W, h: H };
     c.save();
     // the blast shakes the picture
     const since = t - HIT[0];
@@ -289,8 +291,28 @@ export class IntroScreen extends Menu {
       const a = 4 * Math.exp(-since / 0.35);
       c.translate((Math.random() - 0.5) * 2 * a, (Math.random() - 0.5) * 2 * a);
     }
-    paintSky(g);
-    paintHills(g);
+    // in hard pixels like the menu pictures: the sky and hills never change, so they are baked
+    // once; what moves in front is baked afresh each frame, at fewer samples a pixel (and once
+    // while the picture waits to start)
+    pixelArt(g, screen, 'intro:back', (g) => {
+      paintSky(g);
+      paintHills(g);
+    }, 8);
+    pixelArt(g, screen, this.started ? null : 'intro:waiting', (g) => this.paintFront(g, t), 4, 2);
+    c.restore();
+    const white = smoothstep(WHITE[0], WHITE[1], t);
+    if (white > 0) {
+      c.globalAlpha = white;
+      g.rect(0, 0, W, H, '#ffffff');
+      c.globalAlpha = 1;
+    }
+    if (!this.started) {
+      if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 96, '#ffffff', 'bold', 'center');
+    } else if (t < 4.5) g.text('ANY KEY SKIPS', 4, 5, 'rgba(255,255,255,0.55)', 'small');
+  }
+
+  /** What stands in front of the hills: the Apache, the trees, the title and the fire. */
+  private paintFront(g: Gfx, t: number) {
     const p = this.pose(t);
     if (this.started) {
       paintApache(g, p);
@@ -328,16 +350,6 @@ export class IntroScreen extends Menu {
       paintIncoming(g, rail, IMPACT[k], (t - at) / FLIGHT, (t - at) * 2.5);
     });
     HIT.forEach((at, k) => paintBlast(g, IMPACT[k][0], IMPACT[k][1], t - at, 11 + k * 17));
-    c.restore();
-    const white = smoothstep(WHITE[0], WHITE[1], t);
-    if (white > 0) {
-      c.globalAlpha = white;
-      g.rect(0, 0, W, H, '#ffffff');
-      c.globalAlpha = 1;
-    }
-    if (!this.started) {
-      if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 96, '#ffffff', 'bold', 'center');
-    } else if (t < 4.5) g.text('ANY KEY SKIPS', 4, 5, 'rgba(255,255,255,0.55)', 'small');
   }
 }
 
