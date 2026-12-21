@@ -64,7 +64,7 @@ export class StandDownScreen extends Menu {
     const world = app.ctx.world;
     // (as the debrief's war turn, with no flight: careerScreens.ts DebriefScreen)
     wearDown(front, { destroyed: [], losses: [] });
-    const zones = settleWar(world, war, { kills: [], losses: [], objectives: [], strength: frontStrength(front), line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks });
+    const zones = settleWar(world, war, { kills: [], losses: [], objectives: [], strength: frontStrength(front), line: app.roster.line, easy: easy(app), unflown: app.unflown, flanks: world.war?.flanks });
     // the brigades either side fight on (theater.ts); a flank mission offered goes unflown
     const theater = app.onOwnSector
       ? theaterTurn(world, front, { ...zones, unflown: app.unflown.filter((u) => u.kind === 'flank').map((u) => u.zone) }, app.roster.line, rng(this.seed * 53 + 11))

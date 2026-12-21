@@ -4,7 +4,7 @@ import { setRegion } from './region';
 import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
-  applyWar, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
+  applyWar, DUG_IN, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
   supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
   bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink, acrossCut, cutsOf, WAVE_EACH, PONTOON_OURS, REBUILD_TURNS,
 } from './war';
@@ -591,6 +591,30 @@ describe('the enemy line runs the enemy war', () => {
       return s.frames.supply[target.id].enemy - s.frames.attacks[target.id].enemy;
     };
     expect(grow(1)).toBeGreaterThan(grow(2));
+  });
+
+  it('not in Easy flight: no fresh formations, one attack, no counter-attack, the usual dig-in and regrow', () => {
+    const Lz = L();
+    // the waves: due, but none come, and none are expected
+    const a = fresh(), b = fresh();
+    a.turn = b.turn = 1;
+    expect(settleWar(world, a, quiet({ line: 1 })).wave.strength).toBe(WAVE_SIZE[1]);
+    const easy = settleWar(world, b, quiet({ line: 1, easy: true }));
+    expect(easy.wave.strength).toBe(0);
+    expect(easy.nextWave).toBeNull();
+    // next turn's plan: one attack, as with no line at all
+    expect(easy.plan.second ?? null).toBeNull();
+    expect(easy.plan.enemy).toEqual(planWar(Lz, b.zones, undefined, b.retake, new Set()).enemy);
+    // the dug-in column and the regrow go back to the usual
+    const target = Lz.zones.find((z) => newWar(world, 0).zones[z.id].owner === 'enemy' && z.id !== Lz.hq)!;
+    const settle = (e: boolean) => {
+      const w = newWar(world, 0);
+      w.plan = { enemy: null, ours: null };
+      w.zones[target.id].enemy = 3;
+      return settleWar(world, w, quiet({ line: 1, easy: e, dugIn: [[target.x, target.z]], strength: 90 }));
+    };
+    expect(settle(true).frames.mission[target.id].enemy).toBe(3 + DUG_IN);
+    expect(settle(false).frames.mission[target.id].enemy).toBe(3 + DUG_IN_BY[1]);
   });
 });
 

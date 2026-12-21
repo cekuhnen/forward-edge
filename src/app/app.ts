@@ -208,7 +208,8 @@ export class App {
         w = wars[id] = { ...newWar(this.ctx.world, f.km), habits: old?.habits, collapsed: old?.collapsed, company: old?.company };
       }
     }
-    ensurePlan(this.ctx.world, w, this.roster.line);
+    // Easy flight: the enemy's line doesn't run the war (PLAN.md 20.3)
+    ensurePlan(this.ctx.world, w, this.ctx.settings.realisticFlight ? this.roster.line : undefined);
     return w;
   }
 

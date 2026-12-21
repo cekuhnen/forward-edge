@@ -746,6 +746,12 @@ export interface Battle {
   troops?: { zone: number; change: number }[];
   /** The enemy's line: how often fresh formations come up, and how strong. None given: none come. */
   line?: 1 | 2 | 3;
+  /**
+   * Easy flight: the enemy's line no longer runs the war (PLAN.md 20.3 asked, 2026-12-20). No
+   * fresh formations (20.1 waves), one attack a turn and no counter-attacks, the usual dig-in and
+   * regrow. The engineers still go by the line: the bridges are the same war (24.4).
+   */
+  easy?: boolean;
   /** The missions offered and not flown (offers.ts): fought without you. */
   unflown?: { kind: OfferKind; zone: number }[];
   /** Our flanks (theater.ts): open, the enemy supplies and reinforces from that edge; covered, our zones there regrow faster. */
@@ -832,6 +838,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const river = (a: number, b: number) => (acrossCut(cuts, a, b) ? RIVER_HALF : 1);
   const zs = war.zones;
   const start = snapshot(zs);
+  // the line that runs the enemy's war (20.1 waves, 20.3): none in Easy flight
+  const line = b.easy ? undefined : b.line;
   const at = (x: number, z: number) => zoneAt(layout, x, z);
   const hitEnemy = zs.map(() => 0), hitUs = zs.map(() => 0);
   for (const k of b.kills) hitEnemy[at(k.x, k.z)] += (KILL_VALUE[k.kind] ?? 1) / POINTS_PER_STRENGTH;
@@ -864,7 +872,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // a column that dug in holds its zone harder; in one of ours it makes a fight of it
   for (const [x, z] of b.dugIn ?? []) {
     const s = zs[at(x, z)];
-    s.enemy = Math.min(ZONE_MAX, s.enemy + (b.line ? DUG_IN_BY[b.line] : DUG_IN));
+    s.enemy = Math.min(ZONE_MAX, s.enemy + (line ? DUG_IN_BY[line] : DUG_IN));
     if (s.owner === 'us') s.owner = 'contested';
   }
 
@@ -1043,7 +1051,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
         if (s.enemy < cap && trucks > 0) {
           trucks--;
           out.interdicted++;
-        } else s.enemy = s.enemy < cap ? tenth(Math.min(cap, s.enemy + (b.line ? REGROW_BY[b.line] : 1) * share(i, 'enemy'))) : Math.max(cap, s.enemy - 1);
+        } else s.enemy = s.enemy < cap ? tenth(Math.min(cap, s.enemy + (line ? REGROW_BY[line] : 1) * share(i, 'enemy'))) : Math.max(cap, s.enemy - 1);
       }
     }
   }
@@ -1073,8 +1081,8 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
 
   // the second echelon, on its clock: to the zones it can reach, the front's weakest first
   const turn = (war.turn = (war.turn ?? 0) + 1);
-  if (b.line) {
-    const every = WAVE_EVERY[b.line];
+  if (line) {
+    const every = WAVE_EVERY[line];
     // an open flank: they come in from that edge, into our zones there too
     const openEdge = new Set(open.flatMap((side) => edgeZones(layout, side)));
     // round an open flank first: its edge zones at the front
@@ -1107,7 +1115,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
     if (turn % every === 0) {
       // the zones they were meant for, as if no river were cut; those behind a cut one wait a turn
       const meant = cuts.size ? targetsOf(supplied(layout, zs, 'enemy', open)) : targetsOf(reach);
-      let left = WAVE_SIZE[b.line], held = 0;
+      let left = WAVE_SIZE[line], held = 0;
       for (const i of meant) {
         if (left <= 0) break;
         const add = Math.min(WAVE_EACH, left, ZONE_MAX - zs[i].enemy);
@@ -1116,7 +1124,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
         else held += add;
         left -= add;
       }
-      brought += WAVE_SIZE[b.line] - left - held;
+      brought += WAVE_SIZE[line] - left - held;
       if (held > 0) {
         war.heldWave = tenth(held);
         out.wave.held = tenth(held);
@@ -1157,7 +1165,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   war.retake = out.won || out.collapsed ? [] : zs.map((z, i) => (start[i].owner !== 'us' && z.owner === 'us' && i !== layout.hq ? i : -1)).filter((i) => i >= 0);
   // and both sides plan the next turn
   war.plan = undefined;
-  out.plan = ensurePlan(world, war, b.line);
+  out.plan = ensurePlan(world, war, line);
   out.frames.plans = snapshot(war.zones);
   return out;
 }

@@ -410,7 +410,7 @@ export class DebriefScreen extends Menu {
       war.bridges = bridgesAfter(world, before);
       this.bridgeNews = droppedNews(world, dropped, war.plan, war.bridges);
       const zones = settleWar(world, war, {
-        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, unflown: app.unflown, flanks: world.war?.flanks,
+        kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, easy: !app.ctx.settings.realisticFlight, unflown: app.unflown, flanks: world.war?.flanks,
         // a bridge dropped is its own blow (24.3): no strength off the zone it stands in
         objectives: m ? [{ x: m.primary.x, z: m.primary.z, done: r.primary, primary: true, ...(m.bridge != null ? { bridge: true } : {}) }, { x: m.secondary.x, z: m.secondary.z, done: r.secondary, primary: false }] : [],
       });
