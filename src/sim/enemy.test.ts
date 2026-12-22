@@ -284,6 +284,36 @@ describe('enemy fire', () => {
     expect(rate('good')).toBeLessThan(0.6);
   });
 
+  it('a missile that comes up while the flares still burn may take them, once per salvo', () => {
+    const { c, h, world } = setup([], 60);
+    c.stores.flares = 30;
+    stepCombat(c, h, world, { ...idle(), flare: true }, DT);
+    expect(c.stores.flares).toBe(27);
+    expect(c.flareUntil).toBeGreaterThan(c.time);
+    // launched just after the salvo: the first roll fails, and it gets no second one from the same salvo
+    const fresh = (): EnemyMissile => ({ p: [0, 62, -1500], v: [0, 0, 60], seeker: 'good', decoyed: false, life: 10, closest: Infinity, trail: 0 });
+    const late = fresh();
+    c.enemyMissiles.push(late);
+    c.rand = () => 0.99;
+    stepEnemies(c, h, world, DT);
+    expect(late.decoyed).toBe(false);
+    expect(late.flareRoll).toBe(c.flareSalvo);
+    c.rand = () => 0;
+    stepEnemies(c, h, world, DT);
+    expect(late.decoyed).toBe(false);
+    // another launched while it still burns takes it
+    const later = fresh();
+    c.enemyMissiles.push(later);
+    stepEnemies(c, h, world, DT);
+    expect(later.decoyed).toBe(true);
+    // once it has burnt out, nothing
+    c.time = c.flareUntil + 0.1;
+    const after = fresh();
+    c.enemyMissiles.push(after);
+    stepEnemies(c, h, world, DT);
+    expect(after.decoyed).toBe(false);
+  });
+
   it('a late jink can beat a missile, holding course cannot', () => {
     const run = (jink: boolean) => {
       const { c, h, world } = setup([], 60);

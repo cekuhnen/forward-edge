@@ -277,6 +277,8 @@ export const SCOUT_MISSILE = 50;
 
 /** Chance a seeker takes the flare / is fooled by the IR jammer at launch. */
 export const FLARE_DECOY: Record<Seeker, number> = { poor: 0.85, fair: 0.65, good: 0.45 };
+/** Seconds a flare salvo burns: a missile launched or closing in while it burns gets its chance at it too. */
+export const FLARE_BURN = 2.2;
 export const IR_JAM: Record<Seeker, number> = { poor: 0.6, fair: 0.35, good: 0.2 };
 
 export interface ThreatState {
@@ -313,6 +315,8 @@ export interface EnemyMissile {
   trail: number;
   /** Fired at our wingman or scout, not you: it homes on them, your flares don't fool it and it gives you no warning tone. */
   at?: 'wing' | 'scout';
+  /** The flare salvo this missile has already had its one chance to take. */
+  flareRoll?: number;
 }
 
 export function createThreatStates(units: Unit[]): ThreatState[] {
@@ -840,6 +844,8 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
   const hc = heliCentre(h);
   const hv: Vec3 = [h.vx, h.vy, h.vz];
   const keep: EnemyMissile[] = [];
+  // a missile that comes up while the last salvo still burns may take it
+  if (c.time < c.flareUntil) decoyMissiles(c);
   for (const m of c.enemyMissiles) {
     // one at our wingman or scout homes on it, and flies on straight once it has gone down or landed
     const friend = m.at ? friendAim(c, m.at) : null;
@@ -883,9 +889,13 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
   c.enemyMissiles = keep;
 }
 
-/** Drop flares: every IR missile in flight may take the bait. */
+/** Flares burning: every IR missile in flight may take the bait, once per salvo. */
 export function decoyMissiles(c: Combat) {
-  for (const m of c.enemyMissiles) if (!m.decoyed && !m.at && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
+  for (const m of c.enemyMissiles) {
+    if (m.decoyed || m.at || m.flareRoll === c.flareSalvo) continue;
+    m.flareRoll = c.flareSalvo;
+    if (c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
+  }
 }
 
 /**

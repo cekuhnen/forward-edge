@@ -77,7 +77,8 @@ const CARTRIDGE_LB = 1;
 export const MAX_ROUNDS = 1200;
 export const MAX_FUEL = 374;
 export const TANKS: [number, number] = [156, 218];
-export const MAX_CARTRIDGES = 30;
+/** Each of chaff and flares; the default load stays 30, more costs weight. */
+export const MAX_CARTRIDGES = 60;
 /** Maximum take-off weight, Western Europe, temperate day. */
 export const MAX_WEIGHT = 20890;
 

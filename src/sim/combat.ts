@@ -42,7 +42,7 @@
 //               forward and carrying on.
 //
 // Countermeasures: C chaff (breaks radar tracking for 10 to 20 s), F flares (IR missiles in
-// flight may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; radar units hear the
+// flight, or coming up while they burn, may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; radar units hear the
 // radar jammer and locate it if left on, enemy.ts). Enemy detection, fire and the Hinds are in enemy.ts; damage in damage.ts.
 //
 // Pure simulation: no three.js, no DOM. Seeded randomness, so tests are repeatable.
@@ -52,7 +52,7 @@ import { DEG, G, rng } from './math';
 import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
-import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
+import { BASE_SKILL, createThreatStates, decoyMissiles, FLARE_BURN, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
@@ -331,6 +331,9 @@ export interface Combat {
   radarJam: boolean;
   irJam: boolean;
   chaffUntil: number;
+  /** Flares: the latest salvo (counted from 1) and when it burns out. */
+  flareSalvo: number;
+  flareUntil: number;
   /** Last time the player fired (firing gives you away). */
   firedAt: number;
   /** Last hit taken, and the latest alert for the radio ("HIT! PORT ENGINE DAMAGED"). */
@@ -712,7 +715,7 @@ const GUN_SPLASH_HARM = 0.4;
 /** Seconds the dust a 30 mm round throws up hangs over where it burst: a walked burst leaves a haze. */
 export const GUN_DUST_LIFE = 4;
 
-const BLAST_LIFE: Record<BlastKind, number> = { darts: 0.9, spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
+const BLAST_LIFE: Record<BlastKind, number> = { darts: 0.9, spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: FLARE_BURN, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON', starstreak: 'STARSTREAK' };
 
@@ -874,6 +877,8 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     radarJam: false,
     irJam: false,
     chaffUntil: -99,
+    flareSalvo: 0,
+    flareUntil: -99,
     firedAt: -99,
     hitAt: -99,
     mgHitAt: -99,
@@ -2375,6 +2380,8 @@ function countermeasures(c: Combat, h: Heli, input: CombatInput) {
       s.flares -= 3;
       if (!launcher(SYS.flare)) note(c, 'FLARES FAILED');
       else {
+        c.flareSalvo++;
+        c.flareUntil = c.time + FLARE_BURN;
         decoyMissiles(c);
         for (let k = 0; k < 3; k++) c.blasts.push({ kind: 'flare', p: add(at, [(c.rand() - 0.5) * 8, -1 - k * 3, (c.rand() - 0.5) * 8]), age: 0, life: BLAST_LIFE.flare });
         c.events.push({ sound: 'decoy', p: at });
