@@ -248,6 +248,23 @@ const HIND_BREAK_TURN = 0.6;
 const HIND_BREAK_AGL = 8;
 /** A break late in the missile's flight throws its aim off by |gauss| x this, metres. */
 const BREAK_MISS = 4;
+/**
+ * A Starstreak (PLAN.md section 32) rides the gunner's beam at over Mach 3: no turn or flare beats
+ * it, and it gives off nothing a Hind's warning gear hears. All the crew can do is catch the motor's
+ * brief flash and get the ground between them and the sight before the darts arrive: it picks the
+ * spot it can reach soonest where a hill hides it from the launch and drops into it. Whether that
+ * is in time is left to the flight: far off it often is, close in hardly ever. The flash is short:
+ * this share of LAUNCH_SEEN.
+ */
+const STREAK_FLASH = 0.6;
+/** Spots it weighs for cover: this many bearings, at these distances, metres. */
+const DUCK_BEARINGS = 12;
+const DUCK_REACH = [0, 50, 100, 160, 230];
+/** Diving for cover it turns this fast (slow and hard on the pedals), rad/s, and sinks this fast, m/s. */
+const DUCK_TURN = 1.2;
+const DUCK_SINK = 14;
+/** It stays down this long, seconds, then comes back up into the fight. */
+export const HIND_DUCK = 8;
 /** Crippled, it flies home this much slower and this low, puffing smoke. */
 const CRIPPLED_SPEED = 0.75;
 const CRIPPLED_AGL = 12;
@@ -1105,8 +1122,65 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
   const l = across - Math.PI / 2, r = across + Math.PI / 2;
   a.breakHeading = turn(l) < turn(r) ? l : r;
   a.breakUntil = c.time + HIND_BREAK;
+  a.duck = undefined;
   for (const m of ours) if (!m.lure) widenMiss(c, m, Math.abs(gauss(c.rand)) * BREAK_MISS);
   for (const k of theirs) if (!k.gone) co!.fire.push({ k: 'aam', id: k.id, grow: Math.round(Math.abs(gauss(c.rand)) * BREAK_MISS * 100) / 100 });
+}
+
+/**
+ * Starstreaks at this Hind: if it catches a launch flash, a moment later it dives for the nearest
+ * cover from that launch, or with none in reach breaks low across the line as from a Sidewinder
+ * (which does nothing against the beam, but the crew doesn't know that).
+ */
+function duck(c: Combat, u: Unit, a: NonNullable<Unit['air']>, world: World, you: { seen: boolean; busy: boolean }) {
+  let from: Vec3 | null = null;
+  for (const m of c.missiles) {
+    if (m.kind !== 'starstreak' || m.target !== u.id || m.lost) continue;
+    if (!m.judged) {
+      m.judged = true;
+      if (c.rand() < STREAK_FLASH * launchSeen(u, m.from ?? m.p, you.seen, you.busy, c.skill)) m.reactAt = c.time + LAUNCH_REACT * (1 + c.rand()) * c.skill.reload;
+    }
+    if (m.reactAt !== undefined && c.time >= m.reactAt) {
+      from ??= m.from ?? m.p;
+      m.reactAt = undefined;
+    }
+  }
+  if (!from) return;
+  const spot = duckSpot(world, u, from);
+  if (spot) {
+    a.duck = spot;
+    a.breakUntil = c.time + HIND_DUCK;
+    return;
+  }
+  const across = Math.atan2(u.x - from[0], -(u.z - from[2]));
+  const turn = (h: number) => Math.abs(Math.atan2(Math.sin(h - u.heading), Math.cos(h - u.heading)));
+  const l = across - Math.PI / 2, r = across + Math.PI / 2;
+  a.breakHeading = turn(l) < turn(r) ? l : r;
+  a.breakUntil = c.time + HIND_BREAK;
+  a.duck = undefined;
+}
+
+/**
+ * The spot a Hind can reach soonest, low over the ground, where the ground hides it from `eye`;
+ * null if none is within DUCK_REACH. The time counts the turn to it, the run and the drop.
+ */
+export function duckSpot(world: World, u: Unit, eye: Vec3): [number, number] | null {
+  let best: [number, number] | null = null, bestT = Infinity;
+  for (const d of DUCK_REACH) {
+    for (let k = 0; k < (d === 0 ? 1 : DUCK_BEARINGS); k++) {
+      const b = (2 * Math.PI * k) / DUCK_BEARINGS;
+      const x = u.x + Math.sin(b) * d, z = u.z - Math.cos(b) * d;
+      const ground = terrainHeight(world, x, z);
+      if (lineOfSight(world, eye, [x, ground + HIND_FLOOR + UNIT_TYPES.hind.height, z])) continue;
+      const off = d === 0 ? 0 : Math.abs(Math.atan2(Math.sin(b - u.heading), Math.cos(b - u.heading)));
+      const t = Math.max(off / DUCK_TURN + d / HIND_SPEED, Math.max(0, u.y - ground - HIND_FLOOR) / DUCK_SINK);
+      if (t < bestT) {
+        bestT = t;
+        best = [x, z];
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -1241,7 +1315,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const other = onScout || onWing || onMate !== null || onTeam || onTroop;
   // its prey is the other player, or someone else
   defend(c, u, a, { seen: st.seen, busy: other }, { seen: mateSeen, busy: onMate === null && (st.seen || other) });
+  duck(c, u, a, world, { seen: st.seen, busy: other });
   const breaking = a.breakUntil !== undefined && c.time < a.breakUntil;
+  if (!breaking) a.duck = undefined;
   // its prey on the ground is gone, or it is spent or hurt, and nothing else is in sight: home
   const groundDone = !!a.onGround && !(st.seen || other) && (a.mode === 'attack' || a.mode === 'extend');
   a.onGround = onTeam || onTroop;
@@ -1289,7 +1365,19 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
 
   let speed = 0;
   let wantY = terrainHeight(world, u.x, u.z) + 15;
-  if (breaking) {
+  if (breaking && a.duck) {
+    // diving for cover from a Starstreak: turn for the spot, slow to stop on it, down on the ground
+    const dx = a.duck[0] - u.x, dz = a.duck[1] - u.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 8) {
+      let diff = Math.atan2(dx, -dz) - u.heading;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      u.heading += clamp(diff, -DUCK_TURN * dt, DUCK_TURN * dt);
+      speed = Math.min(HIND_SPEED, d * 1.5) * Math.max(0.2, Math.cos(diff));
+    }
+    const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 30, u.z - Math.cos(u.heading) * 30);
+    wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + HIND_FLOOR;
+  } else if (breaking) {
     // breaking: hard across the missile's line and down into the clutter
     speed = HIND_SPEED;
     let diff = a.breakHeading! - u.heading;
@@ -1321,7 +1409,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   }
   a.vx = Math.sin(u.heading) * speed;
   a.vz = -Math.cos(u.heading) * speed;
-  a.vy = clamp((wantY - u.y) * 0.8, -8, HIND_CLIMB);
+  a.vy = clamp((wantY - u.y) * 0.8, a.duck && breaking ? -DUCK_SINK : -8, HIND_CLIMB);
   u.x += a.vx * dt;
   u.y += a.vy * dt;
   u.z += a.vz * dt;

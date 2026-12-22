@@ -180,6 +180,8 @@ export interface AirState {
   /** Breaking away from a missile until this time, turning toward this heading (section 23). */
   breakUntil?: number;
   breakHeading?: number;
+  /** Diving for cover from a Starstreak until breakUntil: the spot it drops into, x and z (PLAN.md section 32). */
+  duck?: [number, number];
   /** Seconds to its next puff of smoke, crippled. */
   smoke?: number;
 }
