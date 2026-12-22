@@ -250,10 +250,10 @@ const ROUND50_LB = 0.27;
 const KIOWA_EMPTY = 4100;
 export const KIOWA_MAX_ROUNDS = 500;
 export const KIOWA_MAX_FUEL = 112;
-export const KIOWA_MAX_CARTRIDGES = 15;
+export const KIOWA_MAX_CARTRIDGES = 30;
 const KIOWA_MAX_WEIGHT = 5500;
 
-export const DEFAULT_KIOWA: KiowaLoadout = { frame: 'kiowa', left: 'gun', right: 'rockets7', rounds: 500, fuel: 112, chaff: 0, flares: 15 };
+export const DEFAULT_KIOWA: KiowaLoadout = { frame: 'kiowa', left: 'gun', right: 'rockets7', rounds: 500, fuel: 112, chaff: 0, flares: 30 };
 
 /** The Kiowa's limit: 11 lb off per degree above 50 F. */
 export function kiowaMaxWeight(tempF: number): number {
