@@ -550,8 +550,8 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
   // three tungsten darts, each with a small charge: through a helicopter or an APC, not a tank's armour,
-  // and nothing to reinforced concrete (sandbags and logs they still tear); troops, see STARSTREAK_SPARES
-  starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 0, field: 1 },
+  // and nothing to a bunker, concrete, sandbags or logs; troops, see STARSTREAK_SPARES
+  starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 0, field: 0 },
 };
 /** Troops spread out: three darts through a squad's ground leave it standing. */
 const STARSTREAK_SPARES: ReadonlySet<UnitKind> = new Set<UnitKind>(['infantry', 'gi']);
@@ -1466,7 +1466,7 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   if (!hellfireInArc(c, h)(t.id)) return note(c, 'TARGET OUT OF ARC');
   // not wasted where the darts can do nothing
   if (STARSTREAK_SPARES.has(t.kind)) return note(c, 'NO STARSTREAK ON TROOPS');
-  if (armorOf(t.kind) === 'bunker') return note(c, 'NO STARSTREAK ON CONCRETE');
+  if (UNIT_TYPES[t.kind].armor === 'bunker') return note(c, 'NO STARSTREAK ON BUNKERS');
   if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
   s.starstreak--;
   c.firedAt = c.time;

@@ -149,7 +149,7 @@ describe('Starstreak', () => {
     expect(tank.hp).toBeLessThan(UNIT_TYPES.tank.hp);
   });
 
-  it('is not fired at troops or a concrete bunker, and its darts do them no harm', () => {
+  it('is not fired at troops or a bunker of any kind, and its darts do them no harm', () => {
     const at = (kind: UnitKind) => {
       const world = flatWorld();
       const { c, h } = setup(world, [[kind, 0, -2500]], 40);
@@ -165,11 +165,22 @@ describe('Starstreak', () => {
     expect(troops.note).toBe('NO STARSTREAK ON TROOPS');
     expect(troops.stores.starstreak).toBe(2);
     const bunker = at('bunker');
-    expect(bunker.note).toBe('NO STARSTREAK ON CONCRETE');
+    expect(bunker.note).toBe('NO STARSTREAK ON BUNKERS');
     expect(bunker.stores.starstreak).toBe(2);
     for (const c of [troops, bunker]) {
       damage(c, c.units[0], 'starstreak', 1);
       expect(c.units[0].hp).toBe(UNIT_TYPES[c.units[0].kind].hp);
+    }
+    // sandbag and log works too
+    try {
+      setRegion('mideast');
+      expect(armorOf('bunker')).toBe('field');
+      const field = at('bunker');
+      expect(field.note).toBe('NO STARSTREAK ON BUNKERS');
+      damage(field, field.units[0], 'starstreak', 1);
+      expect(field.units[0].hp).toBe(UNIT_TYPES.bunker.hp);
+    } finally {
+      setRegion('europe');
     }
   });
 
