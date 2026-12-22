@@ -9,6 +9,7 @@
 
 import { clamp, rng } from '../../sim/math';
 import { H, PIXEL_ASPECT, W, type Gfx } from '../gfx';
+import type { Stage } from './pixel';
 
 /** Logical pixels per metre across. */
 export const M = 40;
@@ -779,24 +780,53 @@ function gear(c: Ctx) {
   }
 }
 
-/** The whole helicopter for one frame. */
-export function paintApache(g: Gfx, p: HeliPose) {
+/** Draw in metres round the helicopter's centre line and wheels at (x, ground). */
+function inMetres(g: Gfx, x: number, ground: number, fn: (c: Ctx) => void) {
   const c = g.ctx;
   c.save();
-  c.translate(p.x, p.ground);
+  c.translate(x, ground);
   c.scale(M, -M / PIXEL_ASPECT);
-  tail(c, p.rotor * 4.4);
-  rotor(c, p.rotor);
-  stabilator(c);
-  engines(c);
-  wings(c);
-  fuselage(c);
-  stores(c, p);
-  canopies(c);
-  sensors(c);
-  gun(c, p);
-  gear(c);
+  fn(c);
   c.restore();
+}
+
+/** Where its sprites are drawn: centred, wheels here. */
+const BASE = { x: W / 2, ground: 158 };
+/** Drawings of the main rotor through the quarter turn after which it looks the same again. */
+const ROTOR_FRAMES = 8;
+/** And of the tail rotor, through its half turn. */
+const TAIL_FRAMES = 6;
+
+function frame(angle: number, turn: number, n: number): number {
+  return Math.floor((((angle % turn) + turn) % turn) / turn * n) % n;
+}
+
+/**
+ * The whole helicopter for one frame, as sprites: the airframe is one drawing, the two rotors run
+ * through a few, and all of them move together on whole pixels. Only the gun is drawn live.
+ */
+export function paintApache(s: Stage, p: HeliPose) {
+  const at = { ...p, x: s.snap(p.x), ground: s.snap(p.ground) };
+  const dx = at.x - BASE.x;
+  const dy = at.ground - BASE.ground;
+  const part = (key: string, x: number, y: number, w: number, h: number, fn: (c: Ctx) => void) =>
+    s.sprite(`intro:${key}`, { x, y, w, h }, (g) => inMetres(g, BASE.x, BASE.ground, fn), dx, dy);
+
+  const t = frame(p.rotor * 4.4, Math.PI, TAIL_FRAMES);
+  part(`tail${t}`, 152, -14, 48, 84, (c) => tail(c, (t * Math.PI) / TAIL_FRAMES));
+  const r = frame(p.rotor, Math.PI / 2, ROTOR_FRAMES);
+  part(`rotor${r}`, -12, 18, W + 24, 34, (c) => rotor(c, (r * Math.PI) / 2 / ROTOR_FRAMES));
+  part(`body${p.firedL ? 1 : 0}${p.firedR ? 1 : 0}`, 48, 38, 224, 124, (c) => {
+    stabilator(c);
+    engines(c);
+    wings(c);
+    fuselage(c);
+    stores(c, p);
+    canopies(c);
+    sensors(c);
+    gear(c);
+  });
+  inMetres(s.g, at.x, at.ground, (c) => gun(c, at));
 }
 
 // ---------------------------------------------------------------- the title
@@ -836,10 +866,11 @@ export function titleLayout() {
   const glyphs = [...TITLE].map((ch) => GLYPHS[ch]);
   const gap = 1;
   const units = glyphs.reduce((s, gl) => s + gl[0].length + gap, 0) - gap;
-  const cell = Math.min(4, 296 / units);
+  // on the half logical pixel, which is the art grid (pixel.ts), so every cell comes out the same
+  const cell = Math.min(4, Math.floor((296 / units) * 2) / 2);
   const rows = 7;
   const top = 165;
-  let x = (W - units * cell) / 2;
+  let x = Math.round(W - units * cell) / 2;
   const letters: TitleLetter[] = [];
   let word = 0;
   glyphs.forEach((gl, i) => {
@@ -877,26 +908,31 @@ export function paintTitle(g: Gfx, shown: (i: number) => number, hot: (i: number
       for (const [col, row] of cells) fn(L.x + col * cell, top + row * cell, L, set, col, row);
     }
   };
-  c.fillStyle = 'rgba(0,0,0,0.6)';
-  each((x, y) => c.fillRect(x + 1.3, y + 1.5, cell, cell));
-  c.fillStyle = '#1c0a04';
-  each((x, y) => c.fillRect(x - 0.75, y - 0.75, cell + 1.5, cell + 1.5));
-  c.fillStyle = face;
-  // a little overlap, so no seams show between the cells
-  each((x, y) => c.fillRect(x - 0.15, y - 0.15, cell + 0.3, cell + 0.3));
-  c.fillStyle = 'rgba(255,255,232,0.9)';
+  // all the cells as one shape, `d` wider on every side and moved by `by`, so no seams show
+  const cells = (color: string | CanvasGradient, d = 0, by = 0) => {
+    c.beginPath();
+    each((x, y) => c.rect(x - d + by, y - d + by, cell + d * 2, cell + d * 2));
+    c.fillStyle = color;
+    c.fill();
+  };
+  cells('rgba(0,0,0,0.6)', 1, 1);
+  cells('#1c0a04', 1);
+  cells(face);
+  // a lit line along the top edges and a shaded one along the feet
+  const EDGE = 0.5;
+  c.fillStyle = '#fff6c0';
   each((x, y, _L, set, col, row) => {
-    if (!set.has(`${col},${row - 1}`)) c.fillRect(x, y, cell, cell * 0.22);
+    if (!set.has(`${col},${row - 1}`)) c.fillRect(x, y, cell, EDGE);
   });
-  c.fillStyle = 'rgba(110,36,0,0.7)';
+  c.fillStyle = '#a8500c';
   each((x, y, _L, set, col, row) => {
-    if (!set.has(`${col},${row + 1}`)) c.fillRect(x, y + cell * 0.78, cell, cell * 0.22);
+    if (!set.has(`${col},${row + 1}`)) c.fillRect(x, y + cell - EDGE, cell, EDGE);
   });
   letters.forEach((L, i) => {
     const h = hot(i);
     if (h <= 0 || shown(i) <= 0) return;
     c.fillStyle = `rgba(255,255,255,${h})`;
-    for (const [col, row] of L.cells) if (col < shown(i) * L.w) c.fillRect(L.x + col * cell - 0.4, top + row * cell - 0.4, cell + 0.8, cell + 0.8);
+    for (const [col, row] of L.cells) if (col < shown(i) * L.w) c.fillRect(L.x + col * cell, top + row * cell, cell, cell);
   });
   if (glint === null) return;
   c.save();

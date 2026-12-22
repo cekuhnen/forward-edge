@@ -17,7 +17,7 @@ import {
   type HeliPose,
 } from '../ui/art/intro';
 import { Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
-import { pixelArt } from '../ui/art/pixel';
+import { pixelStage, type Stage } from '../ui/art/pixel';
 import { area } from '../ui/widgets';
 import type { App } from './app';
 import { Menu } from './menu';
@@ -283,7 +283,6 @@ export class IntroScreen extends Menu {
     area(this.hits, { x: 0, y: 0, w: W, h: H }, () => this.press());
     const t = this.t;
     const c = g.ctx;
-    const screen = { x: 0, y: 0, w: W, h: H };
     c.save();
     // the blast shakes the picture
     const since = t - HIT[0];
@@ -291,14 +290,7 @@ export class IntroScreen extends Menu {
       const a = 4 * Math.exp(-since / 0.35);
       c.translate((Math.random() - 0.5) * 2 * a, (Math.random() - 0.5) * 2 * a);
     }
-    // in hard pixels like the menu pictures: the sky and hills never change, so they are baked
-    // once; what moves in front is baked afresh each frame, at fewer samples a pixel (and once
-    // while the picture waits to start)
-    pixelArt(g, screen, 'intro:back', (g) => {
-      paintSky(g);
-      paintHills(g);
-    }, 8);
-    pixelArt(g, screen, this.started ? null : 'intro:waiting', (g) => this.paintFront(g, t), 4, 2);
+    pixelStage(g, (s) => this.paintScene(s, t));
     c.restore();
     const white = smoothstep(WHITE[0], WHITE[1], t);
     if (white > 0) {
@@ -311,11 +303,17 @@ export class IntroScreen extends Menu {
     } else if (t < 4.5) g.text('ANY KEY SKIPS', 4, 5, 'rgba(255,255,255,0.55)', 'small');
   }
 
-  /** What stands in front of the hills: the Apache, the trees, the title and the fire. */
-  private paintFront(g: Gfx, t: number) {
+  /** The picture itself: sky, hills, the Apache, the trees, the title and the fire. */
+  private paintScene(s: Stage, t: number) {
+    const g = s.g;
+    const wide = { x: -8, y: -8, w: W + 16, h: H + 16 };
+    s.sprite('intro:back', wide, (g) => {
+      paintSky(g);
+      paintHills(g);
+    });
     const p = this.pose(t);
     if (this.started) {
-      paintApache(g, p);
+      paintApache(s, p);
       // spent cases falling from the gun, behind the trees
       ROUNDS.forEach((rd, k) => {
         const age = t - rd.t;
@@ -324,7 +322,7 @@ export class IntroScreen extends Menu {
         paintCase(g, cx, cy, age, k + 1);
       });
     }
-    paintTrees(g);
+    s.sprite('intro:trees', wide, paintTrees);
     const reach = this.reach(t);
     const { letters, cell } = title;
     const glint = t >= GLINT[0] && t < GLINT[1] ? -30 + ((t - GLINT[0]) / (GLINT[1] - GLINT[0])) * (W + 60) : null;
