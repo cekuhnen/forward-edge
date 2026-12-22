@@ -546,9 +546,12 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   // darts: men, trucks and open gun crews (FLECHETTE_EXPOSED); they glance off any armour and earthworks
   flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
-  // three tungsten darts, each with a small charge: through a helicopter or an APC, not a tank's armour
-  starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 1, field: 1 },
+  // three tungsten darts, each with a small charge: through a helicopter or an APC, not a tank's armour,
+  // and nothing to reinforced concrete (sandbags and logs they still tear); troops, see STARSTREAK_SPARES
+  starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 0, field: 1 },
 };
+/** Troops spread out: three darts through a squad's ground leave it standing. */
+const STARSTREAK_SPARES: ReadonlySet<UnitKind> = new Set<UnitKind>(['infantry', 'gi']);
 /** A round coming down at least this steeply strikes a tank's roof or engine deck. */
 const TOP_ATTACK = 30 * DEG;
 /** Half the arc behind a tank from which a round strikes its rear plate. */
@@ -1456,6 +1459,9 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   if (range > STARSTREAK_RANGE) return note(c, 'OUT OF RANGE');
   if (range < STARSTREAK_MIN) return note(c, 'TOO CLOSE');
   if (!hellfireInArc(c, h)(t.id)) return note(c, 'TARGET OUT OF ARC');
+  // not wasted where the darts can do nothing
+  if (STARSTREAK_SPARES.has(t.kind)) return note(c, 'NO STARSTREAK ON TROOPS');
+  if (armorOf(t.kind) === 'bunker') return note(c, 'NO STARSTREAK ON CONCRETE');
   if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
   s.starstreak--;
   c.firedAt = c.time;
@@ -2262,6 +2268,7 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   let harm = DAMAGE[kind][armorOf(u.kind)] * f;
   // darts find the towed gun's crew and a helicopter's skin, though both count as light armour
   if (kind === 'flechette' && FLECHETTE_EXPOSED.has(u.kind)) harm = FLECHETTE_EXPOSED_HARM * f;
+  if (kind === 'starstreak' && STARSTREAK_SPARES.has(u.kind)) harm = 0;
   // the 30 mm stops a tank but cannot destroy it
   if (kind === 'round' && heavy) harm = Math.min(harm, Math.max(0, u.hp - IMMOBILE_HP));
   u.hp -= harm;

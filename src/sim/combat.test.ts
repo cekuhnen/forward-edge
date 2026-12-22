@@ -149,6 +149,30 @@ describe('Starstreak', () => {
     expect(tank.hp).toBeLessThan(UNIT_TYPES.tank.hp);
   });
 
+  it('is not fired at troops or a concrete bunker, and its darts do them no harm', () => {
+    const at = (kind: UnitKind) => {
+      const world = flatWorld();
+      const { c, h } = setup(world, [[kind, 0, -2500]], 40);
+      aimAt(h, c.units[0]);
+      c.stores.starstreak = 2;
+      c.stores.sidewinder = 0;
+      select(c, h, world, 'sidewinder');
+      c.lock = 0;
+      press(c, h, world);
+      return c;
+    };
+    const troops = at('infantry');
+    expect(troops.note).toBe('NO STARSTREAK ON TROOPS');
+    expect(troops.stores.starstreak).toBe(2);
+    const bunker = at('bunker');
+    expect(bunker.note).toBe('NO STARSTREAK ON CONCRETE');
+    expect(bunker.stores.starstreak).toBe(2);
+    for (const c of [troops, bunker]) {
+      damage(c, c.units[0], 'starstreak', 1);
+      expect(c.units[0].hp).toBe(UNIT_TYPES[c.units[0].kind].hp);
+    }
+  });
+
   it('needs a lock (so no farther than the TADS holds one) and 300 m', () => {
     const far = hind(7500);
     press(far.c, far.h, far.world);
