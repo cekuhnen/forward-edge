@@ -162,6 +162,8 @@ export interface FlightReport {
   sapped: number[];
   /** Dud fields this flight's ICM left (duds.ts, PLAN.md 39.3): the war keeps them. */
   duds: XZ[];
+  /** Our minefields laid this flight (mines.ts, 39.4): they last into the war turn after it. */
+  mines: XZ[];
   /** Our troops (troops.ts): each zone's change in our strength, and a line on how they did. */
   troops: { zone: number; change: number }[];
   troopNews: string;
@@ -480,6 +482,7 @@ export class Game {
         ...(this.raid?.state === 'lost' && this.raid.bridge >= 0 ? [this.raid.bridge] : []),
       ],
       duds: [...this.combat.redleg.duds],
+      mines: minefields(this.world).map((f): XZ => [f.x, f.z]),
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),

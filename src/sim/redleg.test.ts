@@ -569,7 +569,7 @@ describe('FASCAM, the scatterable mines (section 39.4, 39.5)', () => {
     expect(radio(c)).toEqual(['REDLEG: SHOT, OVER']);
     expect(minefields(world)).toHaveLength(0);
     run(c, h, world, FASCAM_FLIGHT);
-    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: MINEFIELD LAID, GRID \d\d-\d\d, SELF-DESTRUCT FOUR HOURS$/)]);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: MINEFIELD LAID, GRID \d\d-\d\d, SELF-DESTRUCT 48 HOURS$/)]);
     const f = minefields(world)[0];
     expect(f.r).toBe(FIELD_RADIUS);
     // aimed off the lock by the call's error, not by a ranging round

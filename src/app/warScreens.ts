@@ -181,7 +181,7 @@ function moveLine(layout: ZoneLayout, m: Move): string {
   if (m.side === 'enemy') {
     if (m.result === 'taken') return `{red:THEY TAKE ${name}}${river}`;
     if (m.result === 'contested') return `{red:THEY ATTACK ${name}}${river}`;
-    return m.river ? `{blue:${name} HOLDS}: THEY CROSSED AT HALF` : `{blue:${name} HOLDS}`;
+    return m.river ? `{blue:${name} HOLDS}: THEY CROSSED AT HALF` : m.mined ? `{blue:${name} HOLDS}: OUR MINES` : `{blue:${name} HOLDS}`;
   }
   if (m.result === 'taken') return `{green:WE TAKE ${name}}${river}`;
   if (m.result === 'contested') return `{blue:WE ATTACK ${name}}${river}`;

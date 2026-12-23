@@ -4,7 +4,7 @@ import { setRegion } from './region';
 import { generateWorld, HALF, SECTOR, type World } from './terrain';
 import { placeUnits, zoneCap } from './units';
 import {
-  applyWar, DUG_IN, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
+  applyWar, DUG_IN, MINED_ENEMY, MINED_OURS, enemyRear, enemySide, ensurePlan, frontZones, GARRISON, MASS, MAX_ZONES, MIN_ZONES, newWar, planWar, POCKET_HOLD, settleWar, SPOIL_HIT,
   supplied, ATTACK_ODDS, DUG_IN_BY, TAKE_SHAKEN, UNFLOWN_ATTACK, UNFLOWN_DEEP, warFits, warKm, warNews, WAVE_EVERY, WAVE_SIZE, zoneAt, zoneLayout, ZONE_MAX, type Battle, type War, type ZoneState,
   bridgeName, bridgeStates, cutLinks, linkCut, type BridgeRecord, type RiverLink, acrossCut, cutsOf, WAVE_EACH, PONTOON_OURS, REBUILD_TURNS,
 } from './war';
@@ -851,5 +851,51 @@ describe('engineers (PLAN.md 24.4)', () => {
     war.plan = { enemy: null, ours: null };
     settleWar(rugged, war, quiet({ line: 3 }));
     expect(war.bridges![3].laying?.side).not.toBe('enemy');
+  });
+});
+
+describe('our minefields in the war turn (PLAN.md 39.4)', () => {
+  it('the enemy attacking into a mined zone of ours is slowed: contested without, held with; the news says so', () => {
+    const L = zoneLayout(world);
+    const base = newWar(world, 0);
+    const ours = L.zones.find((z) => z.id !== L.home && base.zones[z.id].owner === 'us' && z.neighbours.some((n) => base.zones[n].owner === 'enemy'))!;
+    const from = ours.neighbours.find((n) => base.zones[n].owner === 'enemy')!;
+    const make = () => {
+      const w = newWar(world, 0);
+      // 9 against our 7: contested (see above), their planned attack
+      for (const n of ours.neighbours) if (w.zones[n].owner === 'enemy') w.zones[n].enemy = 9;
+      w.plan = { enemy: { from, to: ours.id }, ours: null };
+      return w;
+    };
+    const clean = make();
+    settleWar(world, clean, quiet());
+    expect(clean.zones[ours.id].owner).toBe('contested');
+    // 9 x MINED_ENEMY against 7 is short of CONTEST: it holds
+    expect((9 * MINED_ENEMY) / 7).toBeLessThan(1.2);
+    const mined = make();
+    const s = settleWar(world, mined, quiet({ mines: [[ours.x, ours.z]] }));
+    expect(mined.zones[ours.id].owner).toBe('us');
+    expect(s.mined).toEqual([{ name: ours.name, side: 'enemy' }]);
+    expect(s.moves.find((m) => m.side === 'enemy' && m.to === ours.id)?.mined).toBe(true);
+    expect(warNews(s)).toContain(`Their attack on {blue:${ours.name}} ran into {green:our minefield}.`);
+    // one turn only: the war keeps nothing of it
+    expect(JSON.stringify(mined)).not.toContain('mines');
+  });
+
+  it('a field in the zone they attack from slows them too; our own attack into one goes in a little weaker', () => {
+    const L = zoneLayout(world);
+    const base = newWar(world, 0);
+    const ours = L.zones.find((z) => z.id !== L.home && base.zones[z.id].owner === 'us' && z.neighbours.some((n) => base.zones[n].owner === 'enemy'))!;
+    const w = newWar(world, 0);
+    for (const n of ours.neighbours) if (w.zones[n].owner === 'enemy') w.zones[n].enemy = 9;
+    const theirs = ours.neighbours.filter((n) => w.zones[n].owner === 'enemy').map((n) => L.zones[n]);
+    settleWar(world, w, quiet({ mines: theirs.map((z): [number, number] => [z.x, z.z]) }));
+    expect(w.zones[ours.id].owner).toBe('us');
+    // ours: four tanks killed there make 7 against 5.5, contested (above); at MINED_OURS, 5.95 against 5.5 falls short
+    const target = L.zones.find((z) => base.zones[z.id].owner === 'enemy' && z.id !== L.hq && z.neighbours.some((n) => base.zones[n].owner === 'us'))!;
+    expect((7 * MINED_OURS) / 5.5).toBeLessThan(1.2);
+    const a = newWar(world, 0);
+    settleWar(world, a, quiet({ kills: tanksAt(target.id, 4), mines: [[target.x, target.z]] }));
+    expect(a.zones[target.id].owner).toBe('enemy');
   });
 });

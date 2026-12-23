@@ -1,9 +1,10 @@
 // FASCAM: the M109s' scatterable mines (PLAN.md 39.4, 39.5).
 //
 // The M718/M741 RAAMS shells (about 1980) each scatter nine anti-tank mines over the ground below,
-// with ADAM anti-personnel mines among them; the field blows itself up after a set time (four hours
-// on the short setting, so the rest of the flight here). Mines are how artillery makes a moving
-// column stand still: section 36's rule that shellfire is for what stands still.
+// with ADAM anti-personnel mines among them; the field blows itself up after a set time. The long
+// setting (48 hours) is fired here: the field lasts the rest of the flight and into the war turn
+// after it (war.ts settleWar, `Battle.mines`), then it is gone. Mines are how artillery makes a
+// moving column stand still: section 36's rule that shellfire is for what stands still.
 //
 // - **Calling:** MINES set (Semicolon with the map up), then K or Shift+K onto the lock, a stored
 //   target or the INS cross. No ranging round: the battery fires on the grid as given, with the
@@ -137,7 +138,7 @@ export function stepMines(c: Combat, world: World) {
         const a = c.rand() * Math.PI * 2, d = Math.sqrt(c.rand()) * FIELD_RADIUS;
         c.blasts.push({ kind: 'dust', p: [f.aim[0] + Math.sin(a) * d, f.aim[1] + 25 + c.rand() * 15, f.aim[2] + Math.cos(a) * d], age: 0, life: 1.2 });
       }
-      say(c, `MINEFIELD LAID, GRID ${grid}, SELF-DESTRUCT FOUR HOURS`);
+      say(c, `MINEFIELD LAID, GRID ${grid}, SELF-DESTRUCT 48 HOURS`);
       mi.fascam = null;
       r.readyAt = c.time + REST;
     }

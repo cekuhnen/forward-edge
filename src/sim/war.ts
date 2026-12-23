@@ -180,6 +180,9 @@ const EDGE = 1000;
 /** Heights are named above sea level: the valley floor is this high, metres. */
 const DATUM = 180;
 
+/** Our minefields in the war turn (39.4): the enemy attacks into or out of a mined zone at MINED_ENEMY; we attack into one at MINED_OURS (we know the gaps). */
+export const MINED_ENEMY = 0.7;
+export const MINED_OURS = 0.85;
 /** Strength: the most a zone holds, our garrison, and a contested zone at the start. */
 export const ZONE_MAX = 10;
 export const GARRISON = 7;
@@ -763,6 +766,8 @@ export interface Battle {
   unflown?: { kind: OfferKind; zone: number }[];
   /** Our flanks (theater.ts): open, the enemy supplies and reinforces from that edge; covered, our zones there regrow faster. */
   flanks?: Flanks;
+  /** Our minefields laid this flight (mines.ts, PLAN.md 39.4): they last into this war turn and no further. */
+  mines?: XZ[];
 }
 
 /** A mission offered and not flown, and how it went without you. */
@@ -795,6 +800,8 @@ export interface Settlement {
   surrendered: { name: string; side: 'us' | 'enemy' }[];
   /** The planned attacks that had to cross a cut river, at half strength (PLAN.md 24.3): the zone attacked. */
   river: { name: string; side: 'us' | 'enemy' }[];
+  /** The planned attacks our minefields slowed this turn (PLAN.md 39.4): the enemy's into or out of a mined zone, ours into one. */
+  mined: { name: string; side: 'us' | 'enemy' }[];
   /** The engineers' work this turn (PLAN.md 24.4), each at the zone its bridge is in: bridges blown in the retreat, pontoons begun and open, spans rebuilt. */
   engineers: { kind: 'blown' | 'bridging' | 'pontoon' | 'rebuilt'; side: 'us' | 'enemy'; name: string }[];
   /** Zones cut off from their side's rear after the attacks: they lose strength each turn. `river`: a cut river did it (PLAN.md 24.3). */
@@ -830,6 +837,8 @@ export interface Move extends Thrust {
   planned: boolean;
   /** Across a cut river: it went in at half strength (PLAN.md 24.3). */
   river?: boolean;
+  /** Slowed by our minefield (PLAN.md 39.4). */
+  mined?: boolean;
 }
 
 const tenth = (n: number) => Math.round(n * 10) / 10;
@@ -846,6 +855,10 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // dud fields (39.3): an attack into a zone with live ones goes in weaker, whoever makes it
   const dudded = new Set(liveDuds(war.duds, war.turn ?? 0).map((d) => zoneAt(layout, d.x, d.z)));
   const duds = (i: number) => (dudded.has(i) ? DUD_ATTACK : 1);
+  // our minefields (39.4, this turn only): the enemy's attack into or out of a mined zone is slowed;
+  // ours into one goes round it, at less cost
+  const mined = new Set((b.mines ?? []).map(([x, z]) => zoneAt(layout, x, z)));
+  const mineCut = (n: number, i: number, side: Owner) => (side === 'enemy' ? (mined.has(i) || mined.has(n) ? MINED_ENEMY : 1) : mined.has(i) ? MINED_OURS : 1);
   const zs = war.zones;
   const start = snapshot(zs);
   // the line that runs the enemy's war (20.1 waves, 20.3): none in Easy flight
@@ -905,7 +918,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const before = zs.map((s) => ({ ...s }));
   const out: Settlement = {
     taken: [], lost: [], contested: [], basesLost: [], basesAttacked: [], basesRetaken: [], won: false, collapsed: false,
-    moves: [], spoiled, surrendered: [], river: [], engineers: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
+    moves: [], spoiled, surrendered: [], river: [], mined: [], engineers: [], cut: [], interdicted: 0, wave: { zones: [], strength: 0 }, nextWave: null,
     elsewhere: [], shaken: [...shaken].map((i) => layout.zones[i].name), regionLost: false, thickened: [], openFlanks: [], coveredFlanks: [],
     frames: { start, mission: snapshot(zs), attacks: [], supply: [], plans: [] }, plan: { enemy: null, ours: null },
   };
@@ -915,7 +928,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // river); the enemy HQ holds its own ground but sends nobody
   const strongestZone = (i: number, side: Owner): number | null => {
     let best: number | null = null;
-    const hits = (n: number) => power(before[n], side) * river(n, i) * duds(i);
+    const hits = (n: number) => power(before[n], side) * river(n, i) * duds(i) * mineCut(n, i, side);
     for (const n of layout.zones[i].neighbours) {
       if (before[n].owner !== side || n === layout.hq) continue;
       if (best === null || hits(n) > hits(best)) best = n;
@@ -924,12 +937,12 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   };
   const strongest = (i: number, side: Owner) => {
     const n = strongestZone(i, side);
-    return n === null ? 0 : Math.max(0, power(before[n], side) * river(n, i) * duds(i));
+    return n === null ? 0 : Math.max(0, power(before[n], side) * river(n, i) * duds(i) * mineCut(n, i, side));
   };
   const planned = (side: 'us' | 'enemy', from: number, to: number) =>
     (side === 'us' ? [plan.ours] : [plan.enemy, plan.second]).some((t) => !!t && t.to === to && (t.from === from || t.from === to));
   const move = (side: 'us' | 'enemy', from: number | null, to: number, result: Move['result']) =>
-    out.moves.push({ side, from: from ?? to, to, result, planned: planned(side, from ?? to, to), ...(acrossCut(cuts, from ?? to, to) ? { river: true } : {}) });
+    out.moves.push({ side, from: from ?? to, to, result, planned: planned(side, from ?? to, to), ...(acrossCut(cuts, from ?? to, to) ? { river: true } : {}), ...(mineCut(from ?? to, to, side) < 1 ? { mined: true } : {}) });
   zs.forEach((s, i) => {
     if (i === layout.home) return;
     const was = before[i];
@@ -970,9 +983,14 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   });
   // the planned attacks that got nowhere: held (or broken up before they went in)
   for (const [side, t] of [['us', plan.ours], ['enemy', plan.enemy], ['enemy', plan.second]] as const) {
-    if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true, ...(acrossCut(cuts, t.from, t.to) ? { river: true } : {}) });
+    if (t && !out.moves.some((m) => m.side === side && m.to === t.to)) out.moves.push({ ...t, side, result: 'held', planned: true, ...(acrossCut(cuts, t.from, t.to) ? { river: true } : {}), ...(mineCut(t.from, t.to, side) < 1 ? { mined: true } : {}) });
   }
   for (const m of out.moves) if (m.river && m.planned && !(spoiled && m.side === 'enemy' && m.result === 'held')) out.river.push({ name: layout.zones[m.to].name, side: m.side });
+  // the planned attacks our minefields slowed (39.4)
+  for (const m of out.moves) {
+    if (!m.planned || !m.mined || (spoiled && m.side === 'enemy' && m.result === 'held')) continue;
+    out.mined.push({ name: layout.zones[m.to].name, side: m.side });
+  }
   // falling back over a river, the enemy blows the bridge behind it (PLAN.md 24.4): the cut counts from now
   if (blowBridges(world, layout, zs, before, bridges, b.line ?? 2, war.turn ?? 0, out)) cuts = cutsOf(layout, bridges);
   out.frames.attacks = snapshot(zs);
@@ -1383,7 +1401,7 @@ export function warCount(war: War): { ours: number; contested: number; all: numb
 
 /** What the debrief says about the turn: the lists, and the war turn's news where there is any. */
 export type WarNewsOf = Pick<Settlement, 'taken' | 'lost' | 'contested' | 'basesLost' | 'basesAttacked' | 'basesRetaken' | 'won' | 'collapsed'>
-  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave' | 'elsewhere' | 'shaken' | 'regionLost' | 'thickened' | 'river' | 'cut' | 'engineers'>>;
+  & Partial<Pick<Settlement, 'spoiled' | 'surrendered' | 'interdicted' | 'wave' | 'nextWave' | 'elsewhere' | 'shaken' | 'regionLost' | 'thickened' | 'river' | 'mined' | 'cut' | 'engineers'>>;
 
 /** One mission not flown, as it went: for the debrief (sentence case) and the war map (upper case). */
 export function elsewhereLine(e: Elsewhere, name = e.name): string {
@@ -1407,6 +1425,9 @@ export function warNews(s: WarNewsOf): string[] {
     else if (e.kind === 'bridging') out.push(e.side === 'enemy' ? `{red:Enemy engineers are bridging the river at ${e.name}.}` : `Our engineers are bridging the river at {blue:${e.name}}.`);
     else if (e.kind === 'pontoon') out.push(e.side === 'enemy' ? `{red:Their pontoon at ${e.name} is open.}` : `{green:Our pontoon at ${e.name} is open.}`);
     else out.push(`The bridge at {blue:${e.name}} stands again.`);
+  }
+  for (const m of s.mined ?? []) {
+    out.push(m.side === 'enemy' ? `Their attack on {blue:${m.name}} ran into {green:our minefield}.` : `Our attack on {blue:${m.name}} had to go round {red:our own minefield}.`);
   }
   for (const c of (s.cut ?? []).filter((x) => x.river)) out.push(c.side === 'enemy' ? `The river cuts {green:${c.name}} off from their rear.` : `The river cuts {red:${c.name}} off from our rear.`);
   for (const e of s.elsewhere ?? []) out.push(elsewhereLine(e));
