@@ -266,7 +266,8 @@ const DUCK_SINK = 14;
 /** It stays down this long, seconds, then comes back up into the fight. */
 export const HIND_DUCK = 8;
 /**
- * Once a Hind has fallen to a Starstreak, the rest have heard (Combat.hindsWary, PLAN.md section 34):
+ * Once a Hind has fallen to a Starstreak, the rest have heard (Combat.hindsWary, PLAN.md section 34;
+ * from the start of a flight once Starstreaks have downed Hinds over the last flights, section 37):
  * they fly this low, metres over the ground, wait this low, and come up to fight only inside their
  * own missiles' reach (HIND_AAM_MAX), where a Starstreak shot leaves no time to duck anyway.
  */
@@ -1373,7 +1374,8 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   }
 
   let speed = 0;
-  const wary = !!c.hindsWary;
+  // wary from a loss this flight, or from losses over the last flights (learn.ts, PLAN.md section 37)
+  const wary = !!c.hindsWary || !!world.war?.lessons?.streak;
   const cruise = wary ? WARY_AGL : HIND_AGL;
   let wantY = terrainHeight(world, u.x, u.z) + (wary ? WARY_WAIT : HIND_WAIT);
   if (breaking && a.duck) {

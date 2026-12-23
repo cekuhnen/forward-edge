@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAR, flightStyle, intelHints, learn, lessons, newHabits, sameWayIn, spendWayIn, type FlightStyle, type Habits } from './learn';
+import { FAR, STREAK_KILLS, flightStyle, intelHints, learn, lessons, newHabits, sameWayIn, spendWayIn, type FlightStyle, type Habits } from './learn';
 
 const flight = (f: Partial<FlightStyle>): FlightStyle => ({ far: 0, close: 0, all: 0, cross: null, won: false, ...f });
 const after = (fs: Partial<FlightStyle>[]): Habits => fs.reduce<Habits>((h, f) => learn(h, flight(f)), newHabits());
@@ -17,7 +17,7 @@ describe('what the enemy reads from your flights', () => {
     ];
     const track = [{ x: 0, z: 0 }, { x: 0, z: -900 }, { x: 0, z: -2000 }];
     const f = flightStyle(units, track, (_x, z) => z < -1000, true);
-    expect(f).toEqual({ far: 1, close: 2, all: 3, cross: [0, -2000], won: true });
+    expect(f).toEqual({ far: 1, close: 2, all: 3, cross: [0, -2000], won: true, streak: 0 });
     expect(flightStyle(units, track, () => false, false).cross).toBeNull();
   });
 
@@ -28,6 +28,30 @@ describe('what the enemy reads from your flights', () => {
     expect(lessons(after([{ far: 2, close: 3, all: 5 }, { far: 2, close: 3, all: 5 }])).ridges).toBe(false);
     // and it is forgotten once you change
     expect(lessons(after([{ far: 4, all: 4 }, { close: 3, all: 3 }, { close: 3, all: 3 }, { close: 3, all: 3 }, { close: 3, all: 3 }])).ridges).toBe(false);
+  });
+
+  it('counts your Hinds downed with Starstreaks, not the wingman\'s or other kinds', () => {
+    const units = [
+      { kind: 'hind', enemy: true, alive: false, downBy: 'starstreak', downFrom: 4000 },
+      { kind: 'hind', enemy: true, alive: false, downBy: 'sidewinder', downFrom: 2000 },
+      { kind: 'bmp', enemy: true, alive: false, downBy: 'starstreak', downFrom: 3000 },
+      { kind: 'hind', enemy: true, alive: false, killer: 'wing', downBy: 'starstreak', downFrom: 3000 },
+    ];
+    expect(flightStyle(units, [], () => false, false).streak).toBe(1);
+  });
+
+  it('Hinds lost to Starstreaks over four flights: they fly low; it fades once you stop', () => {
+    expect(STREAK_KILLS).toBe(2);
+    expect(lessons(after([{ streak: 1 }])).streak).toBe(false);
+    expect(lessons(after([{ streak: 1 }, { all: 3 }, { streak: 1 }])).streak).toBe(true);
+    expect(lessons(after([{ streak: 2 }])).streak).toBe(true);
+    // flights remembered from before it counted have none
+    expect(lessons(after([{ all: 3 }, { all: 2 }])).streak).toBe(false);
+    // four flights without: forgotten
+    expect(lessons(after([{ streak: 2 }, {}, {}, {}])).streak).toBe(true);
+    expect(lessons(after([{ streak: 2 }, {}, {}, {}, {}])).streak).toBe(false);
+    expect(intelHints(lessons(after([{ streak: 2 }]))).join(' ')).toContain('fear the Starstreak');
+    expect(intelHints(lessons(after([{ streak: 1 }]))).join(' ')).not.toContain('Starstreak');
   });
 
   it('kills mostly with the gun and rockets: more AA guns', () => {
@@ -57,12 +81,12 @@ describe('what the enemy reads from your flights', () => {
 
   it('G-2 hints at what changed, not where an ambush is', () => {
     expect(intelHints(lessons(newHabits()))).toEqual([]);
-    const hints = intelHints({ ridges: true, guns: true, ambush: [1, 2], attention: 1 }).join(' ');
+    const hints = intelHints({ ridges: true, guns: true, ambush: [1, 2], streak: false, attention: 1 }).join(' ');
     expect(hints).toMatch(/air defence onto the ridges/);
     expect(hints).toMatch(/another Hind/);
     expect(hints).toMatch(/AA guns/);
     expect(hints).toMatch(/watching your way in/);
     expect(hints).not.toMatch(/\d/);
-    expect(intelHints({ ridges: false, guns: false, ambush: null, attention: -1 }).join(' ')).toMatch(/pulled air defence back/);
+    expect(intelHints({ ridges: false, guns: false, ambush: null, streak: false, attention: -1 }).join(' ')).toMatch(/pulled air defence back/);
   });
 });

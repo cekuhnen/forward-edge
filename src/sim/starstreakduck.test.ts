@@ -162,6 +162,23 @@ describe('Hinds after losing one to a Starstreak (section 34)', () => {
   });
 });
 
+describe('Hinds that have learnt to fear the Starstreak (section 37)', () => {
+  it('a waiting Hind sits at WARY_WAIT from the start when the war has taught it', () => {
+    const world = flatWorld();
+    const { c, h } = shot(world, 3, RANGE);
+    c.missiles = [];
+    const u = another(world, c, 3000, -9000, 'wait');
+    world.war = { lessons: { ridges: false, guns: false, ambush: null, streak: true, attention: 0 } } as unknown as World['war'];
+    try {
+      for (let t = 0; t < 6; t += DT) stepCombat(c, h, world, idle(), DT);
+    } finally {
+      world.war = undefined;
+    }
+    expect(c.hindsWary).toBeFalsy();
+    expect(agl(world, u)).toBeCloseTo(WARY_WAIT, 0);
+  });
+});
+
 describe("a co-op guest's Starstreaks (section 35)", () => {
   it('the guest tells the host when it fires one at a Hind', () => {
     const world = flatWorld();

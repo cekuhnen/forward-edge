@@ -5,6 +5,7 @@
 //   kills with the gun and rockets                 ZSUs and S-60s in place of some BTRs
 //   into their ground at the same place, 3 times   an ambush waits there
 //   a run of successes / of failures               more air defence against you (capped) / less
+//   Hinds downed with Starstreaks                  Hinds fly low from the start (PLAN.md section 37)
 //
 // Pure: no three.js, no DOM.
 
@@ -22,6 +23,8 @@ export interface FlightStyle {
   cross: XZ | null;
   /** The primary achieved. */
   won: boolean;
+  /** Hinds you downed with a Starstreak (absent in flights remembered from before it counted). */
+  streak?: number;
 }
 
 export interface Habits {
@@ -39,6 +42,8 @@ export interface Lessons {
   guns: boolean;
   /** Where you keep crossing into its ground: an ambush waits there. */
   ambush: XZ | null;
+  /** You keep downing Hinds with Starstreaks: they fly low from the start (enemy.ts WARY_AGL). */
+  streak: boolean;
   attention: number;
 }
 
@@ -51,6 +56,8 @@ export const STYLE_OVER = 4;
 /** Kills it takes before a style shows, and the share of all kills it must be. */
 export const STYLE_KILLS = 4;
 export const STYLE_SHARE = 0.6;
+/** Hinds lost to Starstreaks over the last STYLE_OVER flights before every crew flies low. */
+export const STREAK_KILLS = 2;
 /** Crossings within this of each other are the same way in, metres; this many of the last AMBUSH_OVER make a habit. */
 export const SAME_WAY = 1500;
 export const SAME_TIMES = 3;
@@ -93,6 +100,7 @@ export function lessons(h: Habits | undefined): Lessons {
   return {
     ridges: far >= STYLE_KILLS && far >= STYLE_SHARE * all,
     guns: close >= STYLE_KILLS && close >= STYLE_SHARE * all,
+    streak: recent.reduce((a, f) => a + (f.streak ?? 0), 0) >= STREAK_KILLS,
     ambush: sameWayIn(h?.flights ?? []),
     attention: h?.attention ?? 0,
   };
@@ -109,6 +117,7 @@ export function intelHints(l: Lessons): string[] {
   if (l.ridges) out.push('Enemy has moved {red:air defence onto the ridges} and brought up {red:another Hind}.');
   if (l.guns) out.push('Enemy has brought in {red:more AA guns} against close attacks.');
   if (l.ambush) out.push('Enemy has been {red:watching your way in}.');
+  if (l.streak) out.push('Hinds {red:fly low}: they have learned to fear the Starstreak.');
   if (l.attention > 0) out.push(`Enemy is sending {red:more air defence} against this sector.`);
   else if (l.attention < 0) out.push('Enemy has {blue:pulled air defence back} from this sector.');
   return out;
@@ -116,7 +125,7 @@ export function intelHints(l: Lessons): string[] {
 
 /** What a flight showed, from its units (combat.ts marks your kills' weapon and range) and track. */
 export function flightStyle(
-  units: { enemy: boolean; alive: boolean; killer?: string; downBy?: string; downFrom?: number }[],
+  units: { kind?: string; enemy: boolean; alive: boolean; killer?: string; downBy?: string; downFrom?: number }[],
   track: { x: number; z: number }[],
   enemyAt: (x: number, z: number) => boolean,
   won: boolean,
@@ -129,5 +138,6 @@ export function flightStyle(
     all: mine.length,
     cross: into ? [into.x, into.z] : null,
     won,
+    streak: mine.filter((u) => u.kind === 'hind' && u.downBy === 'starstreak').length,
   };
 }
