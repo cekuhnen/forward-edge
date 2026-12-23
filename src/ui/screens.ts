@@ -108,7 +108,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['4 5 6 7', 'AIM9/FFR/HF/GUN. AGAIN: STK/FLE', ['Digit4', 'Digit5', 'Digit6', 'Digit7']],
     ['SPACE', 'LOCK/FIRE. CLICK BOX/BLIP: LOCK', ['Space']],
     ['TAB', 'NEXT BY THREAT, SHIFT+TAB BACK', ['Tab']],
-    ['B   /', 'NEAREST / AHEAD, AGAIN: NEXT', ['KeyB', 'Slash']],
+    ['B   /', 'ENEMY AHEAD / ANY, AGAIN: NEXT', ['KeyB', 'Slash']],
     [',', 'TARGETS LEFT TO RIGHT', ['Comma']],
     ['L R BRKT', 'NEXT ENEMY / NEXT FRIENDLY', ['BracketLeft', 'BracketRight']],
     ['T', 'STORE TARGET, SHIFT+T CLEAR', ['KeyT']],
@@ -122,7 +122,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
   { title: 'CONTROLLER', keys: [
     ['R STICK', 'CYCLIC: PITCH AND ROLL'],
     ['L STICK', 'COLLECTIVE, TAIL ROTOR'],
-    ['RT   LT', 'LOCK/FIRE  NEXT, HOLD: NEAREST'],
+    ['RT   LT', 'LOCK/FIRE  NEXT, HOLD: ENEMY'],
     ['RB   LB', 'WEAPON  STORE, HOLD: CALL FIRE'],
     ['A    B', 'CHAFF / FLARE, HOLD: JAMMER'],
     ['X    Y', 'HOVER / HEIGHT HOLD, GND: START'],

@@ -345,25 +345,45 @@ describe('TADS', () => {
     expect(c.lock).toBe(0); // the far SAM last
   });
 
-  it('B locks the nearest, steps outward when pressed again soon, and starts over later', () => {
+  it('B locks the enemy nearest the crosshair, steps outward when pressed again soon, and starts over later', () => {
     const world = flatWorld();
-    const { c, h } = setup(world, [['tank', 0, -2000], ['truck', 100, -800], ['sa9', -200, -1200]]);
+    // the tank is the farthest but dead ahead
+    const { c, h } = setup(world, [['tank', 0, -2000], ['truck', 250, -800], ['sa9', -200, -1200]]);
     h.pitch = -1 * (Math.PI / 180);
-    const near = () => stepCombat(c, h, world, { ...idle(), nearestTarget: true }, DT);
-    near();
-    expect(c.lock).toBe(1);
-    near();
-    expect(c.lock).toBe(2);
-    near();
-    expect(c.lock).toBe(0);
-    near();
-    expect(c.lock).toBe(1); // round to the nearest
-    // a Tab lock, and a while later B: the nearest again
-    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
-    expect(c.lock).toBe(0); // after the truck in Tab order: the tank
+    const near = () => {
+      stepCombat(c, h, world, { ...idle(), nearestTarget: true }, DT);
+      return c.lock;
+    };
+    expect([near(), near(), near(), near()]).toEqual([0, 2, 1, 0]);
+    c.lock = 1;
     c.nearAt = c.time - 5;
-    near();
-    expect(c.lock).toBe(1);
+    expect(near()).toBe(0);
+  });
+
+  it('B and Space never take our own troops, even in realistic flight; Tab and a click still can', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['m1', 0, -1000], ['tank', 120, -1000]]);
+    c.units[0].enemy = false;
+    c.units[0].troop = { role: 'hold', zone: 0, value: 0 };
+    h.pitch = -1 * (Math.PI / 180);
+    const go = (k: Partial<CombatInput>) => {
+      stepCombat(c, h, world, { ...idle(), realistic: true, ...k }, DT);
+      return c.lock;
+    };
+    go({});
+    expect(c.candidate).toBe(1); // not the M1 on the nose
+    expect(go({ firePressed: true })).toBe(1);
+    c.lock = null;
+    expect([go({ nearestTarget: true }), go({ nearestTarget: true })]).toEqual([1, 1]);
+    c.lock = null;
+    expect([go({ nextTarget: true }), go({ nextTarget: true })].sort()).toEqual([0, 1]);
+    c.lock = null;
+    expect(go({ lockUnit: 0 })).toBe(0);
+    // with only our own in view, B leaves the lock alone and says so
+    c.units[1].alive = false;
+    c.lock = null;
+    expect(go({ nearestTarget: true })).toBeNull();
+    expect(c.note).toBe('NO ENEMY IN VIEW');
   });
 
   it('/ locks what is nearest the crosshair, ours too, and steps out from it when pressed again soon', () => {

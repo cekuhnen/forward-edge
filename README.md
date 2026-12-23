@@ -44,7 +44,7 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | 3 | Rotor engage / disengage |
 | Space | Lock target / fire |
 | Tab | Next target (Shift + Tab: previous) |
-| B | Nearest target; again soon after: the next one out |
+| B | Enemy nearest the crosshair, never ours; again soon after: the next one out |
 | / | Target nearest the crosshair, ours too; again soon after: the next one out |
 | , | Targets in view from left to right |
 | [ / ] | Next enemy (never our own) / next friendly |
@@ -78,7 +78,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Right stick | Cyclic: pitch and roll |
 | Left stick | Up / down: collective. Left / right: tail rotor |
 | RT / LT | Lock target and fire / next target |
-| Hold LT, let go | Nearest target |
+| Hold LT, let go | Enemy nearest the crosshair |
 | Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Theater map: a closer look at a brigade |
 | Hold LT + D-pad left / right on the radar page | Brackets step from contact to contact, left to right, starting on the lock or the one nearest the nose. Let go of LT to pick it: locked, or stored if it is beyond the target camera's reach |
 | RB / LB | Next weapon / store the locked target (on the radar page with nothing locked: store all its contacts) |
@@ -115,7 +115,7 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
 | IR JAM, RDR JAM | Below CHAFF, in the same column: the IR and radar jammers, lit while on; tap again to turn off |
 | RADAR | Beside CHAFF, on the modern Apache in Realistic flight: one sweep of the mast radar, 90° wide and 8 km out (an engine must be running). The centre screen shows what it found. Tap a contact to lock it, or to store it if it is beyond the target camera's reach. STORE with nothing locked stores them all. The sweep tells enemy radar where you are |
-| WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the nearest |
+| WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the enemy nearest the crosshair |
 | AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours. On the map they jump the INS cross |
 | PAUSE, MAP, X2, LOOK L, FWD, LOOK R | Along the top. X2 is fast time, lit while it runs (also on the map) |
 

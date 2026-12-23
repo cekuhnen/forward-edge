@@ -195,7 +195,7 @@ export interface CombatInput {
   nextTarget: boolean;
   /** Shift+Tab: the previous target. */
   prevTarget?: boolean;
-  /** B: the nearest target in view; pressed again soon after, the next one farther out. */
+  /** B: the enemy nearest the crosshair, never one of our own; pressed again soon after, the next one out from it. */
   nearestTarget?: boolean;
   /** /: the unit nearest the crosshair, friend or foe; pressed again soon after, the next one out from it. */
   aheadTarget?: boolean;
@@ -1106,7 +1106,7 @@ export function tabOrder(c: Combat, h: Heli, ids: number[]): number[] {
   return [...ids].sort((a, b) => key(a) - key(b) || range.get(a)! - range.get(b)!);
 }
 
-/** Target ids nearest first, for B. */
+/** Target ids nearest first, for ]. */
 export function nearOrder(c: Combat, h: Heli, ids: number[]): number[] {
   return [...ids].sort((a, b) => rangeTo(h, c.units[a]) - rangeTo(h, c.units[b]));
 }
@@ -1197,8 +1197,8 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   if (c.lock === null && optics < 2) {
     let best = PROMPT_ANGLE;
     for (const u of c.units) {
-      // our own troops too: the TADS shows what they are (and in easy flight, that they are ours)
-      if (!u.alive || !(u.enemy || u.troop) || !c.los[u.id] || !isSpotted(c, u.id)) continue;
+      // the enemy only: Space must not lock our own troops in a fight (Tab or a click still can)
+      if (!u.alive || !u.enemy || !c.los[u.id] || !isSpotted(c, u.id)) continue;
       const d = sub(unitCentre(u), eye);
       if (len(d) > TADS_RANGE) continue;
       const a = viewAngles(ax, d);
@@ -1242,13 +1242,13 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       softNote(c);
     }
   } else if (cycle) {
-    const all = visibleTargets(c, h, input.look, !!input.realistic);
-    if (all.length === 0) note(c, 'NO TARGETS IN VIEW');
+    // Tab goes through all in view (realistic: ours too, you tell them apart); B takes only the enemy
+    const all = visibleTargets(c, h, input.look, !!input.realistic && !input.nearestTarget);
+    if (all.length === 0) note(c, input.nearestTarget ? 'NO ENEMY IN VIEW' : 'NO TARGETS IN VIEW');
     else if (input.nearestTarget) {
-      // the nearest; pressed again soon after, the next one out (and round to the nearest)
-      const order = nearOrder(c, h, all);
-      const again = c.lock !== null && order.includes(c.lock) && c.nearAt !== undefined && c.time - c.nearAt < NEAR_AGAIN;
-      c.lock = again ? order[(order.indexOf(c.lock!) + 1) % order.length] : order[0];
+      // the one nearest the crosshair; pressed again soon after, the next one out (and round again)
+      const again = c.nearAt !== undefined && c.time - c.nearAt < NEAR_AGAIN;
+      c.lock = again ? stepOn(all, c.lock) : all[0];
       c.nearAt = c.time;
     } else {
       const order = tabOrder(c, h, all);
