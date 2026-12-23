@@ -70,7 +70,8 @@ import { smokeBlocks } from './smoke';
 import type { LaunchKey } from './loadout';
 import { onSpan, PONTOON, setBridges, spanHits, spanInSight, spanMiddle, wearSpans, type SpanDrop } from './bridges';
 import { createSpotting, isSpotted, spot, stepSpotting, type Spotting } from './spotting';
-import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar } from './radar';
+import { createRadar, startSweep, stepRadar, storeContact, storeContacts, type Radar, type ScanSource } from './radar';
+import { createThermal, startScan, stepThermal, type Thermal } from './thermal';
 import { columnUnits, createTroops, placeTroops, startGround, stepTroops, type GroundPlan, type Troops } from './troops';
 
 /** `starstreak`: the laser beam-riding missile (PLAN.md section 26), on 4 again after the AIM-9. */
@@ -235,6 +236,10 @@ export interface CombatInput {
   sendScout?: boolean;
   /** Shift+R: sweep the mast radar once (radar.ts; the game only asks in Realistic flight, modern Apache). */
   radarSweep?: boolean;
+  /** Start the gunner's thermal scan, or stop it (thermal.ts). */
+  thermalScan?: boolean;
+  /** Whose contacts storeRadar and radarPick mean: the page that is up. Left out: the radar's. */
+  scanPage?: ScanSource;
   /** T on the radar page with nothing locked: store the most dangerous radar contacts. */
   storeRadar?: boolean;
   /** A contact clicked or tapped on the radar page: locked if TADS can take it, else stored. */
@@ -386,6 +391,8 @@ export interface Combat {
   spot: Spotting;
   /** The mast radar's sweep and what it found (radar.ts, PLAN.md 22.4). */
   radar: Radar;
+  /** The gunner's thermal scan and what it found (thermal.ts). */
+  thermal: Thermal;
   /** TADS tracking the lock: where it was last step and how fast it moves, for the gun's lead. */
   lockTrack: LockTrack | null;
 }
@@ -940,6 +947,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     troops: createTroops(seed),
     spot: createSpotting(),
     radar: createRadar(),
+    thermal: createThermal(),
     lockTrack: null,
   };
   if (ground) startGround(c, ground);
@@ -1178,10 +1186,16 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
 
   if (input.radarSweep && !startSweep(c, h)) note(c, 'RADAR SWEEPING');
   // the sweep's end: what it found, by the count on the page
-  if (stepRadar(c, world)) {
+  if (stepRadar(c, h, world)) {
     const n = c.radar.contacts.size;
     note(c, n ? `RADAR: ${n} CONTACT${n === 1 ? '' : 'S'}` : 'RADAR: NO CONTACTS');
   }
+  if (input.thermalScan) {
+    const said = startScan(c, h);
+    if (said) note(c, said);
+  }
+  const scanned = stepThermal(c, h, world);
+  if (scanned) note(c, scanned);
   stepSpotting(c, h, input.look, !!input.realistic, dt);
   trackLock(c, dt);
 
@@ -1284,15 +1298,15 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   }
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
-  if (input.storeRadar) note(c, storeContacts(c, h));
+  if (input.storeRadar) note(c, storeContacts(c, h, input.scanPage));
   if (input.radarPick != null) {
     const id = input.radarPick;
-    if (!c.radar.contacts.has(id) || !c.units[id]?.alive) note(c, 'CONTACT LOST');
+    if (!c[input.scanPage ?? 'radar'].contacts.has(id) || !c.units[id]?.alive) note(c, 'CONTACT LOST');
     else if (optics !== 2 && canLock(c, h, world, id)) {
       c.lock = id;
       spot(c, id);
       softNote(c);
-    } else note(c, storeContact(c, id));
+    } else note(c, storeContact(c, id, input.scanPage));
   }
   if (input.callTeam) callTeam(c, world);
   if (input.callFire) callForFire(c, h, world, input.callFire, input.mapIns ?? null, !!input.realistic);

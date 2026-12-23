@@ -14,7 +14,7 @@ import { paintKiowaArt } from './cockpitKiowaArt';
 import { paintKiowaSideArt } from './cockpitKiowaSideArt';
 import { frameOf } from '../sim/airframe';
 import { paintSideArt, SIDE_CLOCK } from './cockpitSideArt';
-import { drawCockpitHud, drawTargeting, LOCK_SHADES, weaponCount } from './hud';
+import { MAST_WORDS, drawCockpitHud, drawTargeting, LOCK_SHADES, weaponCount } from './hud';
 import { drawWeaponsPage, type WeaponsPageState } from './weaponsPage';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLASSIC_PICKS, SHIELD_PICKS, SIDE_PICKS, cockpitStyle, setCockpitStyle, type CockpitStyle, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial, type PickButton } from './cockpitLayout';
 import { wrapText } from './font';
@@ -22,7 +22,7 @@ import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
 import { drawCross, drawHeliSprite, drawMapShots, drawTerrainMap, drawTroops, toScreen, type MapShot, type MapTroop } from './mapdraw';
 import type { MapWing } from './sectormap';
 import { radarFrame, radarScreenPos } from './radarPick';
-import { CONTACT_LIFE, HALF as RADAR_HALF, RANGE as RADAR_RANGE, type ContactKind } from '../sim/radar';
+import { CONTACT_LIFE, HALF as RADAR_HALF, type ContactKind, type MastView } from '../sim/radar';
 
 /** Easy flight: one of our own troops on the TADS. */
 const FRIENDLY_BLUE = '#6cb8ff';
@@ -95,7 +95,9 @@ export interface CockpitState {
   heli: Heli;
   env: Env;
   world: World;
-  crtMode: 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'wpn';
+  crtMode: 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'thermal' | 'wpn';
+  /** Low and slow: what the radar dome sees of the ground at the INS cross (radar.ts mastView); null or left out: not shown. */
+  mastView?: MastView | null;
   /** The weapons page's picture (modern and Kiowa panels). */
   weapons?: WeaponsPageState;
   /** What the radar page shows, while it is up. */
@@ -164,6 +166,8 @@ export interface RadarPicture {
   /** The beam off the nose while a sweep is under way, radians (right positive); null between sweeps. */
   beam: number | null;
   contacts: RadarBlip[];
+  /** How far this sensor reaches, metres (the thermal sight less than the radar). */
+  range: number;
   /** Says how to sweep, while there is nothing on the page. */
   hint: string;
   /** Says how to store the contacts, while there are some and nothing is locked. */
@@ -516,7 +520,7 @@ function drawRadioLine(g: Gfx, s: CockpitState) {
 function drawMfd(g: Gfx, s: CockpitState) {
   const blink = Math.floor(s.clock * 2.5) % 2 === 0;
   const tx = MFD_TITLE.x + MFD_TITLE.w / 2;
-  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : s.crtMode === 'radar' ? 'RADAR' : s.crtMode === 'wpn' ? 'WEAPONS' : 'MESSAGE';
+  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : s.crtMode === 'radar' ? 'RADAR' : s.crtMode === 'thermal' ? 'THERMAL' : s.crtMode === 'wpn' ? 'WEAPONS' : 'MESSAGE';
   if (s.unread && s.crtMode !== 'msg') {
     // the prompt line lights up, as in the original
     const t = MFD_TITLE;
@@ -533,7 +537,7 @@ function drawMfd(g: Gfx, s: CockpitState) {
   const r = MFD_SCREEN;
   if (s.crtMode === 'tads') drawTadsPage(g, s);
   else if (s.crtMode === 'down') drawBelowPage(g);
-  else if (s.crtMode === 'radar') drawRadarPage(g, s);
+  else if (s.crtMode === 'radar' || s.crtMode === 'thermal') drawRadarPage(g, s);
   else if (s.crtMode === 'wpn' && s.weapons) drawWeaponsPage(g, s.weapons);
   else if (s.crtMode === 'map') {
     const h = s.heli;
@@ -575,7 +579,7 @@ const RADAR_BLIP = '#ffb040';
 const RADAR_SLOT = '#ffd060';
 
 /**
- * Radar page: a 90 degree wedge ahead out to 8 km, apex at the foot of the screen, nose up.
+ * Radar and thermal pages: a 90 degree wedge ahead out to the sensor's range (at the radar's scale), apex at the foot of the screen, nose up.
  * Range arcs every 2 km; the beam while it sweeps; each contact a symbol by kind (tracked: a
  * filled square, wheeled: an open one, air defence: a triangle, helicopter: a bow tie), fading
  * as it ages, with its store number beside it and brackets on the lock.
@@ -597,12 +601,12 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
     return pts;
   };
   g.clip(r.x, r.y, r.w, r.h, () => {
-    for (const km of [2, 4, 6]) g.polyline(arc(km * 1000), RADAR_GRID, 0.5);
-    const edge = arc(RADAR_RANGE);
+    for (const km of [2, 4, 6]) if (km * 1000 < p.range) g.polyline(arc(km * 1000), RADAR_GRID, 0.5);
+    const edge = arc(p.range);
     g.polyline([[ax, ay], edge[0], ...edge, [ax, ay]], RADAR_EDGE, 0.6);
     if (p.beam !== null) {
-      const [bx, by] = at(Math.cos(p.beam) * RADAR_RANGE, Math.sin(p.beam) * RADAR_RANGE);
-      const [tx, ty] = at(Math.cos(p.beam - 0.08) * RADAR_RANGE, Math.sin(p.beam - 0.08) * RADAR_RANGE);
+      const [bx, by] = at(Math.cos(p.beam) * p.range, Math.sin(p.beam) * p.range);
+      const [tx, ty] = at(Math.cos(p.beam - 0.08) * p.range, Math.sin(p.beam - 0.08) * p.range);
       g.line(ax, ay, tx, ty, RADAR_EDGE, 0.6);
       g.line(ax, ay, bx, by, RADAR_BEAM, 0.8);
     }
@@ -630,8 +634,10 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
       }
     }
   });
-  g.text('8KM', r.x + 2, r.y + 2, RADAR_EDGE, 'small');
-  if (p.beam !== null) g.text('SWEEP', r.x + r.w - 2, r.y + 2, RADAR_BEAM, 'small', 'right');
+  g.text(`${p.range / 1000}KM`, r.x + 2, r.y + 2, RADAR_EDGE, 'small');
+  // the dome over the crest or not, for flying without the window's HUD
+  if (s.crtMode === 'radar' && s.mastView) g.text(MAST_WORDS[s.mastView], r.x + 2, r.y + 9, s.mastView === 'peek' ? RADAR_BEAM : RADAR_BLIP, 'small');
+  if (p.beam !== null) g.text(s.crtMode === 'thermal' ? 'SCAN' : 'SWEEP', r.x + r.w - 2, r.y + 2, RADAR_BEAM, 'small', 'right');
   else if (p.contacts.length) g.text(`${p.contacts.length} TGT`, r.x + r.w - 2, r.y + 2, RADAR_BLIP, 'small', 'right');
   // the hints keep to the foot's corners, outside the wedge's narrow end
   const corner = (text: string, right: boolean) => {
@@ -646,6 +652,9 @@ function drawRadarPage(g: Gfx, s: CockpitState) {
 /** A radar contact's symbol, centred on (x, y), about 3 pixels across. */
 function radarSymbol(g: Gfx, x: number, y: number, kind: ContactKind, col: string) {
   switch (kind) {
+    case 'men':
+      g.rect(x, y - 1, 1, 3, col);
+      break;
     case 'tracked':
       g.rect(x - 1, y - 1, 3, 3, col);
       break;

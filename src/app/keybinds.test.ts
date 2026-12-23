@@ -18,10 +18,10 @@ describe('key bindings', () => {
   });
 
   it('move an action to a free key, and its old key does nothing', () => {
-    const b = bind({}, 'KeyW', 'Quote')!;
-    expect(keyFor(b, 'KeyW')).toBe('Quote');
-    expect(actionFor(b, 'Quote')).toBe('KeyW');
-    // W now stands for ', which is no flight action
+    const b = bind({}, 'KeyW', 'Backslash')!;
+    expect(keyFor(b, 'KeyW')).toBe('Backslash');
+    expect(actionFor(b, 'Backslash')).toBe('KeyW');
+    // W now stands for \, which is no flight action
     expect(ACTIONS.some((a) => a.code === actionFor(b, 'KeyW'))).toBe(false);
     oneToOne(b);
   });

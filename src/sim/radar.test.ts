@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, MAX_STORED, stepCombat, type Combat, type CombatInput } from './combat';
+import { createCombat, eyePos, lineOfSight, MAX_STORED, unitCentre, stepCombat, type Combat, type CombatInput } from './combat';
 import { createThreatStates, stepEnemies } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { generateWorld, type World } from './terrain';
+import { generateWorld, solidHeight, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
 import { isSpotted } from './spotting';
-import { CONTACT_LIFE, HEARD, heardBeam, startSweep, stepRadar, storeContact, storeContacts, SWEEP_TIME } from './radar';
+import { CONTACT_LIFE, HEARD, heardBeam, MAST_UP, mastPos, mastView, startSweep, stepRadar, storeContact, storeContacts, SWEEP_TIME } from './radar';
 
 const DT = 1 / 60;
 
@@ -29,7 +29,7 @@ function sweep(c: Combat, h: Heli, world: World, move?: () => void) {
   for (let t = 0; t < SWEEP_TIME + 0.2; t += DT) {
     c.time += DT;
     move?.();
-    stepRadar(c, world);
+    stepRadar(c, h, world);
   }
   expect(c.radar.sweepAt).toBeNull();
 }
@@ -54,7 +54,8 @@ describe('the radar sweep', () => {
 
   it('covers 90 degrees ahead out to 8 km, and needs a line of sight', () => {
     const { c, h, world } = setup([['tank', 0, 2000], ['tank', -2500, -1000], ['tank', 0, -8500], ['tank', 1000, -3000], ['tank', -1000, -3000]]);
-    c.los[4] = false;
+    // smoke over the last one
+    world.smoke = [{ x: -985, y: 0, z: -2955, age: 8 }];
     c.rand = () => 0;
     sweep(c, h, world);
     expect([...c.radar.contacts.keys()]).toEqual([3]);
@@ -100,10 +101,10 @@ describe('the radar sweep', () => {
     expect(c.radar.contacts.size).toBe(2);
     c.units[1].alive = false;
     c.time += 1;
-    stepRadar(c, world);
+    stepRadar(c, h, world);
     expect([...c.radar.contacts.keys()]).toEqual([0]);
     c.time += CONTACT_LIFE;
-    stepRadar(c, world);
+    stepRadar(c, h, world);
     expect(c.radar.contacts.size).toBe(0);
   });
 
@@ -116,7 +117,7 @@ describe('the radar sweep', () => {
     expect(c.alerted[1] ?? -99).toBeLessThan(c.time);
     expect(c.alerted[2] ?? -99).toBeLessThan(c.time);
     c.time += HEARD;
-    stepRadar(c, world);
+    stepRadar(c, h, world);
     expect(heardBeam(c)).toEqual([]);
   });
 
@@ -137,6 +138,46 @@ describe('the radar sweep', () => {
       stepCombat(c, h, world, input, DT);
     }
     expect(c.note).toBe('RADAR: 1 CONTACT');
+  });
+});
+
+describe('the dome on the mast', () => {
+  /** Hovering behind a rise in the real terrain with the dome over it and the eye not. */
+  function behindCrest(kind: UnitKind) {
+    const world = generateWorld(1986, 'rugged');
+    for (let i = 0; i < 4000; i++) {
+      const x = Math.sin(i * 12.9) * 9000, z = Math.sin(i * 78.2) * 9000, heading = i;
+      const h = createFlyingHeli(x, z, heading, 0);
+      h.y = solidHeight(world, x, z) + 5;
+      h.agl = 5;
+      const tx = x + Math.sin(heading) * 3000, tz = z - Math.cos(heading) * 3000;
+      const u: Unit = { id: 0, kind, x: tx, y: terrainHeight(world, tx, tz), z: tz, heading: 0, hp: 100, alive: true, enemy: true, group: 0 };
+      if (!lineOfSight(world, mastPos(h), unitCentre(u)) || lineOfSight(world, eyePos(h), unitCentre(u)) || mastView(world, h, tx, tz) !== 'peek') continue;
+      const c = createCombat(world, 7);
+      c.units = [u];
+      c.los = [false];
+      c.threats = createThreatStates(c.units);
+      c.rand = () => 0;
+      return { c, h, world, u };
+    }
+    throw new Error('no such place');
+  }
+
+  it('finds a gun over the crest that cannot see the body, though it hears the beam', () => {
+    const { c, h, world } = behindCrest('zsu');
+    sweep(c, h, world);
+    expect(c.radar.contacts.has(0)).toBe(true);
+    expect(heardBeam(c)).toEqual([0]);
+    stepEnemies(c, h, world, DT, true);
+    expect(c.threats[0].seen).toBe(false);
+  });
+
+  it('says peek there, blocked lower down, open higher up, and nothing behind you', () => {
+    const { h, world, u } = behindCrest('tank');
+    expect(mastView(world, h, u.x, u.z)).toBe('peek');
+    expect(mastView(world, { ...h, y: h.y + 60 }, u.x, u.z)).toBe('open');
+    expect(mastView(world, { ...h, y: h.y - 5 - MAST_UP }, u.x, u.z)).toBe('blocked');
+    expect(mastView(world, { ...h, heading: h.heading + Math.PI }, u.x, u.z)).toBe(null);
   });
 });
 

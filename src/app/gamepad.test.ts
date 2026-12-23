@@ -126,6 +126,16 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual(['PadRadar']);
   });
 
+  it('in flight a held RB starts the thermal scan; a tap is still the next weapon', () => {
+    const i = input();
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.RB])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['Quote']);
+    i.poll('flight', 1 / 60, [pad([BTN.RB])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['PadWeapon']);
+  });
+
   it('in menus moves a pointer and A clicks where it is', () => {
     const i = input();
     i.poll('menu', 1 / 60, [pad([BTN.A])]);

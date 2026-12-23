@@ -55,7 +55,7 @@ const FLIGHT_KEYS: Partial<Record<number, string>> = {
     [BTN.X]: 'KeyZ', // hover hold
     [BTN.Y]: 'PadY',
     [BTN.LB]: 'KeyT', // store target
-    [BTN.RB]: 'PadWeapon',
+    [BTN.RB]: 'PadWeapon', // next weapon (hold: thermal scan, PAD_LONG)
     [BTN.LT]: 'Tab', // next target (held and let go: the nearest, PAD_LONG; held with the D-pad: PAD_CHORDS)
     [BTN.RT]: 'Space', // lock / fire
     [BTN.BACK]: 'KeyM', // sector map
@@ -130,8 +130,9 @@ export const PAD_LONG: Partial<Record<PadMode, Partial<Record<number, string>>>>
   // hold LT: the nearest target (as B; in flight when let go, see PAD_CHORDS); hold LB: a fire mission from our guns (as K), hold R3: a barrage (Shift+K);
   // hold L3: a Copperhead on the laser spot (as Semicolon; a tap is the spotter laser);
   // hold DOWN: night vision on or off (as Y; not with the wingman's menu up, where DOWN is an order);
+  // hold RB: the thermal scan (as Quote; in flight only);
   // hold UP: a radar sweep (as Shift+R; in flight only: on the map UP is the orders, in the wingman's menu an order)
-  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.L3]: 'Semicolon', [BTN.DOWN]: 'KeyY', [BTN.UP]: 'PadRadar' },
+  flight: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.L3]: 'Semicolon', [BTN.DOWN]: 'KeyY', [BTN.UP]: 'PadRadar', [BTN.RB]: 'Quote' },
   map: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.L3]: 'Semicolon', [BTN.DOWN]: 'KeyY' },
   wingMenu: { [BTN.BACK]: 'Period', [BTN.START]: 'Equal', [BTN.A]: 'Digit8', [BTN.B]: 'Digit0', [BTN.LT]: 'KeyB', [BTN.LB]: 'KeyK', [BTN.R3]: 'PadBarrage', [BTN.L3]: 'Semicolon' },
 };

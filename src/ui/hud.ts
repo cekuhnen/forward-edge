@@ -11,6 +11,7 @@ import { airspeedKt, torque, vsiFpm } from '../sim/flight';
 import { FT, KT, wrapPi } from '../sim/math';
 import { gridRef } from '../sim/terrain';
 import type { HellfireKind, Stores, Warhead, Weapon } from '../sim/combat';
+import type { MastView } from '../sim/radar';
 import type { CockpitState, TargetMark } from './cockpit';
 import { wrapText, type FontName } from './font';
 import { Gfx, W, H } from './gfx';
@@ -34,6 +35,9 @@ const CLASSIC_WHITE = '#ffffff';
 export const LOCK_SHADES = ['#2c6a3a', '#3a9c52', '#48d064', '#90ffa0'];
 const CLASSIC_SHADES = ['#505050', '#8c8c8c', '#c8c8c8', '#ffffff'];
 const CLASSIC_RED = '#e0482a';
+
+/** Behind a crest: the dome does not see the INS cross's ground, only the dome does, or the body too. */
+export const MAST_WORDS: Record<MastView, string> = { blocked: 'BLKD', peek: 'PEEK', open: 'OPEN' };
 
 /** What is left of a weapon; rockets by the warhead up (high explosive, or flechette). */
 export function weaponCount(st: Stores, w: Weapon, warhead: Warhead = 'he', hf: HellfireKind = 'laser'): number {
@@ -191,6 +195,8 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   hudText(g, 'FPM', ax + 35, f.cy + 24, HUD, 'small', 'right');
   // radar altitude: height above the ground or treetops below
   hudText(g, `R ${Math.round(h.agl / FT)}`, ax + 35, f.cy + 33, h.agl < 6 && !h.onGround ? WARN : HUD, 'small', 'right');
+  // hovering behind cover: PEEK, only the radar dome sees over the crest to the INS cross: sweep now
+  if (s.mastView) hudText(g, `RDR ${MAST_WORDS[s.mastView]}`, ax + 35, f.cy + 39, s.mastView === 'peek' ? LOCK : WARN, 'small', 'right');
   // hidden from every enemy nearby
   // a Hokum's laser on you (PLAN.md section 33), flashing in MASKED's place: lased, you are not masked
   if (s.warnings.laser) {

@@ -51,6 +51,7 @@ export const ACTIONS: Action[] = [
   { code: 'BracketLeft', label: 'NEXT ENEMY', group: 'TARGETS' },
   { code: 'BracketRight', label: 'NEXT FRIENDLY', group: 'TARGETS' },
   { code: 'KeyT', label: 'STORE TARGET', group: 'TARGETS' },
+  { code: 'Quote', label: 'THERMAL SCAN', group: 'TARGETS' },
   { code: 'Digit4', label: 'AIM-9 SIDEWINDER', group: 'COMBAT' },
   { code: 'Digit5', label: 'ROCKETS', group: 'COMBAT' },
   { code: 'Digit6', label: 'HELLFIRE', group: 'COMBAT' },

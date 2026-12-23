@@ -58,7 +58,8 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | F / C | Flare / chaff |
 | Shift + F / Shift + C (or 0 / 8) | IR jammer / radar jammer, on until pressed again (the R and I lamps show a green square while one runs). Enemy radar hears the radar jammer and finds you if it stays on too long; by night the IR jammer shows in their night sights |
 | Q / R / E | Look left / ahead / right |
-| Shift + R | Radar sweep (modern Apache, Realistic flight, an engine running): once across 90° ahead, out to 8 km. It finds vehicles and helicopters, not infantry or bunkers, and tells enemy radar where you are. Its centre screen page shows what it found: click a contact to lock it (or store it, beyond the target camera's reach), or T with nothing locked to store them all |
+| Shift + R | Radar sweep (modern Apache, Realistic flight, an engine running): once across 90° ahead, out to 8 km. It finds vehicles and helicopters, not infantry or bunkers, and tells enemy radar where you are. Its centre screen page shows what it found: click a contact to lock it (or store it, beyond the target camera's reach), or T with nothing locked to store them all. The radar sits on the mast, 2.5 m above your eyes: with only the mast over a crest it sees and you stay hidden. Put the INS cross on the place you want to look at and climb slowly behind the crest: the HUD says RDR BLKD, then RDR PEEK (sweep now), then RDR OPEN (you show too) |
+| ' (the key right of ;) | Thermal scan: the gunner looks once across 90° ahead in 8 seconds, out to 6 km, and nobody hears it. It finds warm vehicles, helicopters and, within 2.5 km, soldiers; not bunkers. It needs your own line of sight, so you are in the open while it runs, and it lets go of the lock. Press again to stop. Contacts show on the THERMAL page and pick and store as the radar's do, but a Longbow still needs a radar contact |
 | N / Shift + N | Centre screen page forward / back: target camera, map, camera below, messages (or click the screen) |
 | 9 | Centre screen: swap between target camera and map |
 | = | Fast time (x2) in flight and on the map; drops back for a missile, a hit or a landing |
@@ -81,7 +82,7 @@ Any controller with the standard layout works (Xbox, PlayStation and most others
 | Hold LT, let go | Enemy nearest the crosshair |
 | Hold LT + D-pad | Up: target ahead. Down: left to right. Left: next enemy. Right: next friendly. On the map: jump the INS cross. Theater map: a closer look at a brigade |
 | Hold LT + D-pad left / right on the radar page | Brackets step from contact to contact, left to right, starting on the lock or the one nearest the nose. Let go of LT to pick it: locked, or stored if it is beyond the target camera's reach |
-| RB / LB | Next weapon / store the locked target (on the radar page with nothing locked: store all its contacts) |
+| RB / LB | Next weapon (hold: thermal scan) / store the locked target (on the radar page with nothing locked: store all its contacts) |
 | A / B | Chaff / flare |
 | X | Hover hold |
 | Y | Height hold. On the ground: start engines, then engage rotor, then shut down |
@@ -114,6 +115,7 @@ Open the game in Safari, tap Share, then **Add to Home Screen**. From the home s
 | START / ROTOR / STOP / HEIGHT | Start-up steps on the ground, height hold in the air |
 | HOVER, FLARE, CHAFF, LASE, SCOUT | Left side of the canopy (LASE and SCOUT when you have spotters) |
 | IR JAM, RDR JAM | Below CHAFF, in the same column: the IR and radar jammers, lit while on; tap again to turn off |
+| SCAN | Beside FLARE: the thermal scan, silent, 90° ahead out to 6 km in 8 seconds; lit while it runs, tap again to stop |
 | RADAR | Beside CHAFF, on the modern Apache in Realistic flight: one sweep of the mast radar, 90° wide and 8 km out (an engine must be running). The centre screen shows what it found. Tap a contact to lock it, or to store it if it is beyond the target camera's reach. STORE with nothing locked stores them all. The sweep tells enemy radar where you are |
 | WEAPON, TARGET, STORE, FIRE | Right side; hold FIRE to keep firing, hold TARGET for the enemy nearest the crosshair |
 | AHEAD, L-R, ENEMY, OURS | Beside WEAPON and TARGET: the target nearest the crosshair, left to right, the next enemy, the next of ours. On the map they jump the INS cross |

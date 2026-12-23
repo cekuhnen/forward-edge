@@ -73,7 +73,8 @@ import type { OurLoss } from '../sim/front';
 import { troopChange, troopNews } from '../sim/troops';
 import { clamp, wrapPi } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type RadarPicture, type TargetMark, type Targeting } from '../ui/cockpit';
-import { beamAngle } from '../sim/radar';
+import { beamAngle, mastView, type MastView, RANGE as RADAR_RANGE, type ScanSource } from '../sim/radar';
+import { scanAngle, THERMAL_RANGE } from '../sim/thermal';
 import { onRadarScreen, PICK_REACH, radarBlipAt, stepRadarCursor, type PickedBlip } from '../ui/radarPick';
 import { drawHud, markBox } from '../ui/hud';
 import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES, pauseTaps, RADIO_PAGE } from '../ui/screens';
@@ -96,10 +97,12 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'Semicolon', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
-type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'wpn';
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'Semicolon', 'PadBarrage', 'Quote', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'thermal' | 'wpn';
 /** The centre screen's pages in N order; the radar page only where there is a radar (radarOn). */
-const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar', 'wpn'];
+const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar', 'thermal', 'wpn'];
+/** Seconds between looks at whether the radar dome sees over the crest toward the INS cross. */
+const MAST_LOOK = 0.25;
 /** Seconds within which a map pick pressed again walks on through the same order. */
 const MAP_PICK_AGAIN = 3;
 /** Seconds the wingman's order menu waits for a number. */
@@ -339,6 +342,7 @@ export class Game {
       nightVision: this.night ? this.settings.nightVision : null,
       irJam: this.combat.irJam, radarJam: this.combat.radarJam,
       radar: this.radarOn(),
+      scanning: this.combat.thermal.scanAt !== null,
       // the panel's or side console's pick buttons, so a finger on one is not taken for a thumb pad
       panel: this.mode === 'flying' ? this.panelPicks() : [],
     };
@@ -635,6 +639,22 @@ export class Game {
     return false;
   }
 
+  /** The radar or thermal page is up: contacts to pick and store. */
+  private scanPage(): ScanSource | null {
+    return this.crtMode === 'radar' || this.crtMode === 'thermal' ? this.crtMode : null;
+  }
+
+  /** Low and slow behind cover: does the radar dome see the ground at the INS cross, and the body show? Null when it is no question. */
+  private mastCue(): MastView | null {
+    const h = this.heli;
+    if (!this.radarOn() || h.onGround || h.agl > 60 || Math.hypot(h.vx, h.vz) > 25) return null;
+    if (Math.abs(h.time - this.mastAt) >= MAST_LOOK) {
+      this.mastAt = h.time;
+      this.mastSees = mastView(this.world, h, this.insX, this.insZ);
+    }
+    return this.mastSees;
+  }
+
   /** A page picked by hand: no automatic return from the target camera after this. */
   private setCrt(m: CrtMode) {
     this.crtMode = m;
@@ -666,7 +686,7 @@ export class Game {
         continue;
       }
       // the pad on the radar page: hold LT and LEFT / RIGHT walk brackets over the contacts; LT let go picks
-      if (this.mode === 'flying' && key.direct && this.input.padActive && this.crtMode === 'radar' && (code === 'BracketLeft' || code === 'BracketRight')) {
+      if (this.mode === 'flying' && key.direct && this.input.padActive && this.scanPage() && (code === 'BracketLeft' || code === 'BracketRight')) {
         this.radarCursorStep(code === 'BracketLeft' ? -1 : 1);
         continue;
       }
@@ -816,7 +836,7 @@ export class Game {
       const onMfd = this.look === 0 && !this.settings.hud && x >= MFD_TITLE.x && x <= MFD_TITLE.x + MFD_TITLE.w && y >= MFD_TITLE.y && y <= MFD_SCREEN.y + MFD_SCREEN.h;
       if (this.mode === 'flying' && onMfd) {
         // on the radar page a click on the picture picks a contact (a miss does nothing)
-        if (this.crtMode === 'radar' && onRadarScreen(x, y)) this.radarClick(x, y);
+        if (this.scanPage() && onRadarScreen(x, y)) this.radarClick(x, y);
         // on the weapons page a click on a station or a line selects that weapon
         else if (this.crtMode === 'wpn' && onRadarScreen(x, y)) this.pendingWeaponPick = weaponsPick(this.weaponsState(), x, y, this.input.touchActive ? 6 : 4) ?? this.pendingWeaponPick;
         // a click on the centre screen or its title line turns the page
@@ -1256,6 +1276,9 @@ export class Game {
   private pendingRadarPick: number | null = null;
   /** A weapon picked on the weapons page, for the next step. */
   private pendingWeaponPick: WeaponPick | null = null;
+  /** What the radar dome saw of the ground at the INS cross, and when that was looked at. */
+  private mastSees: MastView | null = null;
+  private mastAt = -99;
   private lastRadarPick: PickedBlip | null = null;
   /** The pad's brackets on the radar page while LT is held (radarPick.ts stepRadarCursor). */
   private radarCursor: number | null = null;
@@ -1481,8 +1504,10 @@ export class Game {
       radarPick: flying ? this.pendingRadarPick : null,
       pick: flying ? this.pendingWeaponPick : null,
       // T on the radar page with nothing locked stores the radar's contacts
-      storeTarget: flying && edges.includes('KeyT') && !(this.crtMode === 'radar' && this.combat.lock === null),
-      storeRadar: flying && edges.includes('KeyT') && this.crtMode === 'radar' && this.combat.lock === null,
+      storeTarget: flying && edges.includes('KeyT') && !(this.scanPage() && this.combat.lock === null),
+      storeRadar: flying && edges.includes('KeyT') && this.scanPage() !== null && this.combat.lock === null,
+      scanPage: this.scanPage() ?? undefined,
+      thermalScan: flying && edges.includes('Quote'),
       clearStored: flying && edges.includes('Shift+KeyT'),
       radarSweep: flying && edges.includes('Shift+KeyR') && this.radarKey(),
       // the team and the scout answer the radio while the map is up too
@@ -1529,11 +1554,15 @@ export class Game {
       if (this.crtMode === 'tads') this.crtBeforeTads = null;
       this.crtMode = 'radar';
     }
+    if (input.thermalScan && c.thermal.scanAt !== null && this.crtMode !== 'thermal') {
+      if (this.crtMode === 'tads') this.crtBeforeTads = null;
+      this.crtMode = 'thermal';
+    }
     if (this.crtMode === 'radar' && !this.radarOn()) this.crtMode = 'msg';
     if (this.crtMode === 'wpn' && !this.weaponsPageOn()) this.crtMode = 'msg';
     // a new lock, or a new TARGET prompt, brings up the target camera (a prompt not over the radar page:
     // the sweep finds what it finds, and the page stays up to show it)
-    const prompted = c.lock === null && c.candidate !== null && promptBefore === null && this.crtMode !== 'radar';
+    const prompted = c.lock === null && c.candidate !== null && promptBefore === null && !this.scanPage();
     if ((c.lock !== null && c.lock !== before) || prompted) {
       if (this.crtMode !== 'tads') this.crtBeforeTads = this.crtMode;
       this.crtMode = 'tads';
@@ -1765,7 +1794,8 @@ export class Game {
       env: this.env,
       world: this.world,
       crtMode: this.crtMode,
-      radar: this.crtMode === 'radar' ? this.radarPicture() : undefined,
+      radar: this.scanPage() ? this.radarPicture() : undefined,
+      mastView: this.mastCue(),
       weapons: this.crtMode === 'wpn' ? this.weaponsState() : undefined,
       message: this.message,
       unread: this.unread,
@@ -1884,7 +1914,7 @@ export class Game {
   private radarCursorPick() {
     const id = this.radarCursor;
     this.radarCursor = null;
-    if (id !== null && this.crtMode === 'radar' && this.combat.radar.contacts.has(id)) this.pendingRadarPick = id;
+    if (id !== null && this.combat[this.scanPage() ?? 'radar'].contacts.has(id)) this.pendingRadarPick = id;
   }
 
   /** The unit whose box (with a little margin) is under a click, the nearest centre if boxes overlap. */
@@ -1995,12 +2025,12 @@ export class Game {
     };
   }
 
-  /** The radar page: the beam, and each contact where the beam found it, off the nose as it points now. */
+  /** The radar page (or the thermal scan's): the beam, and each contact where the beam found it, off the nose as it points now. */
   private radarPicture(): RadarPicture {
-    const c = this.combat, h = this.heli, r = c.radar;
+    const c = this.combat, h = this.heli, thermal = this.crtMode === 'thermal', r = thermal ? c.thermal : c.radar;
     const e = eyePos(h);
     const sin = Math.sin(h.heading), cos = Math.cos(h.heading);
-    const beam = beamAngle(c);
+    const beam = thermal ? scanAngle(c) : beamAngle(c);
     const contacts = [...r.contacts.values()].map((k) => {
       const dx = k.p[0] - e[0], dz = k.p[2] - e[2];
       return { id: k.id, ahead: dx * sin - dz * cos, right: dx * cos + dz * sin, kind: k.kind, age: c.time - k.at, slot: c.stored.findIndex((s) => s.id === k.id) + 1, locked: c.lock === k.id, cursor: this.radarCursor === k.id };
@@ -2009,7 +2039,8 @@ export class Game {
     return {
       beam: beam === null ? null : wrapPi(beam + r.axis - h.heading),
       contacts,
-      hint: this.hint('SHIFT+{KeyR} SWEEPS', 'HOLD UP SWEEPS', 'RADAR SWEEPS'),
+      range: thermal ? THERMAL_RANGE : RADAR_RANGE,
+      hint: thermal ? this.hint('{Quote} SCANS', 'HOLD RB SCANS', 'SCAN LOOKS') : this.hint('SHIFT+{KeyR} SWEEPS', 'HOLD UP SWEEPS', 'RADAR SWEEPS'),
       pickHint: this.hint('CLICK PICKS', 'LT < > PICKS', 'TAP PICKS'),
       storeHint: c.lock === null && free ? this.hint('{KeyT} STORES', 'LB STORES', 'TAP STORE') : '',
     };
