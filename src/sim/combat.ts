@@ -49,7 +49,7 @@
 
 import type { Heli } from './flight';
 import { DEG, G, rng } from './math';
-import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
+import { gridRef, solidHeight, terrainHeight, type World, type XZ } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import type { Vikhr } from './hokum';
@@ -832,13 +832,17 @@ export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
  * The sector's units from the seed, any the orders add (a standoff strike's umbrella, a ground
  * mission's enemy group and our column), and with the war on, our own troops (troops.ts).
  */
-export function createCombat(world: World, seed: number, extra: ExtraUnit[] = [], ground: GroundPlan | null = null): Combat {
+/**
+ * `cover`: the mission's primary, which the battery stands within reach of if it can (troops.ts
+ * batteryPlace). Give the same everywhere a mission's combat is made (briefing and flight alike).
+ */
+export function createCombat(world: World, seed: number, extra: ExtraUnit[] = [], ground: GroundPlan | null = null, cover: XZ | null = null): Combat {
   const { units, groups } = placeUnits(world, seed);
   for (const e of extra) {
     units.push({ id: units.length, kind: e.kind, x: e.x, y: terrainHeight(world, e.x, e.z), z: e.z, heading: e.heading, hp: UNIT_TYPES[e.kind].hp, alive: true, enemy: true, group: e.group, umbrella: true });
   }
   // our troops keep clear of the sector's groups (not of the mission's own, added next)
-  const ours = world.war ? placeTroops(world, world.war, seed, groups, 0) : [];
+  const ours = world.war ? placeTroops(world, world.war, seed, groups, 0, cover) : [];
   if (ground) {
     // its group's id was the next one when the orders were written, from the same seed
     groups.push({ ...ground.group });
@@ -855,6 +859,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
   }
   for (const u of ours) units.push({ ...u, id: units.length });
   world.smoke = [];
+  world.mines = [];
   // the bridges as the war has them: one dropped in a flight not scored stands again
   setBridges(world, world.war?.bridges);
   const c: Combat = {

@@ -8,7 +8,7 @@ import { GUN_REACH } from './redleg';
 import { setRegion } from './region';
 import { generateWorld, onLowland, terrainHeight, type World, type XZ } from './terrain';
 import {
-  AMBUSH_OPEN, batteryPlace, borderZones, COLUMN_GROUP, DUEL_PACE, GROUP_CLEAR, GUNS_BACK_MAX, GUNS_BACK_MIN, HALT_FOR, hitChance, LINE_MAX,
+  AMBUSH_OPEN, batteryPlace, COVER_MARGIN, borderZones, COLUMN_GROUP, DUEL_PACE, GROUP_CLEAR, GUNS_BACK_MAX, GUNS_BACK_MIN, HALT_FOR, hitChance, LINE_MAX,
   placeTroops, planGround, positions, roadRoute, SPOT_STILL, stepTroops, troopChange, type GroundPlan,
 } from './troops';
 import { placeUnits, type Unit, type UnitGroup, type UnitKind } from './units';
@@ -123,6 +123,23 @@ describe('our positions', () => {
     }
     // a target a couple of km past the farthest position is still in reach
     expect(worst).toBeLessThan(GUN_REACH.europe - 2000);
+  });
+
+  it('move the battery to range the mission\'s primary when the middle of the line leaves it out', () => {
+    const ps = positions(world, map, 7, groups);
+    const mid = batteryPlace(world, map, ps, 7)!;
+    // a primary in reach from the middle: the battery stays there
+    expect(batteryPlace(world, map, ps, 7, [mid.x, mid.z - 5000])).toEqual(mid);
+    // one deep past the farthest position: the battery moves to bring it in
+    const far = ps.reduce((a, p) => (Math.hypot(p.x - mid.x, p.z - mid.z) > Math.hypot(a.x - mid.x, a.z - mid.z) ? p : a));
+    const reach = GUN_REACH.europe - COVER_MARGIN;
+    const dm = Math.hypot(far.x - mid.x, far.z - mid.z);
+    const out = reach + 1000 - dm;
+    const deep: [number, number] = [far.x + ((far.x - mid.x) / dm) * out, far.z + ((far.z - mid.z) / dm) * out];
+    expect(Math.hypot(deep[0] - mid.x, deep[1] - mid.z)).toBeGreaterThan(reach);
+    const moved = batteryPlace(world, map, ps, 7, deep)!;
+    expect(Math.hypot(deep[0] - moved.x, deep[1] - moved.z)).toBeLessThanOrEqual(reach);
+    expect(map.zones[zoneAt(map.layout, moved.x, moved.z)].owner).toBe('us');
   });
 
   it('come with the war: none without it, the same for the briefing and the flight', () => {

@@ -104,7 +104,7 @@ export function callCopperhead(c: Combat, h: Body, world: World, free: boolean):
   if (!COPPERHEAD_REGIONS.has(REGION.id)) return unable(c, 'NO COPPERHEAD IN THEATER');
   const g = guns(c);
   if (!g.length) return unable(c, 'NO GUNS IN REACH');
-  if (r.mission || cu.shell) return unable(c, 'MISSION IN PROGRESS');
+  if (r.mission || cu.shell || r.mines.fascam) return unable(c, 'MISSION IN PROGRESS');
   if (cu.left <= 0) return unable(c, 'OUT OF COPPERHEAD');
   if (c.time < r.readyAt) return unable(c, `GUNS RELAYING, ${Math.ceil(r.readyAt - c.time)} SECONDS`);
   const t = laserSpots(c)[0];

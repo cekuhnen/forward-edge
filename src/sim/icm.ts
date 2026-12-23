@@ -11,12 +11,13 @@
 // once a mission is fired. Two ICM missions a flight.
 //
 // Southeast Asia (1966) has the M449 APICM, an anti-personnel shell: soft targets only, and the
-// rest as HE. Central America's airborne has no guns. MINES (39.4) is still to come.
+// rest as HE. Central America's airborne has no guns. MINES (39.4) is in mines.ts.
 //
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
+import { hasMines } from './mines';
 import { shelledAt } from './react';
 import { KILL_REACH as HE_KILL, NEAR_REACH as HE_NEAR, shellHits, SUPPRESS_RANGE, SUPPRESS_TIME, type ShellOptions } from './redleg';
 import { REGION, type RegionId } from './region';
@@ -25,7 +26,7 @@ import type { Vec3 } from './vec';
 import { len, sub } from './vec';
 import { heliCentre, hurt } from './enemy';
 
-export type Shell = 'he' | 'icm';
+export type Shell = 'he' | 'icm' | 'mines';
 
 /** ICM missions a flight. */
 export const ICM_MISSIONS = 2;
@@ -55,18 +56,35 @@ export function hasIcm(): boolean {
   return ICM_KIND[REGION.id] !== null;
 }
 
-/** The shell set for the next call; ICM falls back to HE once none is left. */
-export function shellSet(c: Combat): Shell {
-  return c.redleg.shell === 'icm' && c.redleg.icmLeft > 0 && hasIcm() ? 'icm' : 'he';
+/** Does the battery still have this shell for a call (HE always)? */
+function canFire(c: Combat, s: Shell): boolean {
+  if (s === 'icm') return hasIcm() && c.redleg.icmLeft > 0;
+  if (s === 'mines') return hasMines() && c.redleg.mines.left > 0;
+  return true;
 }
 
-/** Semicolon on the map: the next shell. Returns the radio line. */
+/** The shell set for the next call; one with none left falls back to HE. */
+export function shellSet(c: Combat): Shell {
+  return canFire(c, c.redleg.shell) ? c.redleg.shell : 'he';
+}
+
+const CYCLE: Shell[] = ['he', 'icm', 'mines'];
+
+/** Semicolon on the map: the next shell the battery still has, HE > ICM > MINES > HE. Returns the radio line. */
 export function stepShell(c: Combat): string {
   const r = c.redleg;
-  if (!hasIcm()) return 'HE ONLY';
-  if (r.shell === 'he' && r.icmLeft <= 0) return 'NO ICM LEFT. HE';
-  r.shell = r.shell === 'he' ? 'icm' : 'he';
-  return r.shell === 'icm' ? `ICM, ${r.icmLeft} LEFT` : 'HE';
+  if (!hasIcm() && !hasMines()) return 'HE ONLY';
+  const at = CYCLE.indexOf(shellSet(c));
+  for (let k = 1; k <= CYCLE.length; k++) {
+    const s = CYCLE[(at + k) % CYCLE.length];
+    if (!canFire(c, s)) continue;
+    if (s === shellSet(c)) break;
+    r.shell = s;
+    return s === 'icm' ? `ICM, ${r.icmLeft} LEFT` : s === 'mines' ? `MINES, ${r.mines.left} LEFT` : 'HE';
+  }
+  r.shell = 'he';
+  const out = [hasIcm() ? 'ICM' : '', hasMines() ? 'MINES' : ''].filter(Boolean).join(' OR ');
+  return `NO ${out} LEFT. HE`;
 }
 
 /** An ICM shell opens over `p`: small bursts over the area, the grenades on every enemy unit below, and you if near. */

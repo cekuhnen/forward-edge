@@ -34,7 +34,9 @@ import { makePath, pointAt, type Path } from './drive';
 import type { Heli } from './flight';
 import { gauss, rng } from './math';
 import type { ExtraUnit } from './mission';
+import { gunReach } from './redleg';
 import { REGION, type RegionId } from './region';
+import { mineHeld } from './mines';
 import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World, type XZ } from './terrain';
 import { armorOf, ATTACK_HELI, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
 import { bridgeName, zoneAt, type WarMap } from './war';
@@ -119,6 +121,8 @@ export const GROUP_CLEAR = 1700;
 /** The battery stands this far behind the middle of our line, metres. */
 export const GUNS_BACK_MIN = 3000;
 export const GUNS_BACK_MAX = 5000;
+/** The battery stands with the mission's primary this far inside its reach if it can, metres (batteryPlace). */
+export const COVER_MARGIN = 1500;
 
 /** Where a position stands and which way it faces (unit heading: 0 north, clockwise). */
 export interface Position {
@@ -251,9 +255,11 @@ export function positions(world: World, map: WarMap, seed: number, groups: UnitG
  * The battery's place: GUNS_BACK behind the middle of our line, facing the way the line faces on
  * the whole, in a zone of ours. A direct-support battery stands central to the front it covers,
  * so its reach takes in both ends. If no spot fits there, behind the position nearest the middle.
- * Null if none fits.
+ * `cover` (the mission's primary): the battery also moves to range the operation it supports, as
+ * batteries do: if the middle leaves it out of reach (less COVER_MARGIN), behind the position that
+ * brings it in; failing that, the spot nearest it. Null if none fits.
  */
-export function batteryPlace(world: World, map: WarMap, ps: Position[], seed: number): { x: number; z: number; heading: number } | null {
+export function batteryPlace(world: World, map: WarMap, ps: Position[], seed: number, cover: XZ | null = null): { x: number; z: number; heading: number } | null {
   if (!ps.length) return null;
   const rand = rng(seed * 53 + 7);
   const cx = ps.reduce((a, p) => a + p.x, 0) / ps.length, cz = ps.reduce((a, p) => a + p.z, 0) / ps.length;
@@ -264,16 +270,24 @@ export function batteryPlace(world: World, map: WarMap, ps: Position[], seed: nu
   else [fx, fz] = [fx / fl, fz / fl];
   const near = [...ps].sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
   const from = [{ x: cx, z: cz, fx, fz }, ...near.map((p) => ({ x: p.x, z: p.z, fx: Math.sin(p.heading), fz: -Math.cos(p.heading) }))];
+  const reach = gunReach() - COVER_MARGIN;
+  let best: { x: number; z: number; heading: number; d: number } | null = null;
   for (const o of from) {
     for (let k = 0; k < 40; k++) {
       const back = GUNS_BACK_MIN + rand() * (GUNS_BACK_MAX - GUNS_BACK_MIN);
       const side = (rand() - 0.5) * 1500;
       const x = o.x - o.fx * back - o.fz * side, z = o.z - o.fz * back + o.fx * side;
       if (map.zones[zoneAt(map.layout, x, z)].owner !== 'us' || !parkable(world, x, z)) continue;
-      return { x, z, heading: headingTo(o.fx, o.fz) };
+      const at = { x, z, heading: headingTo(o.fx, o.fz) };
+      if (!cover) return at;
+      const d = Math.hypot(cover[0] - x, cover[1] - z);
+      if (d <= reach) return at;
+      if (!best || d < best.d) best = { ...at, d };
+      // this origin has a spot; the next may bring the primary in
+      break;
     }
   }
-  return null;
+  return best && { x: best.x, z: best.z, heading: best.heading };
 }
 
 /** A unit of ours on the ground. */
@@ -286,7 +300,7 @@ function ourUnit(world: World, id: number, kind: UnitKind, x: number, z: number,
  * facing, and the battery. Each position's units share its zone's strength. `groups` are the
  * sector's enemy groups as placed (not a mission's own group): the positions keep clear of them.
  */
-export function placeTroops(world: World, map: WarMap, seed: number, groups: UnitGroup[], first: number): Unit[] {
+export function placeTroops(world: World, map: WarMap, seed: number, groups: UnitGroup[], first: number, cover: XZ | null = null): Unit[] {
   const out: Unit[] = [];
   const line = LINE[REGION.id];
   const ps = positions(world, map, seed, groups);
@@ -297,7 +311,7 @@ export function placeTroops(world: World, map: WarMap, seed: number, groups: Uni
     });
   }
   const guns = BATTERY[REGION.id];
-  const at = ps.length && guns.length ? batteryPlace(world, map, ps, seed) : null;
+  const at = ps.length && guns.length ? batteryPlace(world, map, ps, seed, cover) : null;
   if (at) {
     const h = at.heading;
     const rx = Math.cos(h), rz = Math.sin(h);
@@ -895,7 +909,8 @@ function stepAssault(c: Combat, world: World, h: Heli, dt: number) {
   units.forEach((u, i) => {
     // off to cover (react.ts): it drives itself
     // an immobilized tank stays where it was stopped
-    if (!u.alive || u.immobile || c.react.moves.has(u.id)) return;
+    // halted by a mine strike (mines.ts): it stays put a while, then breaches on
+    if (!u.alive || u.immobile || c.react.moves.has(u.id) || mineHeld(c, u)) return;
     // a blinded tank backs off to where the assault set out from
     const [gx, gz] = u.blind ? a.from[i] : goals[i];
     const dx = gx - u.x, dz = gz - u.z;

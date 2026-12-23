@@ -267,7 +267,7 @@ export class BriefingScreen extends Menu {
     const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
     // a Hokum is on the list only once the war knows of it (hokum.ts, PLAN.md section 33)
     const hokum = this.app.war?.hokum;
-    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy && !u.ambush && (u.kind !== 'hokum' || hokum?.known));
+    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null, [m.primary.x, m.primary.z]).units.filter((u) => u.enemy && !u.ambush && (u.kind !== 'hokum' || hokum?.known));
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
@@ -316,7 +316,7 @@ export class BriefingScreen extends Menu {
     const m = this.app.mission!;
     const world = this.app.ctx.world;
     // intelligence knows where the enemy is at the start
-    this.troops ??= troopsFrom(createCombat(world, m.seed, m.umbrella, m.ground ?? null).units);
+    this.troops ??= troopsFrom(createCombat(world, m.seed, m.umbrella, m.ground ?? null, [m.primary.x, m.primary.z]).units);
     drawSectorPage(g, {
       world, clock: this.clock, troops: this.troops, markHome: true,
       objectives: [

@@ -64,6 +64,7 @@ import { hasMortars, SHEAF as MORTAR_SHEAF } from '../sim/mortars';
 import { BARRAGE_DOUBLE, hasBattery, missionsLeft, type FireCall } from '../sim/redleg';
 import { hasCopperhead } from '../sim/copperhead';
 import { hasIcm, shellSet } from '../sim/icm';
+import { FIELD_RADIUS, hasMines, minefields } from '../sim/mines';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -432,15 +433,19 @@ export class Game {
     if (mo.mission) calls.push({ x: mo.mission.aim[0], z: mo.mission.aim[2], r: MORTAR_SHEAF * 2, label: mo.mission.phase === 'effect' ? 'SPLASH' : 'MORTARS' });
     const cu = c.redleg.copperhead;
     if (cu.shell) calls.push({ x: cu.shell.aim[0], z: cu.shell.aim[2], r: 20, label: cu.shell.splash ? 'LASE' : 'CPHD' });
+    const fa = c.redleg.mines.fascam;
+    if (fa) calls.push({ x: fa.aim[0], z: fa.aim[2], r: FIELD_RADIUS, label: 'FASCAM' });
+    for (const f of minefields(this.world)) calls.push({ x: f.x, z: f.z, r: f.r, label: 'MINES', mine: true });
     return {
       calls,
       // the Copperheads left ride along, the panel is short: "3 + 2 CPHD" is 3 missions and 2 Copperheads
       // with ICM set, its missions left in the Copperheads' place: "3 + 2 ICM"
-      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING'
+      missions: !guns ? '' : m || cu.shell || fa ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING'
         : shellSet(c) === 'icm' ? `${missionsLeft(c)} + ${c.redleg.icmLeft} ICM`
+        : shellSet(c) === 'mines' ? `${missionsLeft(c)} + ${c.redleg.mines.left} MINES`
         : hasCopperhead(c) ? `${missionsLeft(c)} + ${cu.left} CPHD` : `${missionsLeft(c)} LEFT`,
       mortars: !tubes ? null : mo.mission ? 'FIRING' : c.time < mo.readyAt ? 'RELAYING' : `${mo.missions} LEFT`,
-      shell: guns && hasIcm() ? `SHELL ${shellSet(c).toUpperCase()}` : null,
+      shell: guns && (hasIcm() || hasMines()) ? `SHELL ${shellSet(c).toUpperCase()}` : null,
     };
   }
 
@@ -536,7 +541,7 @@ export class Game {
     this.endTimer = 0;
     this.insX = this.mission.primary.x;
     this.insZ = this.mission.primary.z;
-    this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella, this.mission.ground ?? null);
+    this.combat = createCombat(this.world, this.mission.seed, this.mission.umbrella, this.mission.ground ?? null, [this.mission.primary.x, this.mission.primary.z]);
     // DROP THE BRIDGE (PLAN.md 24.5): done when a span of it falls
     if (this.mission.bridge != null) this.combat.bridgeGoal = { bridge: this.mission.bridge, done: false };
     // ?flash=raid (or digin, search, ...) forces that flash traffic, due 20 s after lift-off: for testing

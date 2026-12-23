@@ -526,12 +526,16 @@ export interface MapArty {
   z: number;
   r: number;
   label: string;
+  /** A minefield of ours (mines.ts): amber, not blue. */
+  mine?: boolean;
 }
 
-/** Our fire on its way or falling: a blue dashed circle, REDLEG and what it is doing. */
+/** Our fire on its way or falling: a blue dashed circle, REDLEG and what it is doing; a minefield amber, MINES. */
 export function drawArty(g: Gfx, v: MapView, a: MapArty, labels?: MapLabels) {
-  drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, '#70b0ff', 'rgba(112,176,255,0.15)', labels);
+  if (a.mine) drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, MINE_AMBER, 'rgba(255,176,32,0.14)', labels);
+  else drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, '#70b0ff', 'rgba(112,176,255,0.15)', labels);
 }
+const MINE_AMBER = '#ffb020';
 
 /** A post's fix: a small dashed gold circle, OP?, at least a few pixels across so it is seen. */
 export function drawFix(g: Gfx, v: MapView, f: MapFix, labels?: MapLabels) {

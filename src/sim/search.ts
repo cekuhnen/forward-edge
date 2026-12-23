@@ -207,7 +207,7 @@ function launch(f: Search, c: Combat, world: World, place: SearchPlace): FlashNe
 function drive(f: Search, c: Combat, world: World, dist: number, dt: number): boolean {
   const vehicles = f.ids.map((id) => c.units[id]);
   if (vehicles.some((u) => u.alive && c.react.moves.has(u.id))) return false;
-  const r = driveOn(world, f.path, f.s, vehicles.length, RAIDER_GAP, dist, dt, (f.jam ??= newJam()), false);
+  const r = driveOn(world, f.path, f.s, vehicles.length, RAIDER_GAP, dist, dt, (f.jam ??= newJam()), false, true);
   f.s = r.s;
   vehicles.forEach((u, i) => {
     if (!u.alive || u.immobile) return;

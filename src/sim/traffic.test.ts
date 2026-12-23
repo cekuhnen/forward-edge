@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dropSpan, setBridges } from './bridges';
 import { createCombat } from './combat';
-import { makePath, type Path } from './drive';
+import { makePath, pointAt, type Path } from './drive';
 import { createFlyingHeli } from './flight';
 import { stepConvoy } from './onpad';
 import { setRegion } from './region';
 import { generateWorld, pontoonBounds, type World, type XZ } from './terrain';
-import { BUNCH, crossings, driveOn, newJam, placeAt, routeCut, STOP_BACK, stopAhead, TURN_BACK } from './traffic';
+import { BUNCH, crossings, driveOn, MINE_IN, newJam, placeAt, routeCut, STOP_BACK, stopAhead, TURN_BACK } from './traffic';
 import { stepTroops, type GroundPlan } from './troops';
 import { placeUnits, UNIT_TYPES } from './units';
 
@@ -158,6 +158,34 @@ describe('traffic at a bridge down (PLAN.md 24.6)', () => {
     expect(v.s).toBe(stop);
     expect(c.troops.radio).toContain('IRON: BRIDGE DOWN AHEAD. HOLDING AT THE RIVER');
     expect(v.jam!.back).toBeNull();
+    reset();
+  });
+});
+
+describe('traffic at a minefield (PLAN.md 39.5)', () => {
+  it('the enemy drives MINE_IN into it and bunches behind; ours hold short; past it, the way is open', () => {
+    reset();
+    // a field 150 m along the road, clear of the bridge at 300
+    const p = pointAt(path, 150);
+    w.mines = [{ x: p.x, z: p.z, r: 50, grid: '00-00', laidAt: 0 }];
+    const enemy = stopAhead(w, path, 0)!;
+    expect(enemy.bridge).toBe(-1);
+    expect(enemy.stop).toBeCloseTo(100 + MINE_IN, -1);
+    expect(stopAhead(w, path, 0, false)!.stop).toBeCloseTo(100 - STOP_BACK, -1);
+    expect(routeCut(w, path)).toBe(true);
+    // already past it
+    expect(stopAhead(w, path, 210)).toBeNull();
+    // inside it when it came down: stops where it is
+    expect(stopAhead(w, path, 140)!.stop).toBe(140);
+    // a column of four: the lead in the field, the rest bunched behind
+    const r = driveOn(w, path, 0, 4, 30, 500, 60, newJam(), true);
+    expect(r.held).toBe(true);
+    expect(r.pos[0]).toBeCloseTo(100 + MINE_IN, -1);
+    expect(r.pos[1]).toBeCloseTo(100 + MINE_IN - BUNCH, -1);
+    // with the bridge down too, the field still comes first
+    dropSpan(w, 3, 0);
+    expect(stopAhead(w, path, 0)!.bridge).toBe(-1);
+    w.mines = [];
     reset();
   });
 });

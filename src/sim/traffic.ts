@@ -10,17 +10,22 @@
 //   the roads as a graph. Our columns hold where they are (troops.ts).
 // - Over a pontoon (a bridge down, the pontoon floating, 24.4): the road swings out to the
 //   pontoon's line and back, on the floats over the water and its ramps up the banks.
+// - A minefield on the road (mines.ts, PLAN.md 39.5) stops them too: the enemy's lead MINE_IN
+//   inside it (the mines strike as they drive), ours short of it. They turn back or hold the same.
 //
 // Pure simulation: no three.js, no DOM.
 
 import { bridgeClosed, bridgeDown } from './bridges';
 import { pointAt, type Path } from './drive';
+import type { Minefield } from './mines';
 import { pontoonBounds, terrainHeight, type World } from './terrain';
 
 /** The lead stops this far short of a bridge that is down, metres. */
 export const STOP_BACK = 20;
 /** Held, they close up to this gap, metres. */
 export const BUNCH = 14;
+/** The enemy's lead drives this far into a minefield before it knows, metres. */
+export const MINE_IN = 20;
 /** The enemy waits this long at a bridge that is down, then turns back, seconds. */
 export const TURN_BACK = 120;
 /** To and from a pontoon the road swings out over this far, and onto the bank this far (its ramp), metres. */
@@ -83,21 +88,58 @@ export function crossings(world: World, path: Path): Crossing[] {
   return list;
 }
 
-/**
- * The first bridge ahead of `s` (not yet crossed) that is down with no pontoon: where a vehicle
- * at `s` must stop. On it or just short already: where it is. Null: the way is open.
- */
-export function stopAhead(world: World, path: Path, s: number): { bridge: number; stop: number } | null {
-  for (const k of crossings(world, path)) {
-    if (k.s1 < s || !bridgeClosed(world.bridges![k.bridge])) continue;
-    return { bridge: k.bridge, stop: s >= k.s0 - STOP_BACK ? s : k.s0 - STOP_BACK };
+/** Where `path` runs through a minefield: from s0 to s1 metres along it; null if it misses. Worked out once per path and field. */
+function fieldCrossing(path: Path, f: Minefield): { s0: number; s1: number } | null {
+  let per = fieldCache.get(path);
+  if (!per) fieldCache.set(path, (per = new WeakMap()));
+  if (per.has(f)) return per.get(f)!;
+  let s0 = Infinity, s1 = -Infinity;
+  for (let k = 1; k < path.pts.length; k++) {
+    const [ax, az] = path.pts[k - 1], [bx, bz] = path.pts[k];
+    const len = path.at[k] - path.at[k - 1];
+    if (Math.hypot((ax + bx) / 2 - f.x, (az + bz) / 2 - f.z) > f.r + len) continue;
+    const n = Math.max(1, Math.ceil(len / SAMPLE));
+    for (let j = 0; j <= n; j++) {
+      const t = j / n;
+      if (Math.hypot(ax + (bx - ax) * t - f.x, az + (bz - az) * t - f.z) > f.r) continue;
+      const s = path.at[k - 1] + len * t;
+      s0 = Math.min(s0, s);
+      s1 = Math.max(s1, s);
+    }
   }
-  return null;
+  const hit = s0 <= s1 ? { s0, s1 } : null;
+  per.set(f, hit);
+  return hit;
 }
 
-/** A bridge down with no pontoon anywhere on `path` from `from` on: the route is cut. */
-export function routeCut(world: World, path: Path, from = 0): boolean {
-  return stopAhead(world, path, from) !== null;
+const fieldCache = new WeakMap<Path, WeakMap<Minefield, { s0: number; s1: number } | null>>();
+
+/**
+ * The first thing ahead of `s` that stops a vehicle there: a bridge down with no pontoon, or a
+ * minefield (mines.ts). On it or just short already: where it is. The enemy drives MINE_IN into a
+ * field before it knows; ours know the grid and stop STOP_BACK short. `bridge` names it: a bridge's
+ * index, or -1 - the field's. Null: the way is open.
+ */
+export function stopAhead(world: World, path: Path, s: number, enemy = true): { bridge: number; stop: number } | null {
+  let best: { bridge: number; stop: number } | null = null;
+  for (const k of crossings(world, path)) {
+    if (k.s1 < s || !bridgeClosed(world.bridges![k.bridge])) continue;
+    best = { bridge: k.bridge, stop: s >= k.s0 - STOP_BACK ? s : k.s0 - STOP_BACK };
+    break;
+  }
+  (world.mines ?? []).forEach((f, i) => {
+    const k = fieldCrossing(path, f);
+    if (!k || k.s1 < s) return;
+    const edge = enemy ? Math.min(k.s1, k.s0 + MINE_IN) : k.s0 - STOP_BACK;
+    const stop = s >= edge ? s : edge;
+    if (!best || stop < best.stop) best = { bridge: -1 - i, stop };
+  });
+  return best;
+}
+
+/** A bridge down with no pontoon, or a minefield, anywhere on `path` from `from` on: the route is cut. */
+export function routeCut(world: World, path: Path, from = 0, enemy = true): boolean {
+  return stopAhead(world, path, from, enemy) !== null;
 }
 
 /** A column held at a bridge: how far the ones behind have closed up, how long it has waited, and once turned back, where each was. */
@@ -128,12 +170,12 @@ export interface Driven {
  * back the way they came (the enemy); else they hold (ours). Once turned, they drive back to the
  * path's start and stop.
  */
-export function driveOn(world: World, path: Path, s: number, n: number, gap: number, dist: number, dt: number, jam: Jam, turn: boolean): Driven {
+export function driveOn(world: World, path: Path, s: number, n: number, gap: number, dist: number, dt: number, jam: Jam, turn: boolean, enemy = turn): Driven {
   if (jam.back) {
     jam.backed += dist;
     return { s, pos: jam.back.map((p) => Math.max(0, p - jam.backed)), held: false, turned: false };
   }
-  const lead = stopAhead(world, path, s);
+  const lead = stopAhead(world, path, s, enemy);
   const next = Math.min(path.length, s + dist, lead?.stop ?? Infinity);
   const held = !!lead && next >= lead.stop;
   if (held) {
@@ -145,7 +187,7 @@ export function driveOn(world: World, path: Path, s: number, n: number, gap: num
   const count = new Map<number, number>();
   for (let i = 0; i < n; i++) {
     const own = next - i * gap;
-    const at = stopAhead(world, path, own);
+    const at = stopAhead(world, path, own, enemy);
     if (!at) {
       pos.push(own);
       continue;

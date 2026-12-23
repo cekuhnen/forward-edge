@@ -32,6 +32,7 @@
 import type { PostFix } from './postfix';
 import { lineOfSight, type Combat } from './combat';
 import { stepSmoke, type SmokeCloud } from './smoke';
+import { mineHeld } from './mines';
 import { onLowland, terrainHeight, type World } from './terrain';
 import type { EnemyLine } from './mission';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
@@ -502,6 +503,8 @@ export function stepReactions(c: Combat, world: World, dt: number) {
       r.moves.delete(id);
       continue;
     }
+    // a mine strike halted its group (mines.ts): it stays put, then breaches on
+    if (mineHeld(c, u)) continue;
     if (mv.phase === 'wait') {
       mv.wait -= dt;
       if (mv.wait <= 0) {

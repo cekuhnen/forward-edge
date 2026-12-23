@@ -7,6 +7,7 @@
 // North is -z. The sector is 28.8 km square centred on the origin and divided into
 // 12 x 12 grid cells of 2.4 km (setSectorScale(1) gives the old 14.4 km, 1.2 km cells).
 
+import type { Minefield } from './mines';
 import type { SmokeCloud } from './smoke';
 import type { WarMap } from './war';
 import { REGION } from './region';
@@ -115,6 +116,8 @@ export interface World {
   war?: WarMap;
   /** Smoke clouds on the battlefield now (smoke.ts); lineOfSight looks through them. Reset each flight. */
   smoke?: SmokeCloud[];
+  /** Our FASCAM minefields down this flight (mines.ts); columns stop at them (traffic.ts). Reset each flight. */
+  mines?: Minefield[];
   hills: Hill[];
   roads: Strip[];
   rivers: Strip[];

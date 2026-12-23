@@ -13,6 +13,7 @@ import { BALLISTIC_ERROR, COPPERHEAD_FLIGHT, COPPERHEAD_TERMINAL, COPPERHEADS, H
 import { proneNow, PRONE_DELAY, SHELLED_DELAY, shelledAt, stepReactions } from './react';
 import { setRegion } from './region';
 import { ICM_KILL, ICM_MISSIONS, ICM_SHEAF, icmBurst, ROOF, shellSet } from './icm';
+import { ADAM_CHANCE, FASCAM_FLIGHT, FIELD_RADIUS, MINE_COST, MINE_HALT, MINE_MISSIONS, mineHeld, minefields } from './mines';
 import { KILL_REACH as BOMB_KILL, NEAR_REACH as BOMB_NEAR, TUBES } from './mortars';
 import { helpCost, scoreMission } from './scoring';
 import { generateWorld, type World } from './terrain';
@@ -457,6 +458,9 @@ describe('ICM, the cluster shell (section 39)', () => {
     expect(radio(c)).toEqual([`REDLEG: ICM, ${ICM_MISSIONS} LEFT`]);
     expect(shellSet(c)).toBe('icm');
     callForFire(c, h, world, 'shell', null, false);
+    expect(radio(c)).toEqual([`REDLEG: MINES, ${MINE_MISSIONS} LEFT`]);
+    expect(shellSet(c)).toBe('mines');
+    callForFire(c, h, world, 'shell', null, false);
     expect(radio(c)).toEqual(['REDLEG: HE']);
     expect(shellSet(c)).toBe('he');
     setRegion('camerica');
@@ -534,5 +538,124 @@ describe('ICM, the cluster shell (section 39)', () => {
     expect(apc.alive).toBe(true);
     expect(apc.hp).toBeLessThan(UNIT_TYPES.btr.hp);
     setRegion('europe');
+  });
+});
+
+describe('FASCAM, the scatterable mines (section 39.4, 39.5)', () => {
+  /** The mines' side: time runs with enemy unit `u` driving north at `speed` m/s. */
+  function drive(c: Combat, h: Heli, world: World, u: Unit, speed: number, seconds: number) {
+    for (let t = 0; t < seconds; t += DT) {
+      c.time += DT;
+      c.events = [];
+      if (!u.immobile && u.alive && !mineHeld(c, u)) u.z -= speed * DT;
+      stepRedleg(c, h, world);
+    }
+  }
+
+  it('MINES set: no ranging round, the field laid on the grid, two missions and the one MINES spent, back to HE', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.lock = 3;
+    c.redleg.shell = 'mines';
+    const before = missionsLeft(c);
+    expect(callForFire(c, h, world, 'fire', null, false)).toBe(true);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: FASCAM, GRID \d\d-\d\d, OUT$/)]);
+    expect(missionsLeft(c)).toBe(before - MINE_COST);
+    expect(c.redleg.mines.left).toBe(MINE_MISSIONS - 1);
+    expect(shellSet(c)).toBe('he');
+    // the mortars did not take it
+    expect(c.redleg.mortars.mission).toBeNull();
+    run(c, h, world, SHOT_AFTER + 0.1);
+    expect(radio(c)).toEqual(['REDLEG: SHOT, OVER']);
+    expect(minefields(world)).toHaveLength(0);
+    run(c, h, world, FASCAM_FLIGHT);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: MINEFIELD LAID, GRID \d\d-\d\d, SELF-DESTRUCT FOUR HOURS$/)]);
+    const f = minefields(world)[0];
+    expect(f.r).toBe(FIELD_RADIUS);
+    // aimed off the lock by the call's error, not by a ranging round
+    expect(Math.hypot(f.x - 300, f.z + 3000)).toBeLessThan(250);
+    // nothing was hurt by the laying itself
+    expect(c.units.every((u) => u.alive)).toBe(true);
+    // the next call waits on the guns
+    c.redleg.shell = 'he';
+    expect(callForFire(c, h, world, 'guns', null, false)).toBe(false);
+    expect(radio(c)[0]).toMatch(/^REDLEG: GUNS RELAYING/);
+  });
+
+  it('none left, or not in Southeast Asia: the setting skips MINES', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.redleg.mines.left = 0;
+    c.redleg.icmLeft = 0;
+    callForFire(c, h, world, 'shell', null, false);
+    expect(radio(c)).toEqual(['REDLEG: NO ICM OR MINES LEFT. HE']);
+    setRegion('seasia');
+    const old = setup();
+    callForFire(old.c, old.h, old.world, 'shell', null, false);
+    expect(radio(old.c)).toEqual([`REDLEG: ICM, ${ICM_MISSIONS} LEFT`]);
+    callForFire(old.c, old.h, old.world, 'shell', null, false);
+    expect(radio(old.c)).toEqual(['REDLEG: HE']);
+    setRegion('europe');
+  });
+
+  it('a tank driving through loses its tracks; its group halts, then breaches on', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    const tank = c.units[3];
+    world.mines = [{ x: tank.x, z: tank.z - 150, r: FIELD_RADIUS, grid: '00-00', laidAt: 0 }];
+    // standing still in front of it: nothing
+    drive(c, h, world, tank, 0, 30);
+    expect(tank.immobile).toBeFalsy();
+    let struck = false;
+    for (let tries = 0; tries < 20 && !struck; tries++) {
+      tank.z = -3000;
+      tank.immobile = false;
+      c.redleg.mines.last.clear();
+      c.redleg.mines.halt.clear();
+      drive(c, h, world, tank, 6, 70);
+      struck = !!tank.immobile;
+    }
+    expect(struck).toBe(true);
+    expect(tank.alive).toBe(true);
+    expect(tank.hp).toBeLessThanOrEqual(IMMOBILE_HP);
+    expect(c.redleg.mines.halt.get(tank.group)).toBeGreaterThan(c.time - 70);
+  });
+
+  it('light armour is destroyed, infantry less often (ADAM); our own troops never strike', () => {
+    setRegion('europe');
+    const { c, h, world } = setup([['m113', 0, -1000, { hold: true }]]);
+    world.mines = [{ x: 0, z: -3000, r: FIELD_RADIUS, grid: '00-00', laidAt: 0 }];
+    const sam = c.units[0], ours = c.units[c.units.length - 1];
+    sam.z = -2900;
+    ours.z = -2900;
+    ours.x = 20;
+    let hits = 0;
+    for (let k = 0; k < 10; k++) {
+      sam.alive = true;
+      sam.hp = UNIT_TYPES.sa9.hp;
+      sam.z = -2900;
+      ours.z = -2900;
+      c.redleg.mines.last.clear();
+      c.redleg.mines.halt.clear();
+      for (let t = 0; t < 40; t += DT) {
+        c.time += DT;
+        if (sam.alive && !mineHeld(c, sam)) sam.z -= 5 * DT;
+        ours.z -= 5 * DT;
+        stepRedleg(c, h, world);
+      }
+      if (!sam.alive) hits++;
+    }
+    expect(hits).toBeGreaterThan(6);
+    expect(ours.alive).toBe(true);
+    expect(ADAM_CHANCE).toBeLessThan(0.25);
+  });
+
+  it('the halt ends after MINE_HALT', () => {
+    setRegion('europe');
+    const { c } = setup();
+    c.redleg.mines.halt.set(1, c.time + MINE_HALT);
+    expect(mineHeld(c, c.units[3])).toBe(true);
+    c.time += MINE_HALT + 1;
+    expect(mineHeld(c, c.units[3])).toBe(false);
   });
 });

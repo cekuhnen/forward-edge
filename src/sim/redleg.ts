@@ -31,6 +31,7 @@ import { gauss } from './math';
 import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
 import { ICM_MISSIONS, ICM_SHEAF, icmBurst, shellSet, stepShell, type Shell } from './icm';
 import { callCopperhead, createCopperheads, stepCopperhead, type Copperheads } from './copperhead';
+import { callFascam, createMines, stepMines, type Mines } from './mines';
 import { liveFixes } from './postfix';
 import { PRONE_REACH, proneNow, shelledAt } from './react';
 import { REGION, type RegionId } from './region';
@@ -94,10 +95,12 @@ export interface Redleg {
   /** The shell set for the next call, and the ICM missions left this flight (icm.ts, 39.1). */
   shell: Shell;
   icmLeft: number;
+  /** The FASCAM missions and the minefields' strikes (mines.ts, 39.4). */
+  mines: Mines;
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS, mines: createMines() };
 }
 
 /**
@@ -203,6 +206,8 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
     say(c, stepShell(c));
     return false;
   }
+  // MINES set: K, Shift+K or a barrage call lays a field (mines.ts)
+  if (shellSet(c) === 'mines') return callFascam(c, world, mapIns);
   // the mortars have no ICM: K with it set goes to the guns
   if (call === 'fire' && shellSet(c) === 'he') {
     const t = fireTarget(c, mapIns, world);
@@ -217,7 +222,7 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
   const left = missionsLeft(c);
   const spec = kind === 'barrage' ? BARRAGE : FIRE;
   if (!g.length) return unable(c, 'NO GUNS IN REACH');
-  if (r.mission || r.copperhead.shell) return unable(c, 'MISSION IN PROGRESS');
+  if (r.mission || r.copperhead.shell || r.mines.fascam) return unable(c, 'MISSION IN PROGRESS');
   // the last half mission still fires a fire mission
   if (kind === 'fire' ? left <= 0 : left < spec.cost) return unable(c, left > 0 ? 'ONE MISSION LEFT, NO BARRAGE' : 'OUT OF MISSIONS');
   if (c.time < r.readyAt) return unable(c, `GUNS RELAYING, ${Math.ceil(r.readyAt - c.time)} SECONDS`);
@@ -278,6 +283,7 @@ export function stepRedleg(c: Combat, h: Body, world: World) {
   trackMoves(c);
   stepMortars(c, h, world);
   stepCopperhead(c, h, world);
+  stepMines(c, world);
   const r = c.redleg;
   const m = r.mission;
   if (!m) return;
