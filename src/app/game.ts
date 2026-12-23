@@ -31,7 +31,7 @@ import { weaponsPick, type WeaponPick, type WeaponsPageState } from '../ui/weapo
 import { type Gfx, H, PIXEL_ASPECT, W } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
-import { needOf } from '../sim/company';
+import { needOf, type Depot } from '../sim/company';
 import { dryWeight, fuelTanks, isKiowa, oneSided, stingersAboard, storesFor, type AnyLoadout } from '../sim/loadout';
 import { objectiveDone, SKIES, type Mission } from '../sim/mission';
 import { decideFate, enemyNear, type Fate, type PilotStatus } from '../sim/fate';
@@ -272,6 +272,8 @@ export class Game {
     private onKeys?: (back: Game) => void,
     /** Co-op: the room this flight is flown in with another player. */
     private coop?: CoopSession,
+    /** The company's depot at take-off (company.ts), which a rearm draws on; none without a company. */
+    private depot: Depot | null = null,
   ) {
     this.world = ctx.world;
     this.night = mission.night;
@@ -893,7 +895,7 @@ export class Game {
     const h = this.heli;
     const c = this.combat;
     const minutes = kind === 'hot' ? HOT_REARM_MINUTES : kind === 'rearm' ? REARM_MINUTES : REPAIR_MINUTES;
-    rearm(c, h, this.loadout, kind === 'hot');
+    const short = rearm(c, h, this.loadout, kind === 'hot', this.depot);
     if (kind === 'repair') repair(c);
     let back = 0;
     if (this.coopFlight) {
@@ -919,6 +921,7 @@ export class Game {
     this.serviceNote = kind === 'hot' ? `HOT REARM IN ${minutes} MINUTES. HALF LOAD`
       : kind === 'rearm' ? `REARMED AND REFUELED IN ${minutes} MINUTES`
         : back > 0 && this.coopFlight ? `REPAIRED IN ${minutes} MIN. ENEMY REINFORCED` : `REARMED AND REPAIRED IN ${minutes} MINUTES`;
+    if (short) this.serviceNote = `${kind === 'repair' ? 'REPAIRED' : 'REARMED'} IN ${minutes} MIN. DEPOT RAN SHORT`;
   }
 
   /** =: the clock from 1x to 2x to 4x and back to 1x. Not in co-op: both pilots share one clock. */

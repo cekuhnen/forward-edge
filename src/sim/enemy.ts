@@ -82,10 +82,10 @@ export interface Skill {
 /** Plain values, for tests and as the scale's reference. */
 export const BASE_SKILL: Skill = { track: 1, spread: 1, reload: 1, sight: 1, turn: 1 };
 
-/** 3rd line reservists are slow, see poorly and shoot wide; 1st line crews are the real thing. */
+/** 3rd line reservists are slow, see poorly and shoot wide; 1st line crews are the real thing; the 2nd stands midway (PLAN.md section 37). */
 export const SKILL: Record<1 | 2 | 3, Skill> = {
   1: { track: 0.85, spread: 1, reload: 1, sight: 1, turn: 1 },
-  2: { track: 1.45, spread: 1.85, reload: 1.6, sight: 0.9, turn: 0.8 },
+  2: { track: 1.25, spread: 1.5, reload: 1.35, sight: 0.9, turn: 0.8 },
   3: { track: 1.8, spread: 2.4, reload: 1.9, sight: 0.8, turn: 0.7 },
 };
 

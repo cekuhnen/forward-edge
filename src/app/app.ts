@@ -372,7 +372,7 @@ export class App {
     const s = this.ctx.settings;
     this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: m.night });
     const co = this.coop?.state === 'ready' ? this.coop : undefined;
-    this.go(new Game(this.ctx, m, this.inKiowa ? this.kiowaLoadout : this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g)), co));
+    this.go(new Game(this.ctx, m, this.inKiowa ? this.kiowaLoadout : this.loadout, (r) => this.debrief(r), (g) => this.go(new KeysScreen(this, g)), co, this.company?.depot ?? null));
   }
 
   debrief(r: FlightReport) {

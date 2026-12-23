@@ -8,6 +8,7 @@ import { armorOf, placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './uni
 import { setRegion } from './region';
 import { spot } from './spotting';
 import { CONTACT_LIFE } from './radar';
+import { rng } from './math';
 import { norm, type Vec3 } from './vec';
 import { copyLoadout, DEFAULT_KIOWA, DEFAULT_LOADOUT, oneSided, stingersAboard, storesFor, type Loadout } from './loadout';
 
@@ -130,8 +131,8 @@ describe('Starstreak', () => {
     expect(c.missiles.filter((m) => m.kind === 'starstreak')).toHaveLength(0);
   });
 
-  it('kills an APC, only dents a tank', () => {
-    const one = (kind: UnitKind) => {
+  it('light armour on the ground takes two (section 37); it only dents a tank', () => {
+    const shoot = (kind: UnitKind, shots: number) => {
       const world = flatWorld();
       const { c, h } = setup(world, [[kind, 0, -2500]], 40);
       aimAt(h, c.units[0]);
@@ -139,14 +140,63 @@ describe('Starstreak', () => {
       c.stores.sidewinder = 0;
       select(c, h, world, 'sidewinder');
       c.lock = 0;
-      press(c, h, world);
-      run(c, h, world, 4);
+      for (let i = 0; i < shots; i++) {
+        press(c, h, world);
+        run(c, h, world, 4);
+      }
       return c.units[0];
     };
-    expect(one('bmp').alive).toBe(false);
-    const tank = one('tank');
+    for (const kind of ['bmp', 'btr', 'zsu', 'sa9', 's60'] as UnitKind[]) {
+      expect(shoot(kind, 1).alive, kind).toBe(true);
+      expect(shoot(kind, 2).alive, kind).toBe(false);
+    }
+    const tank = shoot('tank', 1);
     expect(tank.alive).toBe(true);
     expect(tank.hp).toBeLessThan(UNIT_TYPES.tank.hp);
+  });
+
+  it('is sure of a ground target to 4 km, chancy beyond; a Hind it hits far out too (section 37)', () => {
+    const world = flatWorld();
+    const share = (kind: UnitKind, range: number) => {
+      let hits = 0;
+      const N = 60;
+      for (let i = 0; i < N; i++) {
+        const { c, h } = setup(world, [[kind, 0, -range]], 60);
+        const u = c.units[0];
+        if (kind === 'hind') {
+          u.y = 60;
+          u.air = { vx: 0, vy: 0, vz: 0, mode: 'lift', modeTime: 0, gunCool: 0, falling: false };
+        }
+        aimAt(h, u);
+        c.rand = rng(i * 7919 + 1);
+        c.stores.starstreak = 1;
+        c.stores.sidewinder = 0;
+        select(c, h, world, 'sidewinder');
+        c.lock = 0;
+        press(c, h, world);
+        run(c, h, world, 7);
+        // a full strike, not the edge of the splash
+        if (UNIT_TYPES[kind].hp - u.hp >= 4) hits++;
+      }
+      return hits / N;
+    };
+    const s = [share('sa9', 3900), share('sa9', 5000), share('sa9', 5900), share('hind', 5900)];
+    expect(s[0]).toBeGreaterThan(0.95);
+    expect(s[1]).toBeLessThan(s[0]);
+    expect(s[2]).toBeGreaterThan(0.3);
+    expect(s[2]).toBeLessThan(0.7);
+    expect(s[3]).toBeGreaterThan(0.95);
+  });
+
+  it('gives your place away as any other shot does: 1st line, Realistic (section 37)', () => {
+    const { world, c, h } = hind(3000);
+    c.line = 1;
+    c.react.on = true;
+    const at = eyePos(h);
+    c.react.searched.set(7, { at, until: 999 });
+    stepCombat(c, h, world, { ...idle(), realistic: true, firePressed: true, fireHeld: true }, DT);
+    expect(c.stores.starstreak).toBe(3);
+    expect(c.react.laid.has(7)).toBe(true);
   });
 
   it('is not fired at troops or a bunker of any kind, and its darts do them no harm', () => {

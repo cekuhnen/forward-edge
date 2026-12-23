@@ -4,7 +4,8 @@ import {
 } from './bases';
 import { createCombat, stepCombat, type CombatInput } from './combat';
 import { createFlyingHeli } from './flight';
-import { DEFAULT_LOADOUT, storesFor } from './loadout';
+import { DEPOT_START } from './company';
+import { DEFAULT_LOADOUT, paired, storesFor } from './loadout';
 import { objectiveDone } from './mission';
 import { STINGERS } from './enemy';
 import { generateWorld, terrainHeight } from './terrain';
@@ -132,6 +133,39 @@ describe('ground crew', () => {
     c.stores.hellfire = full.hellfire - 1;
     rearm(c, h, DEFAULT_LOADOUT, true);
     expect(c.stores.hellfire).toBe(full.hellfire - 1);
+  });
+
+  it('loads only what the depot has left after what you fired (section 37)', () => {
+    const c = createCombat(world, 3);
+    const h = createFlyingHeli(0, 0, 0, 0);
+    const l = paired('starstreak', 'hellfire');
+    const depot = { ...DEPOT_START, hellfire: 13 };
+    c.stores = { ...storesFor(l), starstreak: 2, hellfire: 0 };
+    c.spent.starstreak = 10;
+    c.spent.hellfire = 8;
+    expect(rearm(c, h, l, false, depot)).toBe(true);
+    // 12 Starstreaks, 10 fired: the 2 aboard are the last; 13 Hellfires, 8 fired: 5 more
+    expect(c.stores.starstreak).toBe(2);
+    expect(c.stores.hellfire).toBe(5);
+    expect(c.stores.cannon).toBe(l.rounds);
+    // all fired: nothing comes
+    c.stores.starstreak = 0;
+    c.spent.starstreak = 12;
+    rearm(c, h, l, false, depot);
+    expect(c.stores.starstreak).toBe(0);
+    // Longbows are counted apart from the laser ones
+    const lb = paired('longbow', 'hellfire');
+    c.stores = { ...storesFor(lb), hellfire: 0, longbow: 0 };
+    c.spent.longbow = 6;
+    rearm(c, h, lb, false, depot);
+    expect([c.stores.longbow, c.stores.hellfire]).toEqual([2, 2 + 5]);
+    // plenty: a full load, and no company, no limit
+    c.spent.starstreak = c.spent.hellfire = c.spent.longbow = 0;
+    expect(rearm(c, h, l, false, depot)).toBe(false);
+    expect(c.stores).toEqual(storesFor(l));
+    c.spent.starstreak = 50;
+    expect(rearm(c, h, l)).toBe(false);
+    expect(c.stores).toEqual(storesFor(l));
   });
 
   it('repair fixes everything, and the enemy reinforces groups not yet beaten', () => {

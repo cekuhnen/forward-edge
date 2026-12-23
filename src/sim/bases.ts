@@ -9,6 +9,7 @@
 //
 // Repairs take long enough for the enemy to bring up reinforcements (PLAN.md section 8).
 
+import { needOf, type Depot } from './company';
 import { createDamage } from './damage';
 import { createThreatStates, STINGERS } from './enemy';
 import type { Combat } from './combat';
@@ -64,10 +65,13 @@ export function answerChallenge(c: Combat, clearance: Clearance[], base: number,
 /**
  * Back to the stores and fuel chosen at arming. A wrecked wing takes no stores on its side.
  * Hot (a quick turn-round, onpad.ts): the missiles and rockets only up to half the load, never
- * fewer than you have; gun, decoys and fuel full.
+ * fewer than you have; gun, decoys and fuel full. `depot`, the company's stock at take-off
+ * (company.ts; the flight is charged to it only at the end): what you have fired came out of it, and
+ * only what is left goes on (PLAN.md section 37). Returns whether it ran short.
  */
-export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false) {
+export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false, depot: Depot | null = null): boolean {
   const s = storesFor(loadout);
+  const had = needOf(c.stores);
   const sides = 2 - c.damage.wingLost.filter(Boolean).length;
   const load = (full: number, now: number) => (hot ? Math.max(now, Math.floor((full / 2) * sides * 0.5)) : (full / 2) * sides);
   const longbow = load(s.longbow, c.stores.longbow);
@@ -80,8 +84,24 @@ export function rearm(c: Combat, h: Heli, loadout: AnyLoadout, hot = false) {
   // the flechettes come back in the same share of the pods (never more than the rockets aboard)
   s.flechette = Math.min(s.rockets, flechette);
   s.sidewinder = load(s.sidewinder, c.stores.sidewinder);
+  let short = false;
+  if (depot) {
+    const want = needOf(s);
+    const got = (k: keyof Depot) => {
+      const n = Math.min(want[k], Math.max(had[k], depot[k] - c.spent[k]));
+      if (n < want[k]) short = true;
+      return n;
+    };
+    s.longbow = got('longbow');
+    s.hellfire = got('hellfire') + s.longbow;
+    s.starstreak = got('starstreak');
+    s.sidewinder = got('sidewinder');
+    s.rockets = got('rockets');
+    s.flechette = Math.min(s.rockets, s.flechette);
+  }
   c.stores = s;
   h.fuel = fuelTanks(loadout);
+  return short;
 }
 
 /** Everything fixed, wings included. */

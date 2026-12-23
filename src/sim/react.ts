@@ -203,7 +203,7 @@ export function armourLost(c: Combat, u: Unit) {
 }
 
 /**
- * We fired from `at` (gun, rockets, Hellfire). In Realistic against the 1st line, every group that
+ * We fired from `at` (gun, rockets, Hellfire, Starstreak). In Realistic against the 1st line, every group that
  * searched within FIRING_RADIUS of it sees the second shot at once: the guns are laid on you (20.7).
  */
 export function shotFrom(c: Combat, at: Vec3, realistic: boolean) {

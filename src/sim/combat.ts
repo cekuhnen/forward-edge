@@ -509,6 +509,15 @@ const STARSTREAK_BEAM_AHEAD = 250;
 /** The darts strike within this of the target's centre, metres; they wander about it by STARSTREAK_WANDER. */
 const STARSTREAK_STRIKE = 3;
 const STARSTREAK_WANDER = 1.2;
+/**
+ * At a ground target (PLAN.md section 37) it is sure to STARSTREAK_SURE metres; beyond, haze and the
+ * ground's shimmer spread the beam, and the wander grows to STARSTREAK_WANDER_FAR at full range.
+ * Against the sky the beam stays tight.
+ */
+export const STARSTREAK_SURE = 4000;
+const STARSTREAK_WANDER_FAR = 9;
+/** Harm to light armour on the ground: two darts' strikes for any of it. A helicopter takes DAMAGE's 9: one. */
+const STARSTREAK_GROUND = 4;
 /** Seconds of motor smoke behind it: the darts leave none. */
 const STARSTREAK_SMOKE = 0.4;
 /** Inside this the blast does its full damage; at the fuse's edge SIDEWINDER_EDGE of it. */
@@ -551,7 +560,8 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   // darts: men, trucks and open gun crews (FLECHETTE_EXPOSED); they glance off any armour and earthworks
   flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
-  // three tungsten darts, each with a small charge: through a helicopter or an APC, not a tank's armour,
+  // three tungsten darts, each with a small charge: a helicopter in one, light armour on the ground in
+  // two (STARSTREAK_GROUND), not a tank's armour,
   // and nothing to a bunker, concrete, sandbags or logs; troops, see STARSTREAK_SPARES
   starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 0, field: 0 },
 };
@@ -1443,13 +1453,13 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = fa
       fireHellfire(c, h, world, look, realistic, false);
       return;
     case 'starstreak':
-      fireStarstreak(c, h, world);
+      fireStarstreak(c, h, world, realistic);
       return;
   }
 }
 
 /** A Starstreak at the lock: it needs the lock in the arc, in range, and room ahead to climb out. */
-function fireStarstreak(c: Combat, h: Heli, world: World) {
+function fireStarstreak(c: Combat, h: Heli, world: World, realistic: boolean) {
   const s = c.stores;
   if (s.starstreak <= 0) {
     note(c, 'NO STARSTREAKS');
@@ -1477,12 +1487,14 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   s.starstreak--;
   c.spent.starstreak++;
   c.firedAt = c.time;
+  shotFrom(c, eye, realistic);
   // a co-op guest's Hind is the host's: tell it, so it may catch the flash and duck (section 35)
   const co = c.coop;
   if (co?.role === 'guest' && UNIT_TYPES[t.kind].air) co.launches.push({ id: ++co.launchNo, target: t.id, from: [...eye] as Vec3, streak: 1 });
   const p = add(add(eye, nose.right, launchSide(c, 'starstreak') * 2.5), nose.up, -1.8);
   const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
-  const wander = Math.abs(gauss(c.rand)) * STARSTREAK_WANDER;
+  const far = UNIT_TYPES[t.kind].air ? 0 : Math.max(0, range - STARSTREAK_SURE) / (STARSTREAK_RANGE - STARSTREAK_SURE);
+  const wander = Math.abs(gauss(c.rand)) * (STARSTREAK_WANDER + (STARSTREAK_WANDER_FAR - STARSTREAK_WANDER) * far);
   c.missiles.push({
     kind: 'starstreak', target: t.id, p, v: add([h.vx, h.vy, h.vz], norm(sub(unitCentre(t), p)), 60), life: STARSTREAK_LIFE, travelled: 0, trail: 0,
     aimOff: [off[0] * wander, off[1] * wander, off[2] * wander], from: [...eye] as Vec3,
@@ -1942,7 +1954,9 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     // the darts on the beam: they strike their target when they pass close enough
     if (!hit && m.kind === 'starstreak' && !m.lost && m.target !== undefined) {
       const t = c.units[m.target];
-      const near = t.alive ? closestApproach(m.p, p1, add(unitCentre(t), m.aimOff ?? [0, 0, 0])) : null;
+      // on the ground a wide aim goes wide: only what passes the target itself strikes it
+      const mark = UNIT_TYPES[t.kind].air ? add(unitCentre(t), m.aimOff ?? [0, 0, 0]) : unitCentre(t);
+      const near = t.alive ? closestApproach(m.p, p1, mark) : null;
       if (near && near.d < STARSTREAK_STRIKE) hit = { u: t, p: near.p };
     }
     else if (m.target !== undefined && !m.lure) {
@@ -2284,6 +2298,7 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   // darts find the towed gun's crew and a helicopter's skin, though both count as light armour
   if (kind === 'flechette' && FLECHETTE_EXPOSED.has(u.kind)) harm = FLECHETTE_EXPOSED_HARM * f;
   if (kind === 'starstreak' && STARSTREAK_SPARES.has(u.kind)) harm = 0;
+  if (kind === 'starstreak' && armorOf(u.kind) === 'light' && !UNIT_TYPES[u.kind].air) harm = STARSTREAK_GROUND * f;
   // the 30 mm stops a tank but cannot destroy it
   if (kind === 'round' && heavy) harm = Math.min(harm, Math.max(0, u.hp - IMMOBILE_HP));
   u.hp -= harm;
@@ -2351,7 +2366,7 @@ export function weaponAccuracy(weapon: Weapon, range: number, offNose: number, a
       return range < 300 ? 1 : stinger ? band(2500, 4500) : band(3000, 5000);
     case 'starstreak':
       if (off > HELLFIRE_ARC || range < STARSTREAK_MIN) return 0;
-      return band(4500, STARSTREAK_RANGE);
+      return band(air ? 4500 : STARSTREAK_SURE, STARSTREAK_RANGE);
   }
 }
 

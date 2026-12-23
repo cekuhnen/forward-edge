@@ -335,9 +335,9 @@ describe('enemy fire', () => {
 });
 
 describe('enemy line', () => {
-  it('3rd line crews do far less harm than 1st line crews', () => {
+  it('3rd line crews do far less harm than 1st line crews, the 2nd between', () => {
     const world = generateWorld(1986);
-    const harm = (line: 1 | 3) => {
+    const harm = (line: 1 | 2 | 3) => {
       let hits = 0;
       for (let s = 1; s <= 6; s++) {
         const c = createCombat(world, s * 7919);
@@ -352,7 +352,10 @@ describe('enemy line', () => {
     };
     const elite = harm(1);
     expect(elite).toBeGreaterThan(10);
-    expect(harm(3)).toBeLessThan(elite / 4);
+    const third = harm(3), second = harm(2);
+    expect(third).toBeLessThan(elite / 4);
+    expect(second).toBeGreaterThan(third);
+    expect(second).toBeLessThan(elite);
   });
 });
 
