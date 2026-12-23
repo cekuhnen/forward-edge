@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { paired } from './loadout';
+import { paired, storesFor } from './loadout';
+import { textWidth } from '../ui/font';
 import {
-  afterFlight, AIRCRAFT, companyLine, depotLine, shortOf, trimToDepot, DEPOT_REFILL, DEPOT_START, grounded, inDepot, newCompany, nextTurn, ready, REPLACEMENT, WING_CREW, wingReady, type Flight,
+  afterFlight, AIRCRAFT, fixCompany, companyLine, depotLine, shortOf, trimToDepot, DEPOT_REFILL, DEPOT_START, grounded, inDepot, newCompany, nextTurn, ready, REPLACEMENT, WING_CREW, wingReady, type Flight,
 } from './company';
 
-const none = { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0 };
+const none = { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0, starstreak: 0 };
 const flight = (over: Partial<Flight> = {}): Flight => ({ spent: none, aboard: none, lost: false, hits: 0, wounded: false, wingLost: false, ...over });
 /** The debrief's order: the war turn passes, then the flight is charged. */
 const turn = (c: ReturnType<typeof newCompany>, f: Flight, o = {}) => {
@@ -24,14 +25,14 @@ describe('the company', () => {
 
   it('pays for what was fired, and for what went down with the aircraft', () => {
     const c = newCompany();
-    turn(c, flight({ spent: { hellfire: 6, longbow: 0, rockets: 38, sidewinder: 0 }, aboard: { hellfire: 2, longbow: 0, rockets: 0, sidewinder: 2 } }));
-    expect(c.depot).toEqual({ hellfire: 18, longbow: DEPOT_START.longbow, rockets: DEPOT_START.rockets - 38, sidewinder: 8 });
-    turn(c, flight({ spent: { hellfire: 2, longbow: 0, rockets: 0, sidewinder: 0 }, aboard: { hellfire: 6, longbow: 0, rockets: 0, sidewinder: 2 }, lost: true }));
+    turn(c, flight({ spent: { hellfire: 6, longbow: 0, rockets: 38, sidewinder: 0, starstreak: 0 }, aboard: { hellfire: 2, longbow: 0, rockets: 0, sidewinder: 2, starstreak: 0 } }));
+    expect(c.depot).toEqual({ hellfire: 18, longbow: DEPOT_START.longbow, rockets: DEPOT_START.rockets - 38, sidewinder: 8, starstreak: DEPOT_START.starstreak });
+    turn(c, flight({ spent: { hellfire: 2, longbow: 0, rockets: 0, sidewinder: 0, starstreak: 0 }, aboard: { hellfire: 6, longbow: 0, rockets: 0, sidewinder: 2, starstreak: 0 }, lost: true }));
     // 18 + 8 refill (to the 24 cap) - 2 fired - 6 lost
     expect(c.depot.hellfire).toBe(16);
     expect(c.depot.sidewinder).toBe(6);
-    expect(inDepot(c, { hellfire: 16, longbow: 0, rockets: 0, sidewinder: 0 })).toBe(true);
-    expect(inDepot(c, { hellfire: 17, longbow: 0, rockets: 0, sidewinder: 0 })).toBe(false);
+    expect(inDepot(c, { hellfire: 16, longbow: 0, rockets: 0, sidewinder: 0, starstreak: 0 })).toBe(true);
+    expect(inDepot(c, { hellfire: 17, longbow: 0, rockets: 0, sidewinder: 0, starstreak: 0 })).toBe(false);
   });
 
   it('refills each turn to its start, faster in Easy, slower after a raid', () => {
@@ -112,7 +113,31 @@ describe('the arming screen and the depot', () => {
     trimToDepot(d, lb);
     expect(lb.pylons).toEqual(['empty', 'longbow', 'longbow', 'empty']);
     expect(d.depot.longbow).toBe(8);
-    expect(depotLine(c)).toBe(`HF 10 LB ${DEPOT_START.longbow} RKT ${DEPOT_START.rockets} AIM 0`);
+    expect(depotLine(c)).toBe(`HF10 LB${DEPOT_START.longbow} STK${DEPOT_START.starstreak} R${DEPOT_START.rockets} AA0`);
+    expect(depotLine(c, false)).toBe(`HF 10 RKT ${DEPOT_START.rockets} AIM 0`);
+    // full, both lines fit the 96 pixels under the station name
+    const full = newCompany();
+    expect(textWidth(depotLine(full), 'small')).toBeLessThanOrEqual(96);
+    expect(textWidth(depotLine(full, false), 'small')).toBeLessThanOrEqual(96);
+  });
+
+  it('Starstreaks (section 36): fired and lost ones come out of the depot, a launcher that is not there comes off', () => {
+    const c = newCompany();
+    turn(c, flight({ spent: { ...none, starstreak: 5 }, aboard: { ...none, starstreak: 3 }, lost: true }));
+    // the turn's refill can't top up a full depot; then 5 fired and 3 lost
+    expect(c.depot.starstreak).toBe(DEPOT_START.starstreak - 8);
+    nextTurn(c);
+    expect(c.depot.starstreak).toBe(DEPOT_START.starstreak - 8 + DEPOT_REFILL.starstreak);
+    c.depot.starstreak = 6;
+    const l = paired('starstreak', 'starstreak');
+    trimToDepot(c, l);
+    // outboard ones first, then the left inboard: one launcher of six is left
+    expect(l.pylons).toEqual(['empty', 'empty', 'starstreak', 'empty']);
+    expect(storesFor(l).starstreak).toBe(6);
+    // a company saved before the depot kept them gets its stock
+    const old = newCompany();
+    delete (old.depot as Partial<typeof old.depot>).starstreak;
+    expect(fixCompany(old).depot.starstreak).toBe(DEPOT_START.starstreak);
   });
 });
 

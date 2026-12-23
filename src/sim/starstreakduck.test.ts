@@ -58,6 +58,7 @@ function tally(world: World, range = RANGE) {
   for (let seed = 1; seed <= 80; seed++) {
     const { c, h, hind } = shot(world, seed, range);
     expect(c.stores.starstreak).toBe(1);
+    expect(c.spent.starstreak).toBe(1);
     let down = false;
     for (let t = 0; t < 8; t += DT) {
       stepCombat(c, h, world, idle(), DT);

@@ -12,13 +12,15 @@
 import type { Stores } from './combat';
 import { copyLoadout, storesFor, type Loadout } from './loadout';
 
-/** What the depot holds: laser Hellfires, Longbows, 2.75 in rockets, Sidewinders (and the Stingers). */
+/** What the depot holds: laser Hellfires, Longbows, 2.75 in rockets, Sidewinders (and the Stingers), Starstreaks. */
 export interface Depot {
   hellfire: number;
   /** Radar Hellfires (AGM-114L): few, and slow to come (PLAN.md section 30). */
   longbow: number;
   rockets: number;
   sidewinder: number;
+  /** Starstreaks (PLAN.md sections 26, 36): two launchers' worth, a launcher's worth less a few each turn. */
+  starstreak: number;
 }
 
 export interface Company {
@@ -32,10 +34,11 @@ export interface Company {
 }
 
 export const AIRCRAFT = 4;
-/** The depot at the start, and the most it holds: 24 Hellfires, 8 Longbows, 12 pods of 19 rockets, 8 Sidewinders. */
-export const DEPOT_START: Depot = { hellfire: 24, longbow: 8, rockets: 12 * 19, sidewinder: 8 };
-/** What reaches the depot each war turn: 8 Hellfires, 2 Longbows, 4 pods' worth of rockets, 2 Sidewinders. */
-export const DEPOT_REFILL: Depot = { hellfire: 8, longbow: 2, rockets: 4 * 19, sidewinder: 2 };
+/** The depot at the start, and the most it holds: 24 Hellfires, 8 Longbows, 12 pods of 19 rockets, 8 Sidewinders, 12 Starstreaks. */
+export const DEPOT_START: Depot = { hellfire: 24, longbow: 8, rockets: 12 * 19, sidewinder: 8, starstreak: 12 };
+/** What reaches the depot each war turn: 8 Hellfires, 2 Longbows, 4 pods' worth of rockets, 2 Sidewinders, 4 Starstreaks. */
+export const DEPOT_REFILL: Depot = { hellfire: 8, longbow: 2, rockets: 4 * 19, sidewinder: 2, starstreak: 4 };
+const KEYS = ['hellfire', 'longbow', 'rockets', 'sidewinder', 'starstreak'] as const;
 /** Easy flight: the depot refills this many times as fast. */
 export const EASY_REFILL = 2;
 /** A Hind raid put a forward base out of action: this share of the refill gets through. */
@@ -47,9 +50,10 @@ export const DAMAGE_MAX = 3;
 export const WOUNDED = 1;
 export const WING_CREW = 2;
 
-/** A company saved before the Longbow (PLAN.md section 30) gets its stock. */
+/** A company saved before the Longbow (PLAN.md section 30) or the depot's Starstreaks (section 36) gets its stock. */
 export function fixCompany(c: Company): Company {
   c.depot.longbow ??= DEPOT_START.longbow;
+  c.depot.starstreak ??= DEPOT_START.starstreak;
   return c;
 }
 
@@ -70,13 +74,13 @@ export function grounded(c: Company): 'wounded' | 'aircraft' | null {
 export const wingReady = (c: Company) => ready(c) >= 2 && c.wingCrew === 0;
 
 /** What a set of stores takes from the depot. */
-export function needOf(s: Pick<Stores, 'hellfire' | 'longbow' | 'rockets' | 'sidewinder'>): Depot {
-  return { hellfire: s.hellfire - s.longbow, longbow: s.longbow, rockets: s.rockets, sidewinder: s.sidewinder };
+export function needOf(s: Pick<Stores, 'hellfire' | 'longbow' | 'rockets' | 'sidewinder' | 'starstreak'>): Depot {
+  return { hellfire: s.hellfire - s.longbow, longbow: s.longbow, rockets: s.rockets, sidewinder: s.sidewinder, starstreak: s.starstreak };
 }
 
 /** The depot holds this much. */
 export function inDepot(c: Company, need: Depot): boolean {
-  return need.hellfire <= c.depot.hellfire && need.longbow <= c.depot.longbow && need.rockets <= c.depot.rockets && need.sidewinder <= c.depot.sidewinder;
+  return KEYS.every((k) => need[k] <= c.depot[k]);
 }
 
 /** What a flight did to the company. */
@@ -95,10 +99,7 @@ export interface Flight {
 }
 
 const take = (d: Depot, n: Depot) => {
-  d.hellfire = Math.max(0, d.hellfire - n.hellfire);
-  d.longbow = Math.max(0, d.longbow - n.longbow);
-  d.rockets = Math.max(0, d.rockets - n.rockets);
-  d.sidewinder = Math.max(0, d.sidewinder - n.sidewinder);
+  for (const k of KEYS) d[k] = Math.max(0, d[k] - (n[k] ?? 0));
 };
 
 /** A flight's cost to the company. Call after the war turn's nextTurn, so the counts mean "turns from now". */
@@ -122,9 +123,7 @@ export function nextTurn(c: Company, o: { easy?: boolean; raided?: boolean } = {
   c.pilotOut = Math.max(0, c.pilotOut - 1);
   c.wingCrew = Math.max(0, c.wingCrew - 1);
   const k = (o.easy ? EASY_REFILL : 1) * (o.raided ? RAIDED_REFILL : 1);
-  for (const key of ['hellfire', 'longbow', 'rockets', 'sidewinder'] as const) {
-    c.depot[key] = Math.min(DEPOT_START[key], c.depot[key] + Math.floor(DEPOT_REFILL[key] * k));
-  }
+  for (const key of KEYS) c.depot[key] = Math.min(DEPOT_START[key], c.depot[key] + Math.floor(DEPOT_REFILL[key] * k));
 }
 
 /** The transit page's line: "3 OF 4 AIRCRAFT READY, 14 HELLFIRES". */
@@ -154,7 +153,12 @@ export function trimToDepot(c: Company, l: Loadout) {
   }
 }
 
-/** The arming screen's depot line, small: "HF 14 LB 8 RKT 190 AIM 6" (no room for the word DEPOT beside the Longbows). */
-export function depotLine(c: Company): string {
-  return `HF ${c.depot.hellfire} LB ${c.depot.longbow} RKT ${c.depot.rockets} AIM ${c.depot.sidewinder}`;
+/**
+ * The arming screen's depot line, small, in the 96 pixels under the station name. The 1989 cockpit
+ * loads neither Longbows nor Starstreaks: "HF 14 RKT 190 AIM 6". The modern one has all five, packed:
+ * "HF14 LB8 STK12 R190 AA6" (AA: the Sidewinders and Stingers share it).
+ */
+export function depotLine(c: Company, modern = true): string {
+  const d = c.depot;
+  return modern ? `HF${d.hellfire} LB${d.longbow} STK${d.starstreak} R${d.rockets} AA${d.sidewinder}` : `HF ${d.hellfire} RKT ${d.rockets} AIM ${d.sidewinder}`;
 }

@@ -164,8 +164,8 @@ export interface FlightReport {
   orbat?: Orbat;
   style?: FlightStyle;
   /** For the company's depot (company.ts): missiles and rockets fired, and what was still aboard at the end. */
-  spent?: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
-  aboard?: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
+  spent?: { hellfire: number; longbow: number; rockets: number; sidewinder: number; starstreak: number };
+  aboard?: { hellfire: number; longbow: number; rockets: number; sidewinder: number; starstreak: number };
   /** The AI wingman went down. */
   wingLost?: boolean;
 }

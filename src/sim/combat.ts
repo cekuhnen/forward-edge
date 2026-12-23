@@ -276,7 +276,7 @@ export interface Combat {
   hindsWary?: boolean;
   /** Missiles and rockets fired this flight, every rearm included: the company's depot pays (company.ts). */
   /** Fired, for the company's depot: laser Hellfires and Longbows apart. */
-  spent: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
+  spent: { hellfire: number; longbow: number; rockets: number; sidewinder: number; starstreak: number };
   selected: Weapon;
   /** With rockets up: which warhead fires (5 again switches, when both are aboard). */
   warhead: Warhead;
@@ -848,7 +848,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     blasts: [],
     stores: { ...FULL_STORES },
     stingers: false,
-    spent: { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0 },
+    spent: { hellfire: 0, longbow: 0, rockets: 0, sidewinder: 0, starstreak: 0 },
     selected: 'cannon',
     warhead: 'he',
     hellfireKind: 'laser',
@@ -1475,6 +1475,7 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   if (UNIT_TYPES[t.kind].armor === 'bunker') return note(c, 'NO STARSTREAK ON BUNKERS');
   if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
   s.starstreak--;
+  c.spent.starstreak++;
   c.firedAt = c.time;
   // a co-op guest's Hind is the host's: tell it, so it may catch the flash and duck (section 35)
   const co = c.coop;

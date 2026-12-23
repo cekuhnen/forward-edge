@@ -611,7 +611,7 @@ export class ArmingScreen extends Menu {
       button(g, this.hits, { x: 9, y: 169, w: 96, h: 9 }, `W: ${mixName(pod, mix)}`, () => this.cycleMix(1), { style: 'grey', font: 'small' });
     } else if (!short && this.modern && isHellfirePod(pod)) {
       button(g, this.hits, { x: 9, y: 169, w: 96, h: 9 }, pod === 'longbow' ? 'W: LONGBOW, RADAR' : 'W: LASER', () => this.cycleMix(1), { style: 'grey', font: 'small' });
-    } else if (company) g.text(short ? 'NOT IN THE DEPOT' : depotLine(company), 57, 172, short ? '#ff4030' : METAL.hi, 'small', 'center');
+    } else if (company) g.text(short ? 'NOT IN THE DEPOT' : depotLine(company, this.modern), 57, 172, short ? '#ff4030' : METAL.hi, 'small', 'center');
     else g.text('CLICK STATION THEN WEAPON', 57, 172, METAL.hi, 'small', 'center');
 
     // --- +/- bars on blue
