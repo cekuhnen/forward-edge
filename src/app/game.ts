@@ -427,8 +427,8 @@ export class Game {
     if (cu.shell) calls.push({ x: cu.shell.aim[0], z: cu.shell.aim[2], r: 20, label: cu.shell.splash ? 'LASE' : 'CPHD' });
     return {
       calls,
-      // the Copperheads left ride along (the panel is short): "2 LEFT, 2 CPHD"
-      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT${hasCopperhead(c) ? `, ${cu.left} CPHD` : ''}`,
+      // the Copperheads left ride along, the panel is short: "3 + 2 CPHD" is 3 missions and 2 Copperheads
+      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : hasCopperhead(c) ? `${missionsLeft(c)} + ${cu.left} CPHD` : `${missionsLeft(c)} LEFT`,
       mortars: !tubes ? null : mo.mission ? 'FIRING' : c.time < mo.readyAt ? 'RELAYING' : `${mo.missions} LEFT`,
     };
   }
