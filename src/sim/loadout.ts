@@ -25,7 +25,7 @@ export type Pod = 'hellfire' | 'longbow' | 'rockets19' | 'rockets7' | 'starstrea
  */
 export type RocketMix = 'he' | 'he12' | 'fl12' | 'fl';
 
-/** What both wingtips carry: a Sidewinder, two Stingers or one Starstreak each, or nothing. */
+/** What both wingtips carry: a Sidewinder, two Stingers or two Starstreaks each, or nothing. */
 export type Tip = 'aim9' | 'stinger' | 'starstreak' | 'empty';
 
 /** Four of a kind, one per wing station, 1 to 4 from left outboard to right outboard. */
@@ -51,10 +51,11 @@ export const PODS_1989: Pod[] = PODS.filter((p) => p !== 'starstreak' && p !== '
 export const isHellfirePod = (p: Pod) => p === 'hellfire' || p === 'longbow';
 /** Starstreaks in one pylon's launcher, and on one wingtip. */
 export const STARSTREAK_POD = 6;
-export const STARSTREAK_TIP = 1;
+/** Two a tip on a two-round launcher, like the Stingers. */
+export const STARSTREAK_TIP = 2;
 /** Stingers on one wingtip's launcher (two-round, as on the air-to-air Stinger installation). */
 export const STINGER_TIP = 2;
-export const TIP_NAMES: Record<Tip, string> = { aim9: 'AIM-9L', stinger: '4 STINGER', starstreak: '2 STARSTREAK', empty: 'EMPTY' };
+export const TIP_NAMES: Record<Tip, string> = { aim9: 'AIM-9L', stinger: '4 STINGER', starstreak: '4 STARSTREAK', empty: 'EMPTY' };
 /** What the wingtips take in each cockpit: the 1989 one only Sidewinders. */
 export const TIPS: Tip[] = ['aim9', 'stinger', 'starstreak', 'empty'];
 export const TIPS_1989: Tip[] = ['aim9', 'empty'];
@@ -67,8 +68,8 @@ export const SLOT_OF = (i: number): 'outer' | 'inner' => (i === 0 || i === 3 ? '
 /** One station's load, pounds. */
 /** A Longbow is about 8 lb heavier than a laser Hellfire (49 kg against 45). */
 const POD_LB: Record<Pod, number> = { hellfire: 470, longbow: 500, rockets19: 520, rockets7: 230, starstreak: 330, empty: 0 };
-/** One wingtip's load, pounds: a Sidewinder on its rail, a two-round Stinger launcher, a Starstreak. */
-const TIP_LB: Record<Tip, number> = { aim9: 190, stinger: 95, starstreak: 70, empty: 0 };
+/** One wingtip's load, pounds: a Sidewinder on its rail, a two-round Stinger launcher, a two-round Starstreak launcher. */
+const TIP_LB: Record<Tip, number> = { aim9: 190, stinger: 95, starstreak: 115, empty: 0 };
 /** Missiles on one wingtip. */
 const TIP_COUNT: Record<Tip, number> = { aim9: 1, stinger: STINGER_TIP, starstreak: STARSTREAK_TIP, empty: 0 };
 const ROUND_LB = 0.75;

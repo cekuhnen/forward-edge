@@ -406,7 +406,7 @@ const TILES: Tile[] = [
   { icon: 'rockets7', lines: ['2.75" FFAR', 'POD X 7'], pod: 'rockets7' },
   { icon: 'rockets19', lines: ['2.75" FFAR', 'POD X 19'], pod: 'rockets19' },
   { icon: 'sidewinder', lines: ['AIM-9L', 'SIDEWINDER'], pod: null, tip: 'aim9' },
-  // the Starstreak goes on a pylon (six) or the wingtips (one each)
+  // the Starstreak goes on a pylon (six) or the wingtips (two each)
   { icon: 'starstreak', lines: ['HVM', 'STARSTREAK'], pod: 'starstreak', tip: 'starstreak', modern: true },
   { icon: 'stinger', lines: ['FIM-92 X2 A TIP', 'STINGER'], pod: null, tip: 'stinger', modern: true },
 ];

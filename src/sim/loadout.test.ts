@@ -64,9 +64,9 @@ describe('rocket warheads', () => {
 });
 
 describe('Starstreak loads', () => {
-  it('two on the wingtips instead of the Sidewinders, six a pylon', () => {
+  it('four on the wingtips instead of the Sidewinders, six a pylon', () => {
     const tips: Loadout = copyLoadout(DEFAULT_LOADOUT, { tips: 'starstreak' });
-    expect(storesFor(tips).starstreak).toBe(2);
+    expect(storesFor(tips).starstreak).toBe(4);
     expect(storesFor(tips).sidewinder).toBe(0);
     const pods: Loadout = paired('starstreak', 'starstreak');
     expect(storesFor(pods).starstreak).toBe(24);
@@ -119,7 +119,7 @@ describe('what is left on each station', () => {
 
   it('full: each station as loaded, left to right', () => {
     const l: Loadout = paired('rockets19', 'starstreak', { tips: 'starstreak' });
-    expect(show(l)).toEqual(['starstreak:1', 'rockets19:19', 'starstreak:6', 'starstreak:6', 'rockets19:19', 'starstreak:1']);
+    expect(show(l)).toEqual(['starstreak:2', 'rockets19:19', 'starstreak:6', 'starstreak:6', 'rockets19:19', 'starstreak:2']);
   });
 
   it('the tips empty first, then outboard, then inboard; a pair shares what is left', () => {

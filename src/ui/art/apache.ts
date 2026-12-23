@@ -85,9 +85,10 @@ function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder' | 'streak' 
     shape(g, v, [[x - 1.3, WING_Y - 9], [x - 3.2, WING_Y - 7], [x + 3.2, WING_Y - 7], [x + 1.3, WING_Y - 9]], C.winder);
     return;
   }
-  // a Starstreak on the wingtip rail: slimmer and shorter than the Sidewinder
+  // two Starstreaks side by side on their wingtip launcher: a little longer than the Stingers
   if (p === 'streak') {
-    missile(g, v, x, WING_Y - 13, 26, 2, C.winder, '#ffffff');
+    rect(g, v, x - 3, WING_Y - 3, 6, 6, C.bodyLo, C.line);
+    for (const dx of [-1.6, 1.6]) missile(g, v, x + dx, WING_Y - 12, 24, 1.6, C.winder, '#ffffff');
     return;
   }
   // two Stingers side by side on their launcher: smaller than the Sidewinder
