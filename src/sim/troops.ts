@@ -116,7 +116,7 @@ const SPACING = 90;
 const BASE_CLEAR = 1200;
 /** A position keeps this far from the middle of an enemy group, metres: out of sight while both sit still. */
 export const GROUP_CLEAR = 1700;
-/** The battery stands this far behind the first position, metres. */
+/** The battery stands this far behind the middle of our line, metres. */
 export const GUNS_BACK_MIN = 3000;
 export const GUNS_BACK_MAX = 5000;
 
@@ -247,16 +247,31 @@ export function positions(world: World, map: WarMap, seed: number, groups: UnitG
   return out;
 }
 
-/** The battery's place: GUNS_BACK behind the first position, in a zone of ours. Null if none fits. */
-export function batteryPlace(world: World, map: WarMap, first: Position, seed: number): { x: number; z: number } | null {
+/**
+ * The battery's place: GUNS_BACK behind the middle of our line, facing the way the line faces on
+ * the whole, in a zone of ours. A direct-support battery stands central to the front it covers,
+ * so its reach takes in both ends. If no spot fits there, behind the position nearest the middle.
+ * Null if none fits.
+ */
+export function batteryPlace(world: World, map: WarMap, ps: Position[], seed: number): { x: number; z: number; heading: number } | null {
+  if (!ps.length) return null;
   const rand = rng(seed * 53 + 7);
-  const fx = Math.sin(first.heading), fz = -Math.cos(first.heading);
-  for (let k = 0; k < 40; k++) {
-    const back = GUNS_BACK_MIN + rand() * (GUNS_BACK_MAX - GUNS_BACK_MIN);
-    const side = (rand() - 0.5) * 1500;
-    const x = first.x - fx * back - fz * side, z = first.z - fz * back + fx * side;
-    if (map.zones[zoneAt(map.layout, x, z)].owner !== 'us' || !parkable(world, x, z)) continue;
-    return { x, z };
+  const cx = ps.reduce((a, p) => a + p.x, 0) / ps.length, cz = ps.reduce((a, p) => a + p.z, 0) / ps.length;
+  // the line's facing on the whole: the mean of each position's facing
+  let fx = ps.reduce((a, p) => a + Math.sin(p.heading), 0), fz = ps.reduce((a, p) => a - Math.cos(p.heading), 0);
+  const fl = Math.hypot(fx, fz);
+  if (fl < 0.1) [fx, fz] = [Math.sin(ps[0].heading), -Math.cos(ps[0].heading)];
+  else [fx, fz] = [fx / fl, fz / fl];
+  const near = [...ps].sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
+  const from = [{ x: cx, z: cz, fx, fz }, ...near.map((p) => ({ x: p.x, z: p.z, fx: Math.sin(p.heading), fz: -Math.cos(p.heading) }))];
+  for (const o of from) {
+    for (let k = 0; k < 40; k++) {
+      const back = GUNS_BACK_MIN + rand() * (GUNS_BACK_MAX - GUNS_BACK_MIN);
+      const side = (rand() - 0.5) * 1500;
+      const x = o.x - o.fx * back - o.fz * side, z = o.z - o.fz * back + o.fx * side;
+      if (map.zones[zoneAt(map.layout, x, z)].owner !== 'us' || !parkable(world, x, z)) continue;
+      return { x, z, heading: headingTo(o.fx, o.fz) };
+    }
   }
   return null;
 }
@@ -282,9 +297,9 @@ export function placeTroops(world: World, map: WarMap, seed: number, groups: Uni
     });
   }
   const guns = BATTERY[REGION.id];
-  const at = ps.length && guns.length ? batteryPlace(world, map, ps[0], seed) : null;
+  const at = ps.length && guns.length ? batteryPlace(world, map, ps, seed) : null;
   if (at) {
-    const h = ps[0].heading;
+    const h = at.heading;
     const rx = Math.cos(h), rz = Math.sin(h);
     guns.forEach((kind, i) => {
       // the guns in a line, the truck behind them

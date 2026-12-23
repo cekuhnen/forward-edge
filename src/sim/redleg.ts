@@ -33,6 +33,7 @@ import { ICM_MISSIONS, ICM_SHEAF, icmBurst, shellSet, stepShell, type Shell } fr
 import { callCopperhead, createCopperheads, stepCopperhead, type Copperheads } from './copperhead';
 import { liveFixes } from './postfix';
 import { PRONE_REACH, proneNow, shelledAt } from './react';
+import { REGION, type RegionId } from './region';
 import { gridRef, terrainHeight, type World } from './terrain';
 import { armorOf, type Armor, type Unit } from './units';
 import type { Vec3 } from './vec';
@@ -99,8 +100,13 @@ export function createRedleg(): Redleg {
   return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS };
 }
 
-/** The battery reaches this far from its guns, metres. */
-export const REACH = 18000;
+/**
+ * The battery reaches this far from its guns with HE, metres, by region: the M109A2/A3's
+ * 39-calibre tube (M185) throws the M107 18.1 km; the short-tube M109 of 1966 (M126) 14.6 km.
+ * The airborne has no battery.
+ */
+export const GUN_REACH: Record<RegionId, number> = { europe: 18100, mideast: 18100, seasia: 14600, camerica: 0 };
+export const gunReach = () => GUN_REACH[REGION.id];
 /** No fire within this of our own troops, metres. */
 export const DANGER_CLOSE_OURS = 600;
 /** It fires within this of you, but warns you, metres. */
@@ -217,7 +223,7 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
   if (c.time < r.readyAt) return unable(c, `GUNS RELAYING, ${Math.ceil(r.readyAt - c.time)} SECONDS`);
   const t = fireTarget(c, mapIns, world);
   if (!t) return unable(c, 'NO TARGET. LOCK, STORE OR MARK ONE');
-  if (Math.hypot(t.aim[0] - g[0].x, t.aim[2] - g[0].z) > REACH) return unable(c, 'OUT OF RANGE');
+  if (Math.hypot(t.aim[0] - g[0].x, t.aim[2] - g[0].z) > gunReach()) return unable(c, 'OUT OF RANGE');
   if (nearOurs(c, t.aim)) return unable(c, 'DANGER CLOSE, UNABLE');
   const once = kind === 'fire' && left >= AT_ONCE_COST && atOnceOn(c, t);
   // ICM on a fire mission only; the setting goes back to HE once it is fired

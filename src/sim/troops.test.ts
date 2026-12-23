@@ -4,6 +4,7 @@ import { createThreatStates, HIND_SALVOS } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { rng, wrapPi } from './math';
 import { generateMission, objectiveDone } from './mission';
+import { GUN_REACH } from './redleg';
 import { setRegion } from './region';
 import { generateWorld, onLowland, terrainHeight, type World, type XZ } from './terrain';
 import {
@@ -99,15 +100,29 @@ describe('our positions', () => {
     expect(at(weak)).toHaveLength(0);
   });
 
-  it('have a battery 3 to 5 km behind the first, in our ground', () => {
-    const first = positions(world, map, 7, groups)[0];
-    const b = batteryPlace(world, map, first, 7)!;
+  it('have a battery 3 to 5 km behind the middle of the line, in our ground', () => {
+    const ps = positions(world, map, 7, groups);
+    const b = batteryPlace(world, map, ps, 7)!;
     expect(b).not.toBeNull();
-    const back = -((b.x - first.x) * Math.sin(first.heading) - (b.z - first.z) * Math.cos(first.heading));
+    const cx = ps.reduce((a, p) => a + p.x, 0) / ps.length, cz = ps.reduce((a, p) => a + p.z, 0) / ps.length;
+    const fx = Math.sin(b.heading), fz = -Math.cos(b.heading);
+    const back = -((b.x - cx) * fx + (b.z - cz) * fz);
     expect(back).toBeGreaterThanOrEqual(GUNS_BACK_MIN - 1);
     expect(back).toBeLessThanOrEqual(GUNS_BACK_MAX + 1);
     expect(map.zones[zoneAt(map.layout, b.x, b.z)].owner).toBe('us');
     expect(placeTroops(world, map, 7, groups, 0).filter((u) => u.kind === 'm109')).toHaveLength(3);
+  });
+
+  it('put every position within the guns\' reach, with room to shoot past it', () => {
+    let worst = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const ps = positions(world, map, seed, groups);
+      const b = batteryPlace(world, map, ps, seed);
+      if (!b) continue;
+      for (const p of ps) worst = Math.max(worst, Math.hypot(p.x - b.x, p.z - b.z));
+    }
+    // a target a couple of km past the farthest position is still in reach
+    expect(worst).toBeLessThan(GUN_REACH.europe - 2000);
   });
 
   it('come with the war: none without it, the same for the briefing and the flight', () => {

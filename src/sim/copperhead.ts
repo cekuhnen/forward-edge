@@ -21,7 +21,7 @@ import { MATE_TIMEOUT, type Body } from './coop';
 import { gauss } from './math';
 import { shelledAt } from './react';
 import { DANGER_CLOSE_OURS as MORTAR_DANGER_CLOSE } from './mortars';
-import { DANGER_CLOSE_YOU, ground, guns, KILL_REACH, NEAR_REACH, nearOurs, REACH, REST, SHOT_AFTER, shellHits } from './redleg';
+import { DANGER_CLOSE_YOU, ground, guns, KILL_REACH, NEAR_REACH, nearOurs, REST, SHOT_AFTER, shellHits } from './redleg';
 import { REGION, type RegionId } from './region';
 import { teamSpot } from './team';
 import { gridRef, type World } from './terrain';
@@ -54,6 +54,8 @@ export interface Copperheads {
 export const COPPERHEADS = 2;
 /** Regions whose guns have them. */
 export const COPPERHEAD_REGIONS: ReadonlySet<RegionId> = new Set(['europe', 'mideast']);
+/** The M712 reaches less far than HE from the same tube, metres: about 16 km from the M109A2/A3. */
+export const COPPERHEAD_REACH = 16000;
 /** Seconds of flight after SHOT: COPPERHEAD_FLIGHT[0] near the guns to [1] at full reach. */
 export const COPPERHEAD_FLIGHT = [20, 30];
 /** The last seconds of flight, when the seeker looks for the spot. */
@@ -108,12 +110,12 @@ export function callCopperhead(c: Combat, h: Body, world: World, free: boolean):
   const t = laserSpots(c)[0];
   if (!t) return unable(c, 'COPPERHEAD NEEDS A LASER SPOT');
   const dist = Math.hypot(t.x - g[0].x, t.z - g[0].z);
-  if (dist > REACH) return unable(c, 'OUT OF RANGE');
+  if (dist > COPPERHEAD_REACH) return unable(c, 'OUT OF RANGE');
   // a precise shell: it may fall as near our troops as the mortars do
   if (nearOurs(c, [t.x, t.y, t.z], MORTAR_DANGER_CLOSE)) return unable(c, 'DANGER CLOSE, UNABLE');
   cu.left--;
   if (!free) c.help.fire++;
-  const flight = COPPERHEAD_FLIGHT[0] + (COPPERHEAD_FLIGHT[1] - COPPERHEAD_FLIGHT[0]) * Math.min(1, dist / REACH);
+  const flight = COPPERHEAD_FLIGHT[0] + (COPPERHEAD_FLIGHT[1] - COPPERHEAD_FLIGHT[0]) * Math.min(1, dist / COPPERHEAD_REACH);
   const shotAt = c.time + SHOT_AFTER;
   cu.shell = {
     target: t.id, aim: ground(world, t.x, t.z), shot: false, shotAt, due: shotAt + flight, splash: false,
