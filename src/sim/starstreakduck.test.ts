@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
-import { createThreatStates, duckSpot } from './enemy';
+import { createCombat, damage, stepCombat, type Combat, type CombatInput } from './combat';
+import { createThreatStates, duckSpot, WARY_AGL, WARY_WAIT } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit } from './units';
@@ -97,3 +97,66 @@ describe('a Hind against a Starstreak', () => {
     expect(r.escaped).toBeLessThanOrEqual(2);
   });
 });
+
+/** A second Hind beside the first, in this mode, at (x, z). */
+function another(world: World, c: Combat, x: number, z: number, mode: 'wait' | 'attack'): Unit {
+  const u: Unit = {
+    id: c.units.length, kind: 'hind', x, y: terrainHeight(world, x, z) + 25, z, heading: Math.PI, hp: UNIT_TYPES.hind.hp, alive: true, enemy: true, group: 1,
+    air: { vx: 0, vy: 0, vz: 0, mode, modeTime: 0, gunCool: 99, aam: 0, falling: false },
+  };
+  c.units.push(u);
+  c.los.push(true);
+  c.threats = createThreatStates(c.units);
+  spot(c, u.id);
+  return u;
+}
+
+const agl = (world: World, u: Unit) => u.y - terrainHeight(world, u.x, u.z);
+
+describe('Hinds after losing one to a Starstreak (section 34)', () => {
+  it('a Starstreak kill makes the rest wary; other kills do not', () => {
+    const world = flatWorld();
+    const { c, h, hind } = shot(world, 1, RANGE);
+    for (let t = 0; t < 8 && hind.alive; t += DT) stepCombat(c, h, world, idle(), DT);
+    expect(hind.alive).toBe(false);
+    expect(c.hindsWary).toBe(true);
+    const other = shot(world, 2, RANGE);
+    damage(other.c, other.hind, 'sidewinder', 1);
+    damage(other.c, other.hind, 'hellfire', 1);
+    expect(other.hind.alive).toBe(false);
+    expect(other.c.hindsWary).toBeFalsy();
+  });
+
+  it('a waiting Hind sinks from 15 m to WARY_WAIT', () => {
+    const world = flatWorld();
+    const run = (wary: boolean) => {
+      const { c, h } = shot(world, 3, RANGE);
+      c.missiles = [];
+      const u = another(world, c, 3000, -9000, 'wait');
+      c.hindsWary = wary;
+      for (let t = 0; t < 6; t += DT) stepCombat(c, h, world, idle(), DT);
+      return agl(world, u);
+    };
+    expect(run(false)).toBeCloseTo(15, 0);
+    expect(run(true)).toBeCloseTo(WARY_WAIT, 0);
+  });
+
+  it('coming in to attack, it stays at WARY_AGL until its own missiles reach, then comes up', () => {
+    const world = flatWorld();
+    const { c, h } = shot(world, 4, RANGE);
+    c.missiles = [];
+    c.units[0].alive = false;
+    const u = another(world, c, 0, -6000, 'attack');
+    c.hindsWary = true;
+    let far = 0, near = 0;
+    for (let t = 0; t < 60; t += DT) {
+      stepCombat(c, h, world, idle(), DT);
+      const d = Math.hypot(u.x, u.z);
+      if (d > 4000 && d < 5000) far = Math.max(far, agl(world, u));
+      if (d < 3000) near = Math.max(near, agl(world, u));
+    }
+    expect(far).toBeLessThan(WARY_AGL + 1.5);
+    expect(near).toBeGreaterThan(25);
+  });
+});
+

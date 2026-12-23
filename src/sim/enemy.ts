@@ -265,6 +265,15 @@ const DUCK_TURN = 1.2;
 const DUCK_SINK = 14;
 /** It stays down this long, seconds, then comes back up into the fight. */
 export const HIND_DUCK = 8;
+/**
+ * Once a Hind has fallen to a Starstreak, the rest have heard (Combat.hindsWary, PLAN.md section 34):
+ * they fly this low, metres over the ground, wait this low, and come up to fight only inside their
+ * own missiles' reach (HIND_AAM_MAX), where a Starstreak shot leaves no time to duck anyway.
+ */
+export const WARY_AGL = 10;
+export const WARY_WAIT = 6;
+const HIND_AGL = 25;
+const HIND_WAIT = 15;
 /** Crippled, it flies home this much slower and this low, puffing smoke. */
 const CRIPPLED_SPEED = 0.75;
 const CRIPPLED_AGL = 12;
@@ -1362,7 +1371,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   }
 
   let speed = 0;
-  let wantY = terrainHeight(world, u.x, u.z) + 15;
+  const wary = !!c.hindsWary;
+  const cruise = wary ? WARY_AGL : HIND_AGL;
+  let wantY = terrainHeight(world, u.x, u.z) + (wary ? WARY_WAIT : HIND_WAIT);
   if (breaking && a.duck) {
     // diving for cover from a Starstreak: turn for the spot, slow to stop on it, down on the ground
     const dx = a.duck[0] - u.x, dz = a.duck[1] - u.z;
@@ -1388,7 +1399,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       let diff = sortie.heading - u.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
-      ({ wantY, speed } = hindPath(world, u, speed, 25, HIND_LOOK));
+      ({ wantY, speed } = hindPath(world, u, speed, cruise, HIND_LOOK));
     }
   } else if (a.mode === 'raid' && (a.raidHold ?? 0) > 0) {
     // a raider waiting on the ground to lift off on time
@@ -1402,8 +1413,9 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
     }
-    ({ wantY, speed } = hindPath(world, u, speed, u.crippled ? CRIPPLED_AGL : 25, HIND_LOOK));
-    if (a.mode === 'attack') wantY = Math.max(wantY, prey[1] + 5);
+    ({ wantY, speed } = hindPath(world, u, speed, u.crippled ? Math.min(CRIPPLED_AGL, cruise) : cruise, HIND_LOOK));
+    // up over its prey to fight; wary, only once its missiles reach
+    if (a.mode === 'attack' && (!wary || preyDist < HIND_AAM_MAX)) wantY = Math.max(wantY, prey[1] + 5);
   }
   a.vx = Math.sin(u.heading) * speed;
   a.vz = -Math.cos(u.heading) * speed;

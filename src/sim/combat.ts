@@ -272,6 +272,8 @@ export interface Combat {
   stores: Stores;
   /** The air-to-air missiles aboard are Stingers, not Sidewinders: the Kiowa's, or the Apache's wingtip pairs. */
   stingers: boolean;
+  /** A Hind has fallen to a Starstreak this flight: the others fly low (enemy.ts WARY_AGL, PLAN.md section 34). */
+  hindsWary?: boolean;
   /** Missiles and rockets fired this flight, every rearm included: the company's depot pays (company.ts). */
   /** Fired, for the company's depot: laser Hellfires and Longbows apart. */
   spent: { hellfire: number; longbow: number; rockets: number; sidewinder: number };
@@ -2286,6 +2288,7 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
     if (!by && c.lock === u.id) note(c, u.blind ? 'TARGET OUT OF ACTION' : 'TARGET IMMOBILIZED');
   }
   if (u.hp > 0 || !u.alive) return;
+  if (kind === 'starstreak' && u.kind === 'hind' && u.enemy) c.hindsWary = true;
   // your own kills: with what, and from how far (the enemy learns from it, learn.ts)
   if (!by) {
     u.downBy = kind;
