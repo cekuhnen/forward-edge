@@ -138,7 +138,8 @@ describe('our mortars', () => {
       site += [0, 1, 2].filter((i) => !c.units[i].alive).length;
       if (!c.units[3].alive) tank++;
     }
-    expect(site).toBeGreaterThanOrEqual(8);
+    // the infantry go to ground after the ranging round (react.ts, 36.2), so fewer of them go
+    expect(site).toBeGreaterThanOrEqual(6);
     expect(tank).toBeLessThan(4);
   });
 

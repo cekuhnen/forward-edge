@@ -53,7 +53,7 @@ import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
-import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
+import { callForFire, createRedleg, stepRedleg, type FireCall, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
 import { armorOf, placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
@@ -226,7 +226,7 @@ export interface CombatInput {
   /** G: call the ground team to lase, or stand them down. */
   callTeam?: boolean;
   /** K: the mortars or our battery; Shift+K: our battery; Shift+K twice: a heavy barrage (redleg.ts, mortars.ts). */
-  callFire?: 'fire' | 'guns' | 'barrage';
+  callFire?: FireCall;
   /** The INS cross, while the sector map is up: a point to call fire on. */
   mapIns?: [number, number] | null;
   /** J: send the scout helicopter forward, or to a new station facing you. */

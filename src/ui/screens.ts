@@ -114,7 +114,7 @@ const KEY_PAGES: { title: string; keys: KeyLine[] }[] = [
     ['T', 'STORE TARGET, SHIFT+T CLEAR', ['KeyT']],
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER', ['KeyF', 'KeyC']],
     ['G   J', 'SPOTTER LASE / SCOUT FORWARD', ['KeyG', 'KeyJ']],
-    ['K', 'FIRE: MORTARS, ELSE GUNS', ['KeyK']],
+    ['K  SEMI', 'MORTARS, ELSE GUNS / COPPERHEAD', ['KeyK', 'Semicolon']],
     ['SHIFT', 'WITH K: GUNS. TWICE: BARRAGE'],
     ['PERIOD', 'WINGMAN ORDERS, THEN 1-5', ['Period']],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],

@@ -63,6 +63,8 @@ export interface UnitMove {
   wait: number;
   /** Backing into a hull-down spot, facing where they think you are (20.7). */
   hull?: { faceX: number; faceZ: number };
+  /** Driving off from our shells (36.2): at SHELLED_MOVES speed. */
+  shelled?: boolean;
 }
 
 /** A spot a group's guns are laid on: show yourself near it and they need no time to track (20.7). */
@@ -98,6 +100,24 @@ const MOVES: Partial<Record<UnitKind, { speed: number; near: number; far: number
 };
 /** Seconds in cover before going back. */
 const COVER_WAIT = 60;
+// 36.2: our shells give themselves away. The ranging round (or any burst of ours) within
+// ALARM_RANGE alerts a group: after SHELLED_DELAY its vehicles drive a short way to new spots and
+// stay there; its infantry go to ground. Towed guns (S-60) and bunkers cannot run.
+/** Who drives off from our shells, how fast (m/s) and how far (metres). */
+const SHELLED_MOVES: Partial<Record<UnitKind, { speed: number; near: number; far: number }>> = {
+  tank: { speed: 6, near: 60, far: 150 },
+  bmp: { speed: 7, near: 60, far: 150 },
+  btr: { speed: 7, near: 60, far: 150 },
+  zsu: { speed: 6, near: 60, far: 150 },
+  sa9: { speed: 7, near: 60, far: 150 },
+  truck: { speed: 8, near: 60, far: 150 },
+};
+/** Seconds from the burst until they drive off: crews mount and start up. */
+export const SHELLED_DELAY: [number, number] = [4, 8];
+/** Infantry go to ground this long after a burst near them, and a shell then reaches only PRONE_REACH of its usual killing distance. */
+export const PRONE_DELAY = 1.5;
+export const PRONE_TIME = 60;
+export const PRONE_REACH = 0.5;
 /** Inside this angle of the guessed bearing the search sees you better. */
 export const SEARCH_CONE = 30 * (Math.PI / 180);
 /** In the cone, their eyes reach this much farther and they track this much faster. */
@@ -172,6 +192,10 @@ export function createReactions() {
     laid: new Map<number, LaidOn>(),
     /** Where each group last searched for you after a shot: the true spot, by group id (20.7). */
     searched: new Map<number, LaidOn>(),
+    /** Units about to drive off from our shells: unit id, when, and away from where (36.2). */
+    pendingShelled: [] as { id: number; at: number; from: Vec3 }[],
+    /** Infantry lying flat under our shells: from when, until when, by unit id (36.2). */
+    prone: new Map<number, { from: number; until: number }>(),
     /** Last "smoke" and "moving" radio calls. */
     calledAt: -99,
     /** The clouds on the world, for the drawing (the same list as world.smoke, as of the last step). */
@@ -195,6 +219,60 @@ export function alarmAt(c: Combat, world: World, at: Vec3, from?: Vec3) {
     alarmGroup(c, world, g, at);
     if (from && LAID_LINES.has(c.line)) c.react.laid.set(g, { at: [...from] as Vec3, until: c.time + LAID_TIME });
   }
+}
+
+/**
+ * A shell or bomb of ours bursts at `at` (36.2): every enemy group with a ground unit within
+ * ALARM_RANGE gets ready to drive off, and its infantry go to ground.
+ */
+export function shelledAt(c: Combat, at: Vec3) {
+  const r = c.react;
+  if (!r.on) return;
+  const hit = new Set<number>();
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air || u.post) continue;
+    if (Math.hypot(u.x - at[0], u.z - at[2]) < ALARM_RANGE) hit.add(u.group);
+  }
+  if (!hit.size) return;
+  const waiting = new Set(r.pendingShelled.map((p) => p.id));
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air || u.post || !hit.has(u.group)) continue;
+    if (u.kind === 'infantry') {
+      const was = r.prone.get(u.id);
+      r.prone.set(u.id, { from: was && was.until > c.time ? was.from : c.time + PRONE_DELAY, until: c.time + PRONE_TIME });
+    } else if (SHELLED_MOVES[u.kind] && !u.immobile && !waiting.has(u.id) && !r.moves.has(u.id)) {
+      r.pendingShelled.push({ id: u.id, at: c.time + SHELLED_DELAY[0] + c.rand() * (SHELLED_DELAY[1] - SHELLED_DELAY[0]), from: [...at] as Vec3 });
+    }
+  }
+}
+
+/** Is this infantry lying flat under our shells (36.2)? */
+export function proneNow(c: Combat, u: Unit): boolean {
+  const p = c.react.prone.get(u.id);
+  return !!p && p.from <= c.time && p.until > c.time;
+}
+
+/** The vehicles whose crews have mounted drive a short way off from our shells, and stay there. */
+function driveOffShells(c: Combat, world: World) {
+  const r = c.react;
+  if (!r.pendingShelled.length) return;
+  const wait: typeof r.pendingShelled = [];
+  let moved = false;
+  for (const p of r.pendingShelled) {
+    if (p.at > c.time) {
+      wait.push(p);
+      continue;
+    }
+    const u = c.units[p.id];
+    if (!u?.alive || u.immobile || r.moves.has(u.id)) continue;
+    const to = pickCover(c, world, u, p.from, SHELLED_MOVES[u.kind]);
+    if (!to) continue;
+    // a new spot to hold: it does not go back to where the shells fell
+    r.moves.set(u.id, { phase: 'out', tx: to[0], tz: to[1], homeX: to[0], homeZ: to[1], homeHeading: Math.atan2(to[0] - p.from[0], -(to[1] - p.from[2])), wait: 0, shelled: true });
+    moved = true;
+  }
+  r.pendingShelled = wait;
+  if (moved) call(c, "THEY'RE MOVING");
 }
 
 /** A tank or BMP of this group was killed: the rest go hull-down at the next step (20.7). */
@@ -316,8 +394,8 @@ function fireSmoke(c: Combat, world: World) {
  * Cover for one unit: a spot near it, on ground it can drive on, hidden from where it thinks
  * the shot came from; failing that, the spot farthest from there. Null if nowhere suits.
  */
-export function pickCover(c: Combat, world: World, u: Unit, from: Vec3): [number, number] | null {
-  const m = MOVES[u.kind];
+export function pickCover(c: Combat, world: World, u: Unit, from: Vec3, moves = MOVES[u.kind]): [number, number] | null {
+  const m = moves;
   if (!m) return null;
   const smoke = world.smoke;
   world.smoke = undefined; // judged on the ground alone: the smoke will be gone before they leave
@@ -411,6 +489,8 @@ export function stepReactions(c: Combat, world: World, dt: number) {
   for (const [g, l] of r.laid) if (l.until <= c.time) r.laid.delete(g);
   for (const [g, l] of r.searched) if (l.until <= c.time) r.searched.delete(g);
   fireSmoke(c, world);
+  driveOffShells(c, world);
+  for (const [id, p] of r.prone) if (p.until <= c.time) r.prone.delete(id);
   if (world.smoke?.length) world.smoke = stepSmoke(world.smoke, r.wind[0], r.wind[1], dt);
   r.smoke = world.smoke ?? [];
   for (const [g, gr] of r.groups) if (gr.until <= c.time) r.groups.delete(g);
@@ -433,7 +513,7 @@ export function stepReactions(c: Combat, world: World, dt: number) {
     }
     const dx = mv.tx - u.x, dz = mv.tz - u.z;
     const d = Math.hypot(dx, dz);
-    const step = (mv.hull && mv.phase === 'out' ? HULL_SPEED : (MOVES[u.kind]?.speed ?? 5)) * dt;
+    const step = (mv.hull && mv.phase === 'out' ? HULL_SPEED : ((mv.shelled ? SHELLED_MOVES : MOVES)[u.kind]?.speed ?? 5)) * dt;
     if (d <= step) {
       u.x = mv.tx;
       u.z = mv.tz;

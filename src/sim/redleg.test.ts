@@ -6,9 +6,12 @@ import { createFlyingHeli, type Heli } from './flight';
 import { gauss } from './math';
 import {
   adjust, callForFire, DANGER_CLOSE_OURS, fireTarget, KILL_REACH, KNOCKED_TIME, knockedNow, missionsLeft, movingNow, MOVING_FOR, NEAR_REACH, RANGING_AFTER, REST,
-  shellHits, shotCall, SHOT_AFTER, stepRedleg, suppressedNow, SUPPRESS_RANGE,
+  shellHits, shotCall, SHOT_AFTER, stepRedleg, suppressedNow, SUPPRESS_RANGE, STILL_FOR, AT_ONCE_COST,
 } from './redleg';
 import { IMMOBILE_HP } from './combat';
+import { BALLISTIC_ERROR, COPPERHEAD_FLIGHT, COPPERHEAD_TERMINAL, COPPERHEADS, HIT_RADIUS } from './copperhead';
+import { proneNow, PRONE_DELAY, SHELLED_DELAY, shelledAt, stepReactions } from './react';
+import { setRegion } from './region';
 import { KILL_REACH as BOMB_KILL, NEAR_REACH as BOMB_NEAR, TUBES } from './mortars';
 import { helpCost, scoreMission } from './scoring';
 import { generateWorld, type World } from './terrain';
@@ -302,5 +305,145 @@ describe('near misses (section 36.3)', () => {
     expect(tank.immobile || tank.blind).toBeFalsy();
     shellHits(c, tank, BOMB_NEAR.heavy! - 0.5, BOMB_KILL, BOMB_NEAR, 1);
     expect(tank.immobile).toBe(true);
+  });
+});
+
+describe('the ranging round gives you away (section 36.2)', () => {
+  it('a burst near a group: its vehicles drive a short way off after a few seconds and stay; infantry go flat', () => {
+    const { c, world } = setup([['s60', 60, -3000]]);
+    const sam = c.units[0], men = c.units[2], tank = c.units[3], gun = c.units[7];
+    const was = { sx: sam.x, sz: sam.z, tx: tank.x, gx: gun.x };
+    shelledAt(c, [0, 0, -3000]);
+    expect(proneNow(c, men)).toBe(false);
+    for (let t = 0; t < SHELLED_DELAY[0] - 0.5; t += DT) {
+      c.time += DT;
+      stepReactions(c, world, DT);
+    }
+    expect(proneNow(c, men)).toBe(true);
+    expect(Math.hypot(sam.x - was.sx, sam.z - was.sz)).toBeLessThan(1);
+    for (let t = 0; t < 40; t += DT) {
+      c.time += DT;
+      stepReactions(c, world, DT);
+    }
+    const went = Math.hypot(sam.x - was.sx, sam.z - was.sz);
+    expect(went).toBeGreaterThan(50);
+    expect(went).toBeLessThan(160);
+    // the tank is 300 m off, but in another group: it stays
+    expect(tank.x).toBe(was.tx);
+    // the towed gun cannot run
+    expect(gun.x).toBe(was.gx);
+    // and the SA-9 holds its new spot
+    const there = [sam.x, sam.z];
+    for (let t = 0; t < 90; t += DT) {
+      c.time += DT;
+      stepReactions(c, world, DT);
+    }
+    expect([sam.x, sam.z]).toEqual(there);
+  });
+
+  it('flat infantry are only hit close in', () => {
+    const { c } = setup();
+    c.rand = () => 0;
+    const men = c.units[2];
+    shelledAt(c, [0, 0, -3000]);
+    c.time += PRONE_DELAY + 0.1;
+    shellHits(c, men, KILL_REACH.soft * 0.6, KILL_REACH, NEAR_REACH, 1);
+    expect(men.alive).toBe(true);
+    shellHits(c, men, KILL_REACH.soft * 0.4, KILL_REACH, NEAR_REACH, 1);
+    expect(men.alive).toBe(false);
+  });
+
+  it('fires for effect at once on a lock in sight that has stood still, for a mission and a half', () => {
+    const { c, h, world } = setup();
+    c.lock = 0;
+    run(c, h, world, STILL_FOR + 0.5);
+    expect(callForFire(c, h, world, 'guns', null, false)).toBe(true);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: FIRE FOR EFFECT, GRID /)]);
+    expect(missionsLeft(c)).toBe(3 - AT_ONCE_COST);
+    run(c, h, world, RANGING_AFTER.easy + 0.1);
+    // no ranging shell and no adjustment: the effect is coming down
+    expect(radio(c)).toEqual(['REDLEG: SHOT, OVER']);
+    expect(c.redleg.mission!.phase).toBe('effect');
+  });
+
+  it('not on a lock it just found, nor out of sight', () => {
+    const { c, h, world } = setup();
+    c.lock = 0;
+    run(c, h, world, STILL_FOR - 2);
+    callForFire(c, h, world, 'guns', null, false);
+    expect(radio(c)[0]).toMatch(/FIRE MISSION/);
+    const hid = setup();
+    hid.c.lock = 0;
+    hid.c.los[0] = false;
+    run(hid.c, hid.h, hid.world, STILL_FOR + 1);
+    callForFire(hid.c, hid.h, hid.world, 'guns', null, false);
+    expect(radio(hid.c)[0]).toMatch(/FIRE MISSION/);
+  });
+});
+
+describe('Copperhead (section 36.4)', () => {
+  const flight = (c: Combat) => c.redleg.copperhead.shell!.due - c.time;
+
+  it('kills a lased tank, even one driving off, with the laser on it to the end', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.lock = 3;
+    expect(callForFire(c, h, world, 'copperhead', null, false)).toBe(true);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: COPPERHEAD, GRID \d\d-\d\d, OUT$/)]);
+    expect(c.redleg.copperhead.left).toBe(COPPERHEADS - 1);
+    expect(c.help.fire).toBe(1);
+    const t = flight(c);
+    expect(t).toBeGreaterThan(SHOT_AFTER + COPPERHEAD_FLIGHT[0] - 0.1);
+    expect(t).toBeLessThan(SHOT_AFTER + COPPERHEAD_FLIGHT[1] + 0.1);
+    run(c, h, world, t - COPPERHEAD_TERMINAL + 0.1);
+    expect(radio(c)).toEqual(['REDLEG: SHOT, OVER', 'REDLEG: SPLASH, LASE TARGET']);
+    const tank = c.units[3];
+    for (let k = 0; k < COPPERHEAD_TERMINAL; k += DT) {
+      tank.x += 6 * DT;
+      run(c, h, world, DT);
+    }
+    run(c, h, world, 0.5);
+    expect(tank.alive).toBe(false);
+    expect(tank.killer).toBe('arty');
+    expect(c.redleg.copperhead.shell).toBeNull();
+  });
+
+  it('falls ballistic with no spot, and seldom hits', () => {
+    setRegion('europe');
+    let hits = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const { c, h, world } = setup([], 3, seed);
+      c.lock = 3;
+      callForFire(c, h, world, 'copperhead', null, false);
+      c.lock = null;
+      run(c, h, world, 50);
+      if (!c.units[3].alive) hits++;
+    }
+    expect(HIT_RADIUS).toBeLessThan(BALLISTIC_ERROR);
+    expect(hits).toBeLessThan(4);
+  });
+
+  it('needs a laser spot, two a flight, one mission at a time, and not in 1966', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    expect(callForFire(c, h, world, 'copperhead', null, false)).toBe(false);
+    expect(radio(c)).toEqual(['REDLEG: COPPERHEAD NEEDS A LASER SPOT']);
+    c.lock = 3;
+    callForFire(c, h, world, 'copperhead', null, false);
+    radio(c);
+    expect(callForFire(c, h, world, 'guns', null, false)).toBe(false);
+    expect(radio(c)).toEqual(['REDLEG: MISSION IN PROGRESS']);
+    c.redleg.copperhead.shell = null;
+    callForFire(c, h, world, 'copperhead', null, false);
+    c.redleg.copperhead.shell = null;
+    radio(c);
+    expect(callForFire(c, h, world, 'copperhead', null, false)).toBe(false);
+    expect(radio(c)).toEqual(['REDLEG: OUT OF COPPERHEAD']);
+    setRegion('seasia');
+    const old = setup();
+    old.c.lock = 3;
+    expect(callForFire(old.c, old.h, old.world, 'copperhead', null, false)).toBe(false);
+    expect(radio(old.c)).toEqual(['REDLEG: NO COPPERHEAD IN THEATER']);
+    setRegion('europe');
   });
 });

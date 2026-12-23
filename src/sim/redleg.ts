@@ -29,14 +29,16 @@ import { BLIND_WEAR, IMMOBILE_HP, killUnit, note } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
 import { gauss } from './math';
 import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
+import { callCopperhead, createCopperheads, stepCopperhead, type Copperheads } from './copperhead';
 import { liveFixes } from './postfix';
+import { PRONE_REACH, proneNow, shelledAt } from './react';
 import { gridRef, terrainHeight, type World } from './terrain';
 import { armorOf, type Armor, type Unit } from './units';
 import type { Vec3 } from './vec';
 
 export type FireKind = 'fire' | 'barrage';
 /** What the player asked for: K (the mortars if they can, else the guns), Shift+K (the guns), a barrage. */
-export type FireCall = 'fire' | 'guns' | 'barrage';
+export type FireCall = 'fire' | 'guns' | 'barrage' | 'copperhead';
 /** Where the call came from: how well the battery knows the target. */
 export type FireSource = 'lock' | 'stored' | 'map' | 'fix';
 
@@ -63,6 +65,8 @@ export interface OurMission {
   p: Vec3;
   /** When it was called: Shift+K again soon after makes it a barrage. */
   calledAt: number;
+  /** Fire for effect at once (36.2): no ranging round, the first shell of the effect lands in its place. */
+  atOnce?: boolean;
 }
 
 export interface Redleg {
@@ -78,13 +82,15 @@ export interface Redleg {
   /** The mortars with our positions (mortars.ts). */
   mortars: Mortars;
   /** Where each enemy ground unit was last seen to have moved to, and when (movingNow), by unit id. */
-  moved: Map<number, { x: number; z: number; at: number }>;
+  moved: Map<number, { x: number; z: number; at: number; since: number }>;
   /** SAMs and AA guns whose radar or launcher a near miss wrecked: no tracking or firing until this time, by unit id. */
   knocked: Map<number, number>;
+  /** The guns' laser-guided shells (copperhead.ts, 36.4). */
+  copperhead: Copperheads;
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map() };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads() };
 }
 
 /** The battery reaches this far from its guns, metres. */
@@ -123,6 +129,9 @@ export const NEAR_HARM = [2, 3];
 export const KNOCKED_TIME = 60;
 /** The enemy's SAMs and AA guns: a near miss knocks their radar or launcher out. */
 const AIR_DEFENCE: ReadonlySet<string> = new Set(['zsu', 'sa9', 's60']);
+/** Fire for effect at once (36.2): on your lock in sight that has stood still this long, seconds; it costs this many missions. */
+export const STILL_FOR = 10;
+export const AT_ONCE_COST = 1.5;
 /** A unit that has gone this far from where it last moved to has moved again, metres; within MOVING_FOR seconds of that, it is moving. */
 const MOVE_STEP = 2;
 export const MOVING_FOR = 3;
@@ -135,7 +144,7 @@ export const SUPPRESS_TIME = 15;
 const WHISTLE = 2.2;
 const CALLSIGN = 'REDLEG';
 
-const guns = (c: Combat) => c.units.filter((u) => u.alive && u.troop?.role === 'guns' && u.kind === 'm109');
+export const guns = (c: Combat) => c.units.filter((u) => u.alive && u.troop?.role === 'guns' && u.kind === 'm109');
 
 const say = (c: Combat, s: string) => c.troops.radio.push(`${CALLSIGN}: ${s}`);
 
@@ -177,6 +186,7 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
     c.noteAt = c.time;
     return false;
   }
+  if (call === 'copperhead') return callCopperhead(c, h, world, r.free);
   if (call === 'fire') {
     const t = fireTarget(c, mapIns, world);
     const why = t ? mortarsUnable(c, t.aim) : hasMortars(c) ? 'NO TARGET. LOCK, STORE OR MARK ONE' : 'NO MORTARS';
@@ -190,26 +200,29 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
   const left = missionsLeft(c);
   const spec = kind === 'barrage' ? BARRAGE : FIRE;
   if (!g.length) return unable(c, 'NO GUNS IN REACH');
-  if (r.mission) return unable(c, 'MISSION IN PROGRESS');
-  if (left < spec.cost) return unable(c, left > 0 ? 'ONE MISSION LEFT, NO BARRAGE' : 'OUT OF MISSIONS');
+  if (r.mission || r.copperhead.shell) return unable(c, 'MISSION IN PROGRESS');
+  // the last half mission still fires a fire mission
+  if (kind === 'fire' ? left <= 0 : left < spec.cost) return unable(c, left > 0 ? 'ONE MISSION LEFT, NO BARRAGE' : 'OUT OF MISSIONS');
   if (c.time < r.readyAt) return unable(c, `GUNS RELAYING, ${Math.ceil(r.readyAt - c.time)} SECONDS`);
   const t = fireTarget(c, mapIns, world);
   if (!t) return unable(c, 'NO TARGET. LOCK, STORE OR MARK ONE');
   if (Math.hypot(t.aim[0] - g[0].x, t.aim[2] - g[0].z) > REACH) return unable(c, 'OUT OF RANGE');
   if (nearOurs(c, t.aim)) return unable(c, 'DANGER CLOSE, UNABLE');
-  r.missions = left - spec.cost;
+  const once = kind === 'fire' && left >= AT_ONCE_COST && atOnceOn(c, t);
+  r.missions = Math.max(0, left - (once ? AT_ONCE_COST : spec.cost));
   // asking for the guns is asking for help: it costs points, unless the orders sent them
   if (kind === 'barrage') c.help.barrage++;
   else if (!r.free) c.help.fire++;
-  const err = t.source === 'fix' ? Math.max(AIM_ERROR.fix / 2, (liveFixes(c)[0]?.r ?? AIM_ERROR.fix) / 2) : AIM_ERROR[t.source];
+  const err = once ? ADJUST_ERROR : t.source === 'fix' ? Math.max(AIM_ERROR.fix / 2, (liveFixes(c)[0]?.r ?? AIM_ERROR.fix) / 2) : AIM_ERROR[t.source];
   const aim = ground(world, t.aim[0] + gauss(c.rand) * err, t.aim[2] + gauss(c.rand) * err);
   r.mission = {
+    atOnce: once,
     kind, source: t.source, target: t.source === 'fix' ? null : t.target, aim, phase: 'flight', shot: false,
     next: c.time + SHOT_AFTER, rangingAt: aim, rangingDue: c.time + (realistic ? RANGING_AFTER.realistic : RANGING_AFTER.easy), left: spec.perGun * g.length, volleyEvery: spec.perGun * g.length / spec.volleys,
     sheaf: spec.sheaf, whistled: false, p: aim, calledAt: c.time,
   };
   r.mission.rangingAt = r.mission.p = ground(world, aim[0] + gauss(c.rand) * spec.sheaf * 0.5, aim[2] + gauss(c.rand) * spec.sheaf * 0.5);
-  const what = kind === 'barrage' ? 'BARRAGE' : 'FIRE MISSION';
+  const what = kind === 'barrage' ? 'BARRAGE' : once ? 'FIRE FOR EFFECT' : 'FIRE MISSION';
   const close = Math.hypot(aim[0] - h.x, aim[2] - h.z) < DANGER_CLOSE_YOU ? ', DANGER CLOSE' : '';
   say(c, `${what}, GRID ${gridRef(aim[0], aim[2])}${close}, OUT`);
   holdBarrage(c);
@@ -220,12 +233,15 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
 function makeBarrage(c: Combat): boolean {
   const r = c.redleg, m = r.mission!;
   const left = missionsLeft(c);
-  if (left < BARRAGE.cost - FIRE.cost) return unable(c, 'ONE MISSION LEFT, NO BARRAGE');
-  r.missions = left - (BARRAGE.cost - FIRE.cost);
+  const more = BARRAGE.cost - (m.atOnce ? AT_ONCE_COST : FIRE.cost);
+  if (left < more) return unable(c, 'ONE MISSION LEFT, NO BARRAGE');
+  r.missions = left - more;
   if (!r.free) c.help.fire--;
   c.help.barrage++;
   const n = guns(c).length;
   m.kind = 'barrage';
+  // a barrage is adjusted: it fires its ranging shell
+  m.atOnce = false;
   m.left = BARRAGE.perGun * n;
   m.volleyEvery = (BARRAGE.perGun * n) / BARRAGE.volleys;
   m.sheaf = BARRAGE.sheaf;
@@ -237,6 +253,7 @@ function makeBarrage(c: Combat): boolean {
 export function stepRedleg(c: Combat, h: Body, world: World) {
   trackMoves(c);
   stepMortars(c, h, world);
+  stepCopperhead(c, h, world);
   const r = c.redleg;
   const m = r.mission;
   if (!m) return;
@@ -249,6 +266,13 @@ export function stepRedleg(c: Combat, h: Body, world: World) {
     }
     if (m.shot && !m.whistled && c.time >= m.rangingDue - WHISTLE) whistle(c, m);
     if (c.time < m.rangingDue) return;
+    if (m.atOnce) {
+      // no ranging shell: the effect comes down now
+      m.phase = 'effect';
+      m.next = c.time;
+      m.whistled = true;
+      return;
+    }
     // the ranging shell
     burst(c, h, m.rangingAt);
     say(c, adjust(c, world, m));
@@ -297,6 +321,7 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, c.time + SUPPRESS_TIME);
     shellHits(c, u, d, KILL_REACH, NEAR_REACH, 1);
   }
+  shelledAt(c, p);
 }
 
 /**
@@ -306,7 +331,8 @@ function burst(c: Combat, h: Body, p: Vec3) {
  */
 export function shellHits(c: Combat, u: Unit, d: number, kill: Record<Armor, number>, near: Partial<Record<Armor, number>>, scale: number) {
   const a = armorOf(u.kind);
-  const reach = kill[a] * scale;
+  // flat on the ground, men are only hit close in (react.ts, 36.2)
+  const reach = kill[a] * scale * (proneNow(c, u) ? PRONE_REACH : 1);
   if (d < reach) {
     if (c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
     return;
@@ -342,9 +368,21 @@ function trackMoves(c: Combat) {
   for (const u of c.units) {
     if (!u.alive || !u.enemy || u.air) continue;
     const m = moved.get(u.id);
-    if (!m) moved.set(u.id, { x: u.x, z: u.z, at: -99 });
-    else if (Math.hypot(u.x - m.x, u.z - m.z) > MOVE_STEP) moved.set(u.id, { x: u.x, z: u.z, at: c.time });
+    if (!m) moved.set(u.id, { x: u.x, z: u.z, at: -99, since: c.time });
+    else if (Math.hypot(u.x - m.x, u.z - m.z) > MOVE_STEP) moved.set(u.id, { x: u.x, z: u.z, at: c.time, since: m.since });
   }
+}
+
+/**
+ * Can the fire skip the ranging round (36.2)? Called on your own lock, in sight, that has stood
+ * still for STILL_FOR seconds: the laser gives a grid good enough to fire for effect at once.
+ */
+export function atOnceOn(c: Combat, t: { source: FireSource; target: number | null }): boolean {
+  if (t.source !== 'lock' || t.target === null || c.lock !== t.target || !c.los[t.target]) return false;
+  const u = c.units[t.target];
+  const m = c.redleg.moved.get(t.target);
+  // still since it last moved, or since it was first watched
+  return !!u?.alive && u.enemy && !!m && c.time - Math.max(m.at, m.since) >= STILL_FOR;
 }
 
 /** Has this unit moved within the last MOVING_FOR seconds? */

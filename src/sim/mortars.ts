@@ -18,7 +18,8 @@ import { MATE_TIMEOUT, type Body } from './coop';
 import { heliCentre, hurt } from './enemy';
 import { gauss } from './math';
 import { liveFixes } from './postfix';
-import { AIM_ERROR, adjust, ground, nearOurs, scatterAt, shellHits, shotCall, type FireSource } from './redleg';
+import { shelledAt } from './react';
+import { ADJUST_ERROR, AIM_ERROR, AT_ONCE_COST, adjust, atOnceOn, ground, nearOurs, scatterAt, shellHits, shotCall, type FireSource } from './redleg';
 import { REGION, type RegionId } from './region';
 import { gridRef, type World } from './terrain';
 import type { Armor, Unit } from './units';
@@ -39,6 +40,8 @@ export interface MortarMission {
   p: Vec3;
   /** The pit it fires from. */
   from: Vec3;
+  /** Fire for effect at once (redleg.ts atOnceOn, 36.2): no ranging round. */
+  atOnce?: boolean;
 }
 
 export interface Mortars {
@@ -136,18 +139,19 @@ export function mortarsRefuse(c: Combat, why: string): false {
 /** Call the mortars on a target `mortarsUnable` passed. */
 export function callMortars(c: Combat, h: Body, world: World, t: { aim: Vec3; source: FireSource; target: number | null }, realistic: boolean, free: boolean): true {
   const m = c.redleg.mortars;
-  m.missions--;
+  const once = m.missions >= AT_ONCE_COST && atOnceOn(c, t);
+  m.missions = Math.max(0, m.missions - (once ? AT_ONCE_COST : 1));
   if (!free) c.help.mortar++;
-  const err = t.source === 'fix' ? Math.max(AIM_ERROR.fix / 2, (liveFixes(c)[0]?.r ?? AIM_ERROR.fix) / 2) : AIM_ERROR[t.source];
+  const err = once ? ADJUST_ERROR : t.source === 'fix' ? Math.max(AIM_ERROR.fix / 2, (liveFixes(c)[0]?.r ?? AIM_ERROR.fix) / 2) : AIM_ERROR[t.source];
   const aim = ground(world, t.aim[0] + gauss(c.rand) * err, t.aim[2] + gauss(c.rand) * err);
   const first = scatterAt(c, world, aim, SHEAF * 0.5);
   m.mission = {
     source: t.source, target: t.source === 'fix' ? null : t.target, aim, phase: 'flight', shot: false,
     next: c.time + SHOT_AFTER, rangingAt: first, rangingDue: c.time + (realistic ? RANGING_AFTER.realistic : RANGING_AFTER.easy),
-    left: PER_TUBE * TUBES[REGION.id].tubes, whistled: false, p: first, from: pitFor(c, aim[0], aim[2])!,
+    left: PER_TUBE * TUBES[REGION.id].tubes, whistled: false, p: first, from: pitFor(c, aim[0], aim[2])!, atOnce: once,
   };
   const close = Math.hypot(aim[0] - h.x, aim[2] - h.z) < 300 ? ', DANGER CLOSE' : '';
-  say(c, `${TUBES[REGION.id].name}, GRID ${gridRef(aim[0], aim[2])}${close}, OUT`);
+  say(c, `${TUBES[REGION.id].name}${once ? ', FIRE FOR EFFECT' : ''}, GRID ${gridRef(aim[0], aim[2])}${close}, OUT`);
   return true;
 }
 
@@ -164,6 +168,13 @@ export function stepMortars(c: Combat, h: Body, world: World) {
     }
     if (m.shot && !m.whistled && c.time >= m.rangingDue - WHISTLE) whistle(c, m, m.rangingAt);
     if (c.time < m.rangingDue) return;
+    if (m.atOnce) {
+      // no ranging round: the effect comes down now
+      m.phase = 'effect';
+      m.next = c.time;
+      m.whistled = true;
+      return;
+    }
     burst(c, h, m.rangingAt);
     say(c, adjust(c, world, m));
     if (nearOurs(c, m.aim, DANGER_CLOSE_OURS)) {
@@ -216,6 +227,7 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, Math.max(c.redleg.suppressed.get(u.id) ?? 0, c.time + SUPPRESS_TIME));
     shellHits(c, u, d, KILL_REACH, NEAR_REACH, punch);
   }
+  shelledAt(c, p);
 }
 
 function whistle(c: Combat, m: MortarMission, p: Vec3) {

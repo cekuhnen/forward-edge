@@ -61,7 +61,8 @@ import { createSearch, searchCircle, searchPass, stepSearch, type Search } from 
 import { liveFixes } from '../sim/postfix';
 import type { MapArty } from '../ui/mapdraw';
 import { hasMortars, SHEAF as MORTAR_SHEAF } from '../sim/mortars';
-import { BARRAGE_DOUBLE, hasBattery, missionsLeft } from '../sim/redleg';
+import { BARRAGE_DOUBLE, hasBattery, missionsLeft, type FireCall } from '../sim/redleg';
+import { hasCopperhead } from '../sim/copperhead';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -93,7 +94,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyK', 'Semicolon', 'PadBarrage', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'KeyB', 'Slash', 'Comma', 'BracketLeft', 'BracketRight', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg' | 'radar' | 'wpn';
 /** The centre screen's pages in N order; the radar page only where there is a radar (radarOn). */
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg', 'radar', 'wpn'];
@@ -422,9 +423,12 @@ export class Game {
     const calls: MapArty[] = [];
     if (m) calls.push({ x: m.aim[0], z: m.aim[2], r: m.sheaf * 2, label: m.phase === 'effect' ? 'SPLASH' : 'REDLEG' });
     if (mo.mission) calls.push({ x: mo.mission.aim[0], z: mo.mission.aim[2], r: MORTAR_SHEAF * 2, label: mo.mission.phase === 'effect' ? 'SPLASH' : 'MORTARS' });
+    const cu = c.redleg.copperhead;
+    if (cu.shell) calls.push({ x: cu.shell.aim[0], z: cu.shell.aim[2], r: 20, label: cu.shell.splash ? 'LASE' : 'CPHD' });
     return {
       calls,
-      missions: !guns ? '' : m ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT`,
+      // the Copperheads left ride along (the panel is short): "2 LEFT, 2 CPHD"
+      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : `${missionsLeft(c)} LEFT${hasCopperhead(c) ? `, ${cu.left} CPHD` : ''}`,
       mortars: !tubes ? null : mo.mission ? 'FIRING' : c.time < mo.readyAt ? 'RELAYING' : `${mo.missions} LEFT`,
     };
   }
@@ -1247,9 +1251,10 @@ export class Game {
   /** When Shift+K last called the guns (combat time): again within BARRAGE_DOUBLE makes it a barrage. */
   private gunsCalledAt = -99;
 
-  /** What K, Shift+K and the pad's barrage ask of our fire this step. */
-  private fireCall(edges: string[]): 'fire' | 'guns' | 'barrage' | undefined {
+  /** What K, Shift+K, the pad's barrage and Semicolon (a Copperhead) ask of our fire this step. */
+  private fireCall(edges: string[]): FireCall | undefined {
     if (edges.includes('PadBarrage')) return 'barrage';
+    if (edges.includes('Semicolon')) return 'copperhead';
     if (edges.includes('Shift+KeyK')) {
       const again = this.combat.time - this.gunsCalledAt < BARRAGE_DOUBLE;
       this.gunsCalledAt = again ? -99 : this.combat.time;
