@@ -922,7 +922,7 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
   return c;
 }
 
-function note(c: Combat, s: string) {
+export function note(c: Combat, s: string) {
   c.note = s;
   c.noteAt = c.time;
 }

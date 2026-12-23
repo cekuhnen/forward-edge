@@ -5,8 +5,11 @@ import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { gauss } from './math';
 import {
-  callForFire, DANGER_CLOSE_OURS, fireTarget, missionsLeft, RANGING_AFTER, REST, SHOT_AFTER, stepRedleg, suppressedNow, SUPPRESS_RANGE,
+  adjust, callForFire, DANGER_CLOSE_OURS, fireTarget, KILL_REACH, KNOCKED_TIME, knockedNow, missionsLeft, movingNow, MOVING_FOR, NEAR_REACH, RANGING_AFTER, REST,
+  shellHits, shotCall, SHOT_AFTER, stepRedleg, suppressedNow, SUPPRESS_RANGE,
 } from './redleg';
+import { IMMOBILE_HP } from './combat';
+import { KILL_REACH as BOMB_KILL, NEAR_REACH as BOMB_NEAR, TUBES } from './mortars';
 import { helpCost, scoreMission } from './scoring';
 import { generateWorld, type World } from './terrain';
 import { UNIT_TYPES, type Unit, type UnitKind } from './units';
@@ -209,5 +212,95 @@ describe('what the shells do', () => {
     expect(helpCost({ lase: 0, scoutLaunch: 0, scoutMove: 0, wingman: false, fire: 2, barrage: 1 })).toBe(350);
     const base = { primary: false, secondary: false, kills: [] as UnitKind[], elapsed: 60, ending: 'base' as const, risk: 1 };
     expect(scoreMission({ ...base, artyKills: ['sa9'] }).targets * 2).toBe(scoreMission({ ...base, kills: ['sa9'] }).targets);
+  });
+});
+
+describe('moving targets (section 36.1)', () => {
+  it('a unit is moving while it keeps going, and standing a few seconds after it stops', () => {
+    const { c, h, world } = setup();
+    const tank = c.units[3];
+    run(c, h, world, 1);
+    expect(movingNow(c, tank)).toBe(false);
+    for (let t = 0; t < 2; t += DT) {
+      tank.x += 5 * DT;
+      run(c, h, world, DT);
+    }
+    expect(movingNow(c, tank)).toBe(true);
+    run(c, h, world, MOVING_FOR + 0.5);
+    expect(movingNow(c, tank)).toBe(false);
+  });
+
+  it('SHOT warns of a moving target, and the ranging round does not chase it', () => {
+    const { c, h, world } = setup();
+    const tank = c.units[3];
+    c.lock = 3;
+    run(c, h, world, 1);
+    const still = { target: 3, aim: [tank.x + 100, 0, tank.z] as [number, number, number] };
+    expect(shotCall(c, 3)).toBe('SHOT, OVER');
+    expect(adjust(c, world, still)).toBe('ADJUSTING. FIRE FOR EFFECT');
+    expect(Math.hypot(still.aim[0] - tank.x, still.aim[2] - tank.z)).toBeLessThan(80);
+    for (let t = 0; t < 1; t += DT) {
+      tank.x += 8 * DT;
+      run(c, h, world, DT);
+    }
+    const driving = { target: 3, aim: [tank.x + 100, 0, tank.z] as [number, number, number] };
+    expect(shotCall(c, 3)).toBe('SHOT. TARGET MOVING, OVER');
+    expect(adjust(c, world, driving)).toBe('TARGET MOVING, NO ADJUSTMENT. FIRE FOR EFFECT');
+    expect(driving.aim[0]).toBe(tank.x + 100);
+  });
+});
+
+describe('near misses (section 36.3)', () => {
+  const always = (c: Combat) => (c.rand = () => 0);
+
+  it('immobilize a tank, then blind it, without destroying it', () => {
+    const { c } = setup();
+    always(c);
+    const tank = c.units[3];
+    const d = (KILL_REACH.heavy + NEAR_REACH.heavy!) / 2;
+    shellHits(c, tank, d, KILL_REACH, NEAR_REACH, 1);
+    expect(tank.immobile).toBe(true);
+    expect(tank.hp).toBe(IMMOBILE_HP);
+    expect(tank.blind).toBeFalsy();
+    shellHits(c, tank, d, KILL_REACH, NEAR_REACH, 1);
+    expect(tank.blind).toBe(true);
+    expect(tank.alive).toBe(true);
+  });
+
+  it('hurt an SA-9 and knock its launcher out for a minute; a second kills it', () => {
+    const { c } = setup();
+    always(c);
+    const sam = c.units[0];
+    shellHits(c, sam, KILL_REACH.light + 1, KILL_REACH, NEAR_REACH, 1);
+    expect(sam.alive).toBe(true);
+    expect(sam.hp).toBe(UNIT_TYPES.sa9.hp - 2);
+    expect(knockedNow(c, sam)).toBe(true);
+    c.time += KNOCKED_TIME + 1;
+    expect(knockedNow(c, sam)).toBe(false);
+    shellHits(c, sam, KILL_REACH.light + 1, KILL_REACH, NEAR_REACH, 1);
+    shellHits(c, sam, KILL_REACH.light + 1, KILL_REACH, NEAR_REACH, 1);
+    expect(sam.alive).toBe(false);
+  });
+
+  it('do nothing past the ring, and nothing to infantry or bunkers outside kill reach', () => {
+    const { c } = setup([['bunker', 0, -2900]]);
+    always(c);
+    const tank = c.units[3], men = c.units[2], bunker = c.units[7];
+    shellHits(c, tank, NEAR_REACH.heavy! + 1, KILL_REACH, NEAR_REACH, 1);
+    shellHits(c, men, KILL_REACH.soft + 1, KILL_REACH, NEAR_REACH, 1);
+    shellHits(c, bunker, KILL_REACH.bunker + 1, KILL_REACH, NEAR_REACH, 1);
+    expect(tank.immobile || tank.blind).toBeFalsy();
+    expect(men.hp).toBe(UNIT_TYPES.infantry.hp);
+    expect(bunker.hp).toBe(UNIT_TYPES.bunker.hp);
+  });
+
+  it('a mortar bomb\'s ring is smaller, and the 81 mm\'s smaller still', () => {
+    const { c } = setup();
+    always(c);
+    const tank = c.units[3];
+    shellHits(c, tank, BOMB_NEAR.heavy! * TUBES.camerica.punch + 0.1, BOMB_KILL, BOMB_NEAR, TUBES.camerica.punch);
+    expect(tank.immobile || tank.blind).toBeFalsy();
+    shellHits(c, tank, BOMB_NEAR.heavy! - 0.5, BOMB_KILL, BOMB_NEAR, 1);
+    expect(tank.immobile).toBe(true);
   });
 });

@@ -7,22 +7,21 @@
 //
 // Against the battery: a fraction of the reach, the first round down in about a third of the
 // time, a quick rest, more missions a flight, and they may fire half as close to our own troops.
-// The bombs are small: soft targets and crews, seldom armour. The same SHOT, ranging round,
+// The bombs are small: soft targets and crews, seldom armour (a near miss can still stop a tank, 36.3). The same SHOT, ranging round,
 // adjustment onto your lock, and fire for effect; kills are 'arty', half points; each call costs
 // a little as help, nothing on a standoff strike.
 //
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
-import { killUnit } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
 import { heliCentre, hurt } from './enemy';
 import { gauss } from './math';
 import { liveFixes } from './postfix';
-import { AIM_ERROR, ADJUST_ERROR, ADJUST_NEAR, ground, nearOurs, scatterAt, type FireSource } from './redleg';
+import { AIM_ERROR, adjust, ground, nearOurs, scatterAt, shellHits, shotCall, type FireSource } from './redleg';
 import { REGION, type RegionId } from './region';
 import { gridRef, type World } from './terrain';
-import { armorOf, type Armor, type Unit } from './units';
+import type { Armor, Unit } from './units';
 import { len, sub, type Vec3 } from './vec';
 
 export interface MortarMission {
@@ -77,7 +76,8 @@ export const SHEAF = 25;
 const GAP = [0.3, 0.8];
 /** A 120 mm bomb destroys within this, by armour, metres (smaller calibres by their punch); the chance falls from KILL_CHANCE. */
 export const KILL_REACH: Record<Armor, number> = { soft: 22, light: 10, field: 8, bunker: 5, heavy: 2 };
-const KILL_CHANCE = 0.9;
+/** Past KILL_REACH and within this a bomb damages instead (redleg.ts shellHits, section 36.3), metres. */
+export const NEAR_REACH: Partial<Record<Armor, number>> = { light: 15, heavy: 5 };
 /** Crews within this of a bomb see and track at half for this long. */
 export const SUPPRESS_RANGE = 100;
 const SUPPRESS_TIME = 12;
@@ -160,16 +160,12 @@ export function stepMortars(c: Combat, h: Body, world: World) {
     if (!m.shot && c.time >= m.next) {
       m.shot = true;
       tubes(c, m);
-      say(c, 'SHOT, OVER');
+      say(c, shotCall(c, m.target));
     }
     if (m.shot && !m.whistled && c.time >= m.rangingDue - WHISTLE) whistle(c, m, m.rangingAt);
     if (c.time < m.rangingDue) return;
     burst(c, h, m.rangingAt);
-    const t = m.target !== null && c.lock === m.target ? c.units[m.target] : null;
-    if (t?.alive && Math.hypot(t.x - m.aim[0], t.z - m.aim[2]) < ADJUST_NEAR) {
-      m.aim = ground(world, t.x + gauss(c.rand) * ADJUST_ERROR, t.z + gauss(c.rand) * ADJUST_ERROR);
-      say(c, 'ADJUSTING. FIRE FOR EFFECT');
-    } else say(c, 'FIRE FOR EFFECT');
+    say(c, adjust(c, world, m));
     if (nearOurs(c, m.aim, DANGER_CLOSE_OURS)) {
       say(c, 'DANGER CLOSE, CHECK FIRE');
       return done(c);
@@ -218,8 +214,7 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (!u.alive || !u.enemy || u.air) continue;
     const d = Math.hypot(u.x - p[0], u.z - p[2]);
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, Math.max(c.redleg.suppressed.get(u.id) ?? 0, c.time + SUPPRESS_TIME));
-    const reach = KILL_REACH[armorOf(u.kind)] * punch;
-    if (d < reach && c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
+    shellHits(c, u, d, KILL_REACH, NEAR_REACH, punch);
   }
 }
 

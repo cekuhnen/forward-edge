@@ -11,6 +11,9 @@
 // So a map grid alone thins a position out, while a lased target is hit hard. The fire for
 // effect is ground bursts (point fuzes for vehicles), and they hurt units by their armour
 // (KILL_REACH), throw the crews within SUPPRESS_RANGE off for SUPPRESS_TIME, and hurt you too.
+// A near miss on armour (NEAR_REACH, section 36.3) immobilizes or blinds a tank, hurts light armour
+// and knocks a SAM's or AA gun's radar or launcher out. A target on the move (movingNow, 36.1) is
+// not chased by the adjustment: shellfire is for what stands still.
 //
 // Kills are 'arty': half points, like the wingman's. Each call is help and costs points
 // (scoring.ts), except a fire mission on a standoff strike. Not on a co-op guest: the lead calls.
@@ -22,7 +25,7 @@
 
 import { shellBurst } from './artillery';
 import type { Combat } from './combat';
-import { killUnit } from './combat';
+import { BLIND_WEAR, IMMOBILE_HP, killUnit, note } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
 import { gauss } from './math';
 import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
@@ -74,10 +77,14 @@ export interface Redleg {
   suppressed: Map<number, number>;
   /** The mortars with our positions (mortars.ts). */
   mortars: Mortars;
+  /** Where each enemy ground unit was last seen to have moved to, and when (movingNow), by unit id. */
+  moved: Map<number, { x: number; z: number; at: number }>;
+  /** SAMs and AA guns whose radar or launcher a near miss wrecked: no tracking or firing until this time, by unit id. */
+  knocked: Map<number, number>;
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars() };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map() };
 }
 
 /** The battery reaches this far from its guns, metres. */
@@ -103,6 +110,22 @@ export const BARRAGE = { perGun: 6, volleys: 3, sheaf: 70, gap: [0.9, 1.9], cost
 /** A unit within this of a burst may be destroyed, by armour, metres; the chance falls from KILL_CHANCE at the burst to none. */
 export const KILL_REACH: Record<Armor, number> = { soft: 30, light: 20, field: 15, bunker: 10, heavy: 6 };
 const KILL_CHANCE = 0.9;
+/**
+ * Past KILL_REACH and within this, a shell damages instead (section 36.3), metres: a tank is
+ * immobilized or blinded, light armour loses NEAR_HARM hp. Other armour: nothing more.
+ */
+export const NEAR_REACH: Partial<Record<Armor, number>> = { light: 30, heavy: 15 };
+/** The chance of near-miss damage at the inner edge of the ring; it falls to none at the outer. */
+export const NEAR_CHANCE = 0.8;
+/** Hp light armour loses to a near miss (from, to). */
+export const NEAR_HARM = [2, 3];
+/** Seconds a near miss puts a SAM's or AA gun's radar or launcher out. */
+export const KNOCKED_TIME = 60;
+/** The enemy's SAMs and AA guns: a near miss knocks their radar or launcher out. */
+const AIR_DEFENCE: ReadonlySet<string> = new Set(['zsu', 'sa9', 's60']);
+/** A unit that has gone this far from where it last moved to has moved again, metres; within MOVING_FOR seconds of that, it is moving. */
+const MOVE_STEP = 2;
+export const MOVING_FOR = 3;
 /** Shift+K again within this many seconds of a call makes it a barrage. */
 export const BARRAGE_DOUBLE = 1.5;
 /** Crews within this of a burst see and track at half for this long. */
@@ -212,6 +235,7 @@ function makeBarrage(c: Combat): boolean {
 
 /** Our battery's shells, and the mortars' bombs: SHOT, the ranging round and the adjustment, the fire for effect. */
 export function stepRedleg(c: Combat, h: Body, world: World) {
+  trackMoves(c);
   stepMortars(c, h, world);
   const r = c.redleg;
   const m = r.mission;
@@ -220,18 +244,14 @@ export function stepRedleg(c: Combat, h: Body, world: World) {
     if (!m.shot && c.time >= m.next) {
       m.shot = true;
       gunFlashes(c);
-      say(c, 'SHOT, OVER');
+      say(c, shotCall(c, m.target));
       m.next = m.rangingDue;
     }
     if (m.shot && !m.whistled && c.time >= m.rangingDue - WHISTLE) whistle(c, m);
     if (c.time < m.rangingDue) return;
     // the ranging shell
     burst(c, h, m.rangingAt);
-    const t = m.target !== null && c.lock === m.target ? c.units[m.target] : null;
-    if (t?.alive && Math.hypot(t.x - m.aim[0], t.z - m.aim[2]) < ADJUST_NEAR) {
-      m.aim = ground(world, t.x + gauss(c.rand) * ADJUST_ERROR, t.z + gauss(c.rand) * ADJUST_ERROR);
-      say(c, 'ADJUSTING. FIRE FOR EFFECT');
-    } else say(c, 'FIRE FOR EFFECT');
+    say(c, adjust(c, world, m));
     if (nearOurs(c, m.aim)) {
       say(c, 'DANGER CLOSE, CHECK FIRE');
       return done(c);
@@ -275,9 +295,79 @@ function burst(c: Combat, h: Body, p: Vec3) {
     if (!u.alive || !u.enemy || u.air) continue;
     const d = Math.hypot(u.x - p[0], u.z - p[2]);
     if (d < SUPPRESS_RANGE) c.redleg.suppressed.set(u.id, c.time + SUPPRESS_TIME);
-    const reach = KILL_REACH[armorOf(u.kind)];
-    if (d < reach && c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
+    shellHits(c, u, d, KILL_REACH, NEAR_REACH, 1);
   }
+}
+
+/**
+ * A shell or bomb lands `d` metres from enemy ground unit `u`: within kill reach (by armour, times
+ * `scale`) it may be destroyed; in the near ring past it a tank is immobilized or blinded and light
+ * armour hurt, and a SAM's or AA gun's radar or launcher is knocked out (section 36.3).
+ */
+export function shellHits(c: Combat, u: Unit, d: number, kill: Record<Armor, number>, near: Partial<Record<Armor, number>>, scale: number) {
+  const a = armorOf(u.kind);
+  const reach = kill[a] * scale;
+  if (d < reach) {
+    if (c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
+    return;
+  }
+  const outer = (near[a] ?? 0) * scale;
+  if (d >= outer || c.rand() >= NEAR_CHANCE * (1 - (d - reach) / (outer - reach))) return;
+  if (a === 'heavy') {
+    // tracks and road wheels, or the sights and periscopes; one already gone, the other
+    const legs = u.immobile ? false : u.blind ? true : c.rand() < 0.5;
+    if (legs && !u.immobile) {
+      u.immobile = true;
+      u.hp = Math.min(u.hp, IMMOBILE_HP);
+    } else if (!legs && !u.blind) {
+      u.blind = true;
+      u.sights = Math.max(u.sights ?? 0, BLIND_WEAR);
+    } else return;
+    if (c.lock === u.id) note(c, u.immobile && u.blind ? 'TARGET OUT OF ACTION' : u.immobile ? 'TARGET IMMOBILIZED' : 'TARGET BLINDED');
+    return;
+  }
+  u.hp -= NEAR_HARM[0] + c.rand() * (NEAR_HARM[1] - NEAR_HARM[0]);
+  if (u.hp <= 0) return killUnit(c, u, 'arty');
+  if (AIR_DEFENCE.has(u.kind)) c.redleg.knocked.set(u.id, c.time + KNOCKED_TIME);
+}
+
+/** A SAM or AA gun whose radar or launcher a near miss has put out: it neither tracks nor fires. */
+export function knockedNow(c: Combat, u: Unit): boolean {
+  return (c.redleg.knocked.get(u.id) ?? -1) > c.time;
+}
+
+/** Notes when each enemy ground unit moves (section 36.1). */
+function trackMoves(c: Combat) {
+  const moved = c.redleg.moved;
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || u.air) continue;
+    const m = moved.get(u.id);
+    if (!m) moved.set(u.id, { x: u.x, z: u.z, at: -99 });
+    else if (Math.hypot(u.x - m.x, u.z - m.z) > MOVE_STEP) moved.set(u.id, { x: u.x, z: u.z, at: c.time });
+  }
+}
+
+/** Has this unit moved within the last MOVING_FOR seconds? */
+export function movingNow(c: Combat, u: Unit): boolean {
+  return c.time - (c.redleg.moved.get(u.id)?.at ?? -99) < MOVING_FOR;
+}
+
+/** SHOT, and a warning when the target called on is driving. */
+export function shotCall(c: Combat, target: number | null): string {
+  const t = target === null ? null : c.units[target];
+  return t?.alive && t.enemy && movingNow(c, t) ? 'SHOT. TARGET MOVING, OVER' : 'SHOT, OVER';
+}
+
+/**
+ * The ranging round is down: adjust onto the lock if it still stands near the aim; a target on the
+ * move is not chased, the fire for effect comes where it was called. Returns the radio call.
+ */
+export function adjust(c: Combat, world: World, m: { target: number | null; aim: Vec3 }): string {
+  const t = m.target !== null && c.lock === m.target ? c.units[m.target] : null;
+  if (!t?.alive || Math.hypot(t.x - m.aim[0], t.z - m.aim[2]) >= ADJUST_NEAR) return 'FIRE FOR EFFECT';
+  if (movingNow(c, t)) return 'TARGET MOVING, NO ADJUSTMENT. FIRE FOR EFFECT';
+  m.aim = ground(world, t.x + gauss(c.rand) * ADJUST_ERROR, t.z + gauss(c.rand) * ADJUST_ERROR);
+  return 'ADJUSTING. FIRE FOR EFFECT';
 }
 
 function whistle(c: Combat, m: OurMission) {

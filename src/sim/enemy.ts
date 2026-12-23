@@ -42,7 +42,7 @@ import { heardBeam } from './radar';
 import { inSearch, laidOn, POST_UPDATE, REPORT_ERROR, SEARCH_RANGE, SEARCH_TRACK, SPOT_SEARCH } from './react';
 import { callShell, shellBurst } from './artillery';
 import { fixPost } from './postfix';
-import { suppressedNow } from './redleg';
+import { knockedNow, suppressedNow } from './redleg';
 
 /** A crew under our shells sees and tracks this much (redleg.ts). */
 const SUPPRESSED = 0.5;
@@ -511,8 +511,9 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     }
     const t = threatOf(u.kind, c.line);
     if (!t || !u.alive) continue;
-    // our own guns hold fire unless their base was given the wrong countersign
-    if (!u.enemy && !(u.base !== undefined && c.hostileBases.includes(u.base))) {
+    // our own guns hold fire unless their base was given the wrong countersign; a SAM or AA gun
+    // whose radar or launcher our shells knocked out can do nothing (redleg.ts)
+    if ((!u.enemy && !(u.base !== undefined && c.hostileBases.includes(u.base))) || (u.enemy && knockedNow(c, u))) {
       st.seen = false;
       st.track = 0;
       st.stream = 0;
