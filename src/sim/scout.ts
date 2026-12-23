@@ -19,7 +19,7 @@ import { lineOfSight, MAX_STORED, suitsWeapon, TAB_PRIORITY, unitCentre } from '
 import type { Heli } from './flight';
 import { clearPath } from './lowfly';
 import { gridRef, solidHeight, terrainHeight, HALF, type World } from './terrain';
-import type { Unit } from './units';
+import { ATTACK_HELI, type Unit } from './units';
 import { loseTeam, say, sees, type Team } from './team';
 import type { Vec3 } from './vec';
 
@@ -235,7 +235,7 @@ function hindOnIt(c: Combat, world: World, s: Scout): Unit | null {
   let best: Unit | null = null;
   let bestD = HIND_SEES_SCOUT;
   for (const u of c.units) {
-    if (!u.alive || !u.enemy || u.kind !== 'hind' || u.air!.falling) continue;
+    if (!u.alive || !u.enemy || !ATTACK_HELI.has(u.kind) || u.air!.falling) continue;
     const d = Math.hypot(u.x - s.x, u.z - s.z);
     if (d < bestD && lineOfSight(world, [u.x, u.y + 2, u.z], p)) {
       best = u;

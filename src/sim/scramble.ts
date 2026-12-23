@@ -79,16 +79,21 @@ export function scramble(c: Combat, world: World, grid: Vec3): Unit | null {
   if (c.time - r.scrambledAt < SCRAMBLE_GAP) return null;
   // under our bases' air defence they don't come looking
   if (world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(grid[0] - b.x, grid[2] - b.z) < BASE_COVER)) return null;
+  // a free Hokum goes before any Hind (PLAN.md section 33): out on patrol counts as free; the
+  // second of a pair stays with its lead
   let best: Unit | null = null;
   let bestD = SCRAMBLE_REACH;
+  let hokum = false;
   for (const u of c.units) {
     const a = u.air;
-    if (!u.alive || !u.enemy || u.kind !== 'hind' || !a || a.falling) continue;
-    if (a.mode !== 'wait' || a.searched || a.raidX !== undefined) continue;
+    if (!u.alive || !u.enemy || !a || a.falling || u.crippled || a.searched || a.raidX !== undefined) continue;
+    const isHokum = u.kind === 'hokum' && a.lead === undefined;
+    if (isHokum ? a.mode !== 'wait' && a.mode !== 'patrol' : u.kind !== 'hind' || a.mode !== 'wait') continue;
     const d = Math.hypot(u.x - grid[0], u.z - grid[2]);
-    if (d < bestD) {
+    if ((isHokum && !hokum && d < SCRAMBLE_REACH) || (isHokum === hokum && d < bestD)) {
       best = u;
       bestD = d;
+      hokum = isHokum;
     }
   }
   if (!best) return null;

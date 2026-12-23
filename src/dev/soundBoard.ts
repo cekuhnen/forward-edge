@@ -75,6 +75,16 @@ at('flyby', 4, 'near miss');
 at('hit', 0, 'hit on us');
 at('incoming', 100, 'shell incoming');
 
+const warn = section('Warnings');
+button(warn, 'Missile warning 3 s', () => {
+  sound.warning(true);
+  later(3, () => sound.warning(false));
+});
+button(warn, 'Laser warning 3 s (Hokum)', () => {
+  sound.laser(true);
+  later(3, () => sound.laser(false));
+});
+
 const eng = section('Cockpit');
 const slider = (key: string, label: string, min: number, max: number, value: number, step = 0.01) => {
   const l = document.createElement('label');

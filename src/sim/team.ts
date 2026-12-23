@@ -32,7 +32,7 @@ import { lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import { rng } from './math';
 import { gridRef, terrainHeight, HALF, type World } from './terrain';
 import { REGION } from './region';
-import { THREATS, UNIT_TYPES, unitName, type Unit, type UnitGroup } from './units';
+import { ATTACK_HELI, THREATS, UNIT_TYPES, unitName, type Unit, type UnitGroup } from './units';
 import type { Vec3 } from './vec';
 
 /** Where the orders put the team. */
@@ -275,10 +275,11 @@ export function stepTeam(c: Combat, h: Heli, world: World, dt: number) {
   if (t.scout) stepScout(c, t, h, world, dt);
   if ((t.state as TeamState) === 'lost') return;
   // a Hind about: heads down, laser off (the scout deals with Hinds its own way)
-  const hind = !t.scout && c.units.some((u) => u.alive && u.enemy && u.kind === 'hind' && !u.air!.falling && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < HIND_QUIET);
+  const near = !t.scout ? c.units.find((u) => u.alive && u.enemy && ATTACK_HELI.has(u.kind) && !u.air!.falling && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < HIND_QUIET) : undefined;
+  const hind = !!near;
   if (hind !== t.quiet) {
     t.quiet = hind;
-    if (t.state === 'lasing' || t.state === 'acquiring') say(c, t, hind ? 'HIND OVERHEAD. GOING QUIET' : 'HIND GONE. LASER BACK ON');
+    if (t.state === 'lasing' || t.state === 'acquiring') say(c, t, hind ? `${near!.kind === 'hokum' ? 'HOKUM' : 'HIND'} OVERHEAD. GOING QUIET` : 'HELICOPTER GONE. LASER BACK ON');
   }
   switch (t.state) {
     case 'acquiring':

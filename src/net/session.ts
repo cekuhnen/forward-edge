@@ -47,6 +47,8 @@ export interface MissionMsg {
   habits?: Habits | null;
   /** The host's bridges standing or down (war.ts, PLAN.md 24.1). Missing from older hosts: all standing. */
   bridges?: BridgeRecord[] | null;
+  /** Hokums in the host's sector (hokum.ts, PLAN.md section 33). Missing from older hosts: none. */
+  hokums?: number;
 }
 
 export type LobbyMsg =

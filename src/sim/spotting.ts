@@ -13,6 +13,7 @@
 // A spotted unit stays known while in sight; out of sight it is a "last seen" mark where it
 // was for FORGET seconds, then forgotten. Our own troops are not spotted here: they always show.
 
+import { HOKUM_SEEN } from './hokum';
 import type { Combat } from './combat';
 import { eyePos, unitCentre, viewAxes } from './combat';
 import type { Heli } from './flight';
@@ -109,7 +110,8 @@ export function stepSpotting(c: Combat, h: Heli, look: -1 | 0 | 1, realistic: bo
     const dist = len(d);
     const st = c.threats[u.id];
     const after = guest ? dist <= (threatOf(u.kind, c.line)?.range ?? 0) : !!st?.seen;
-    const air = !!UNIT_TYPES[u.kind].air && dist < AIR_SEEN;
+    // the Hokum is slimmer than a Hind: found later (hokum.ts)
+    const air = !!UNIT_TYPES[u.kind].air && dist < AIR_SEEN * (u.kind === 'hokum' ? HOKUM_SEEN : 1);
     if (after || air || dist < near) {
       spot(c, u.id);
       continue;

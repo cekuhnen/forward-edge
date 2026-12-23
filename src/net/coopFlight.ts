@@ -40,7 +40,7 @@ const MOVED = 0.05;
 /** The guest's units close on the host's positions at this rate (per second); past SNAP they jump. */
 const CATCH_UP = 10;
 const SNAP = 150;
-const AIR_MODES: AirState['mode'][] = ['wait', 'attack', 'extend', 'return', 'search'];
+const AIR_MODES: AirState['mode'][] = ['wait', 'attack', 'extend', 'return', 'search', 'patrol'];
 
 export type Gone = 'landed' | 'down' | 'left';
 

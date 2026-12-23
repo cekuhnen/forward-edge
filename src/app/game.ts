@@ -117,6 +117,8 @@ const SHOT_NAMES: Record<Weapon, string> = { hellfire: 'HELLFIRE', rockets: 'ROC
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
 export interface FlightReport {
+  /** The sector's Hokum (PLAN.md section 33): met this flight, or every one shot down. */
+  hokum?: 'met' | 'down';
   ending: Ending;
   primary: boolean;
   secondary: boolean;
@@ -405,12 +407,16 @@ export class Game {
   }
 
   /** With the war: what this flight left of the enemy's stored groups, and how you fought. */
-  private warMemory(): Pick<FlightReport, 'orbat' | 'style'> {
+  private warMemory(): Pick<FlightReport, 'orbat' | 'style' | 'hokum'> {
     const war = this.world.war;
     if (!war?.orbat || this.training) return {};
+    const c = this.combat;
+    const hokums = c.units.filter((u) => u.kind === 'hokum' && u.enemy);
     return {
-      orbat: orbatAfter(this.combat.units, this.combat.groups, war.orbat),
-      style: flightStyle(this.combat.units, this.log.track, (x, z) => enemySide(this.world, x, z), this.primaryDone),
+      orbat: orbatAfter(c.units, c.groups, war.orbat),
+      style: flightStyle(c.units, this.log.track, (x, z) => enemySide(this.world, x, z), this.primaryDone),
+      // the sector's Hokum, met or shot down (hokum.ts): the war remembers it
+      hokum: hokums.length && hokums.every((u) => !u.alive) ? 'down' : c.hokumMet ? 'met' : undefined,
     };
   }
 
@@ -1081,6 +1087,7 @@ export class Game {
     if (this.mode === 'paused' || this.mode === 'orders' || this.mode === 'challenge' || this.mode === 'landed' || this.mode === 'damage') {
       this.sound.update(null);
       this.sound.warning(false);
+      this.sound.laser(false);
       this.coopOut(dt);
       return;
     }
@@ -1125,6 +1132,7 @@ export class Game {
     this.coopOut(dt);
     this.sound.update(this.heli);
     this.sound.warning(this.mode === 'flying' && (this.warnings().missile || terrainWarning(this.world, this.heli)));
+    this.sound.laser(this.mode === 'flying' && !!this.warnings().laser);
   }
 
   /** Mouse flying: the captured mouse moves the virtual stick; anything else lets the mouse go. */
@@ -1554,7 +1562,7 @@ export class Game {
         this.seenBy.add(i);
         mark(this.log, { t, x: u.x, z: u.z, kind: 'spotted', label: `SEEN BY ${unitName(u.kind)}` });
         // a Hind that has seen us: the gunner calls it
-        if (u.kind === 'hind') this.chatter({ kind: 'hind', clock: clockHour(h, u.x, u.z), km: Math.hypot(u.x - h.x, u.z - h.z) / 1000 });
+        if (u.kind === 'hind' || u.kind === 'hokum') this.chatter({ kind: 'hind', name: u.kind === 'hokum' ? 'HOKUM' : 'HIND', clock: clockHour(h, u.x, u.z), km: Math.hypot(u.x - h.x, u.z - h.z) / 1000 });
       }
     });
     for (const w of ['hellfire', 'rockets', 'sidewinder', 'cannon'] as const) {
@@ -1588,7 +1596,7 @@ export class Game {
   /** Lamps and the missile warning. */
   private warnings() {
     const c = this.combat;
-    const missile = c.enemyMissiles.some((m) => !m.decoyed && !m.at);
+    const missile = c.enemyMissiles.some((m) => !m.decoyed && !m.at) || c.vikhrs.some((m) => m.at === 'you' && !m.lost);
     let radar = false;
     let ir = missile;
     c.units.forEach((u, i) => {
@@ -1597,7 +1605,7 @@ export class Game {
       if (t.track === 'radar') radar = true;
       if (t.weapon === 'sam') ir = true;
     });
-    return { missile, radar, ir, radarJam: c.radarJam, irJam: c.irJam };
+    return { missile, radar, ir, radarJam: c.radarJam, irJam: c.irJam, laser: c.time < c.lasedUntil };
   }
 
   private crashed = false;

@@ -972,6 +972,93 @@ function hind(g: THREE.Group) {
   g.add(rotors({ y: 4.5, z: 0.4, r: 8.6, blades: 5, chord: 0.58 }, { x: -0.25, y: 4.35, z: 12.0, r: 1.95, blades: 3 }));
 }
 
+/**
+ * Ka-50: a single seat helicopter with two three-bladed rotors one above the other turning
+ * opposite ways, so no tail rotor; a long narrow nose, the cockpit armoured box with flat glass,
+ * stub wings with a Vikhr launcher and a rocket pod a side, the 30 mm cannon on the right flank,
+ * and a tail with end plates on the stabiliser.
+ */
+function hokum(g: THREE.Group) {
+  const p = new Parts();
+  const BODY = '#4e5a3c', DARK = '#33392a', BELLY = '#7a8478';
+  // fuselage stations: [z, width, height, centre height]: a narrow nose, a deep body, a slim boom
+  const st: [number, number, number, number][] = [
+    [-6.4, 0.2, 0.25, 1.5], [-6.0, 0.8, 0.8, 1.55], [-5.0, 1.15, 1.2, 1.6], [-3.8, 1.35, 1.7, 1.85],
+    [-2.2, 1.5, 2.2, 2.05], [0.8, 1.6, 2.35, 2.15], [2.4, 1.3, 1.9, 2.25], [3.6, 0.75, 0.95, 2.45], [8.6, 0.45, 0.55, 2.6], [9.4, 0.3, 0.38, 2.65],
+  ];
+  p.add(BODY, loft(st.map(([z, w, h, y]): [number, P2[]] => [z, section(w, h, y, 12, 2.6, 0.1)])));
+  p.add(BELLY, loft(st.slice(1, 7).map(([z, w, h, y]): [number, P2[]] => {
+    const sct = section(w * 1.01, h * 1.01, y - 0.005, 12, 2.6, 0.1);
+    return [z, [10, 11, 0, 1, 2].map((i) => sct[i])];
+  }), false));
+  // the cockpit: flat armoured glass, framed
+  p.add(GLASS, loft([
+    [-4.9, mir([[0.55, 1.95], [0.45, 2.25], [0.2, 2.35]])],
+    [-3.9, mir([[0.66, 2.05], [0.6, 2.6], [0.3, 2.8]])],
+    [-3.0, mir([[0.7, 2.2], [0.62, 2.75], [0.3, 2.95]])],
+  ]));
+  p.add(DARK, box(0.05, 0.85, 0.05, 0, 2.5, -3.95), box(1.35, 0.05, 0.05, 0, 2.25, -3.45));
+  // sensor turret under the nose
+  p.add(DARK, ball(0.28, 0, 1.0, -5.3, 1, 0.9, 1, 8, 5));
+  p.add(HOLE, cyl(0.12, 0.12, 0.04, 8, 'z', 0, 1.0, -5.58));
+  // engines high on the flanks, exhausts turned out at the back
+  for (const sd of [-1, 1]) {
+    const x = sd * 0.95;
+    p.add(BODY, loft(shift([[-1.6, section(0.5, 0.5, 3.0, 8)], [-1.2, section(0.7, 0.7, 3.05, 8)], [1.6, section(0.7, 0.7, 3.05, 8)], [2.0, section(0.5, 0.5, 3.0, 8)]], x, 0)));
+    p.add(HOLE, cyl(0.22, 0.22, 0.04, 8, 'z', x, 3.0, -1.62));
+    p.add(DARK, place(cyl(0.26, 0.22, 0.6, 8, 'z'), x + sd * 0.2, 3.0, 2.15, 0, sd * 0.4));
+  }
+  p.add(BODY, loft([[-1.4, section(1.0, 0.6, 3.25, 8)], [0.4, section(1.2, 0.8, 3.35, 8)], [2.0, section(0.6, 0.45, 3.15, 8)]]));
+  // the tall mast between the two hubs
+  p.add(DARK, cyl(0.2, 0.24, 2.0, 8, 'y', 0, 4.4, -0.2));
+  p.add(DARK, cyl(0.45, 0.4, 0.22, 10, 'y', 0, 3.85, -0.2), cyl(0.42, 0.36, 0.22, 10, 'y', 0, 5.35, -0.2));
+  // the 30 mm on the right flank, its barrel along the side
+  p.add(DARK, box(0.35, 0.4, 2.0, 0.8, 1.55, -0.6));
+  p.add(STEEL, tube(0.8, 1.6, -1.6, -3.2, 0.05, 0.05, 6));
+  // stub wings: a Vikhr launcher (six tubes) outboard, a rocket pod inboard, wingtip pods
+  for (const sd of [-1, 1]) {
+    const wing = slab([[-0.7, 0], [0.8, 0], [0.7, 0.08], [-0.6, 0.1]], 2.4, 'side');
+    p.add(BODY, place(wing, sd * 2.0, 1.95, 0.2));
+    p.add(DARK, box(0.12, 0.25, 0.8, sd * 1.4, 1.75, 0.2), box(0.12, 0.25, 0.8, sd * 2.6, 1.75, 0.2));
+    p.add(BODY, tube(sd * 1.4, 1.35, 1.2, -0.6, 0.25, 0.25, 10), tube(sd * 1.4, 1.35, -0.6, -0.8, 0.25, 0.12, 10));
+    p.add(HOLE, tube(sd * 1.4, 1.35, -0.81, -0.83, 0.12, 0.12, 8));
+    p.add(MISSILE, box(0.55, 0.45, 2.4, sd * 2.6, 1.35, 0.2));
+    for (const [dx, dy] of [[-0.15, 0.1], [0, 0.1], [0.15, 0.1], [-0.15, -0.1], [0, -0.1], [0.15, -0.1]]) p.add(HOLE, cyl(0.06, 0.06, 0.02, 6, 'z', sd * 2.6 + dx, 1.35 + dy, -1.01));
+    p.add(DARK, cyl(0.15, 0.15, 1.1, 8, 'z', sd * 3.25, 1.98, 0.2));
+  }
+  // tail: the fin, the stabiliser with end plates, a skid; no tail rotor
+  p.add(BODY, slab([[8.0, 2.6], [9.4, 2.65], [10.0, 4.5], [9.3, 4.6], [8.6, 3.1]], 0.16, 'side'));
+  p.add(BODY, place(slab([[-0.6, 0], [0.55, 0], [0.45, 0.06], [-0.5, 0.06]], 3.0, 'side'), 0, 2.75, 7.6));
+  for (const sd of [-1, 1]) p.add(BODY, slab([[7.1, 2.4], [8.1, 2.45], [8.2, 3.25], [7.3, 3.2]], 0.08, 'side').translate(sd * 1.5, 0, 0));
+  p.add(DARK, rod([0, 2.2, 8.8], [0, 1.6, 9.2], 0.05));
+  // landing gear: a nose wheel and the main legs
+  for (const sd of [-1, 1]) {
+    p.add(RUBBER, cyl(0.3, 0.3, 0.2, 10, 'x', sd * 1.1, 0.3, 0.9));
+    p.add(DARK, rod([sd * 0.7, 1.1, 0.7], [sd * 1.1, 0.3, 0.9], 0.07));
+  }
+  p.add(RUBBER, cyl(0.22, 0.22, 0.14, 10, 'x', 0, 0.22, -4.6));
+  p.add(DARK, rod([0, 0.9, -4.6], [0, 0.22, -4.6], 0.06));
+  p.build(hot, g);
+  // two rotors one above the other: the lower spins with 'spin', the upper the other way ('spin2')
+  const rg = new THREE.Group();
+  rg.name = 'rotor';
+  for (const [y, name] of [[3.9, 'spin'], [5.4, 'spin2']] as const) {
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(7.2, 24).rotateX(-Math.PI / 2), ROTOR_DISC);
+    disc.position.set(0, y, -0.2);
+    const spin = new THREE.Group();
+    spin.name = name;
+    spin.position.set(0, y, -0.2);
+    const b = new Parts();
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + (name === 'spin2' ? Math.PI / 3 : 0);
+      b.add('#1c1c1a', place(box(0.5, 0.05, 6.8), Math.sin(a) * 3.8, 0.02, Math.cos(a) * 3.8, 0, a));
+    }
+    b.build(hot, spin);
+    rg.add(disc, spin);
+  }
+  g.add(rg);
+}
+
 /** Mi-8: a long boxy cabin with round windows, a glazed blunt nose, clamshell doors at the back, fuel tanks on the sides, five big blades. */
 function hip(g: THREE.Group) {
   const p = new Parts();
@@ -1376,6 +1463,7 @@ function build(kind: UnitKind, tanker = false): THREE.Group {
     case 's60': s60(g, O, D); break;
     case 'hind': hind(g); break;
     case 'hip': hip(g); break;
+    case 'hokum': hokum(g); break;
     // ours, in our paint
     case 'm1': m1(p, ...usPaint()); break;
     case 'm2': m2(p, ...usPaint()); break;
@@ -1425,6 +1513,9 @@ export function spinRotors(m: THREE.Object3D, t: number) {
   if (s) s.rotation.y = -t * 9.3;
   const ts = m.getObjectByName('tailSpin');
   if (ts) ts.rotation.x = t * 31;
+  // the Hokum's upper rotor turns the other way
+  const s2 = m.getObjectByName('spin2');
+  if (s2) s2.rotation.y = t * 9.3;
 }
 
 /** Triangles in a model, for checking the budget. */

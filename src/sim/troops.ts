@@ -36,7 +36,7 @@ import { gauss, rng } from './math';
 import type { ExtraUnit } from './mission';
 import { REGION, type RegionId } from './region';
 import { gridRef, HALF, nearChannel, onLowland, terrainHeight, type World, type XZ } from './terrain';
-import { armorOf, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
+import { armorOf, ATTACK_HELI, UNIT_TYPES, type Unit, type UnitGroup, type UnitKind } from './units';
 import { bridgeName, zoneAt, type WarMap } from './war';
 import { theirEnd } from './mission';
 import { driveOn, newJam, placeAt, routeCut, type Jam } from './traffic';
@@ -508,7 +508,7 @@ function duel(c: Combat, world: World, moving: Set<number>) {
   fight(ours, theirGround);
   fight(theirGuns, ours);
   // and a Hind in reach
-  const hinds = c.units.filter((u) => u.alive && u.enemy && u.kind === 'hind' && !u.air!.falling);
+  const hinds = c.units.filter((u) => u.alive && u.enemy && ATTACK_HELI.has(u.kind) && !u.air!.falling);
   if (hinds.length) antiAir(c, world, ours, hinds, back);
 }
 

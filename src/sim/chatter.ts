@@ -12,7 +12,7 @@ export type ChatEvent =
   | { kind: 'kill'; name: string }
   | { kind: 'friendlyKill'; name: string }
   | { kind: 'wingKill'; callsign: string; name: string }
-  | { kind: 'hind'; clock: number; km: number }
+  | { kind: 'hind'; clock: number; km: number; name?: string }
   | { kind: 'bingo' }
   | { kind: 'fuelCritical' }
   | { kind: 'winchester'; weapon: string }
@@ -62,7 +62,7 @@ export function wordings(ev: ChatEvent): string[] {
     case 'wingKill':
       return [`${ev.callsign}: SPLASH ONE ${ev.name}`, `${ev.callsign}: ${ev.name} DESTROYED`, `${ev.callsign}: GOOD HIT ON ${ev.name}`];
     case 'hind':
-      return [`GUNNER: HIND, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM`, `GUNNER: HIND AT ${ev.clock} O'CLOCK. ${ev.km.toFixed(1)} KM`, `GUNNER: HELICOPTER, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM. IT'S A HIND`];
+      return [`GUNNER: ${ev.name ?? 'HIND'}, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM`, `GUNNER: ${ev.name ?? 'HIND'} AT ${ev.clock} O'CLOCK. ${ev.km.toFixed(1)} KM`, `GUNNER: HELICOPTER, ${ev.clock} O'CLOCK, ${ev.km.toFixed(1)} KM. IT'S A ${ev.name ?? 'HIND'}`];
     case 'bingo':
       return ['GUNNER: BINGO FUEL. TIME TO HEAD HOME', 'GUNNER: QUARTER TANKS. WE NEED TO START BACK'];
     case 'fuelCritical':

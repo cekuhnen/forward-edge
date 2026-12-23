@@ -192,7 +192,10 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   // radar altitude: height above the ground or treetops below
   hudText(g, `R ${Math.round(h.agl / FT)}`, ax + 35, f.cy + 33, h.agl < 6 && !h.onGround ? WARN : HUD, 'small', 'right');
   // hidden from every enemy nearby
-  if (s.masked) hudText(g, 'MASKED', f.speedRight - 30, f.cy + 33, HUD, 'small');
+  // a Hokum's laser on you (PLAN.md section 33), flashing in MASKED's place: lased, you are not masked
+  if (s.warnings.laser) {
+    if (Math.floor(s.clock * 6) % 3 !== 0) hudText(g, 'LASER', f.speedRight - 30, f.cy + 33, PAL.red, 'small');
+  } else if (s.masked) hudText(g, 'MASKED', f.speedRight - 30, f.cy + 33, HUD, 'small');
   // climb-rate caret beside the altitude box: +/-2000 fpm over the caret's height
   const c = f.caret;
   const vy = f.cy - Math.max(-c, Math.min(c, (fpm / 2000) * c));

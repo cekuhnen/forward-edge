@@ -208,7 +208,7 @@ type BriefPage = 'orders' | 'intel' | 'map';
 
 const ROLE: Record<UnitKind, string> = {
   tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
-  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', hip: 'TRANSPORT HELICOPTER', vulcan: 'OUR AIR DEFENSE',
+  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', hokum: 'HELICOPTER HUNTER', hip: 'TRANSPORT HELICOPTER', vulcan: 'OUR AIR DEFENSE',
   m1: 'OUR TANK', m2: 'OUR INFANTRY CARRIER', m113: 'OUR APC', m35: 'OUR TRUCK', gi: 'OUR INFANTRY', m109: 'OUR ARTILLERY', hmmwv: 'OUR SCOUT CAR', m551: 'OUR LIGHT TANK',
 };
 
@@ -265,11 +265,13 @@ export class BriefingScreen extends Menu {
     g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
     const s = this.app.ctx.settings;
     const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
-    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy && !u.ambush);
+    // a Hokum is on the list only once the war knows of it (hokum.ts, PLAN.md section 33)
+    const hokum = this.app.war?.hokum;
+    const units = createCombat(this.app.ctx.world, m.seed, m.umbrella, m.ground ?? null).units.filter((u) => u.enemy && !u.ambush && (u.kind !== 'hokum' || hokum?.known));
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
-    const order: UnitKind[] = ['hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
+    const order: UnitKind[] = ['hokum', 'hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
     const rough = (n: number) => (n === 1 ? 'One' : n <= 3 ? 'A few' : n <= 6 ? 'Several' : 'Many');
     let y = 31;
     // the enemy's strength on this front (front.ts): red when stronger than at the start of the offensive
@@ -279,21 +281,23 @@ export class BriefingScreen extends Menu {
     y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector${at}:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
     // what the enemy has learnt of how you fight (learn.ts), below the list
     const learnt = this.app.ctx.world.war?.lessons;
-    const hints = [...(learnt ? intelHints(learnt) : []), ...bridgesDown(this.app.ctx.world)];
+    const hokumNews = counts.get('hokum') ? ['{red:HOKUM ACTIVE:} the Ka-50 seen in this sector hunts helicopters with laser beam-riding Vikhrs out to 6 km. Flares do nothing against them: get behind cover or lay smoke when the LASER warning lights.']
+      : hokum?.downTurn !== undefined && hokum.downTurn === this.app.war?.turn ? ["{blue:HOKUM DOWN:} the sector's Ka-50 was shot down. None has come to replace it."] : [];
+    const hints = [...hokumNews, ...(learnt ? intelHints(learnt) : []), ...bridgesDown(this.app.ctx.world)];
     const tall = (t: string) => wrapRich(parseRich(t, P.text, PAPER_COLORS), W - 20, 'body').length * lineHeight('body');
     const below = tall('Overall, G-2 rates this mission moderate.') + 3 + hints.reduce((a, h) => a + tall(h), 0);
     const kinds = order.filter((k) => counts.get(k));
     // short of room: what cannot hurt you goes on one line
-    const harmless = kinds.filter((k) => k !== 'hind' && !threatOf(k, m.line));
+    const harmless = kinds.filter((k) => k !== 'hind' && k !== 'hokum' && !threatOf(k, m.line));
     const fold = y + kinds.length * 14 + below > H - 2 && harmless.length > 1;
     for (const k of kinds) {
       const n = counts.get(k)!;
       if (fold && harmless.includes(k)) continue;
       const t = threatOf(k, m.line);
-      const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
+      const threat = k === 'hokum' ? 'LASER MISSILE 6.0 KM, GUN, HUNTS HELICOPTERS' : k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
         : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
         : 'NO THREAT TO AIRCRAFT';
-      const danger = k === 'hind' || t?.track === 'radar' || t?.weapon === 'sam';
+      const danger = k === 'hind' || k === 'hokum' || t?.track === 'radar' || t?.weapon === 'sam';
       g.text(unitName(k), x + 8, y, danger ? P.red : P.ink, 'bold');
       g.text(rough(n), W - x, y, P.blue, 'body', 'right');
       g.text(`${REGION.kit[k]?.role ?? ROLE[k]} - ${threat}`, x + 8, y + 8, P.text, 'small');

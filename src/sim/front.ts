@@ -35,7 +35,7 @@ export const START_STRENGTH = 70;
 export const MAX_STRENGTH = 100;
 /** Strength points each destroyed unit is worth; kinds not listed count 1. */
 export const KILL_VALUE: Partial<Record<UnitKind, number>> = {
-  sa9: 4, hind: 5, hip: 2, tank: 3, zsu: 3, bmp: 2, bunker: 2, s60: 2, btr: 1.5, truck: 1, infantry: 1, vulcan: 0,
+  sa9: 4, hind: 5, hokum: 6, hip: 2, tank: 3, zsu: 3, bmp: 2, bunker: 2, s60: 2, btr: 1.5, truck: 1, infantry: 1, vulcan: 0,
 };
 /** Our losses, and what each is worth. */
 export type OurLoss = 'team' | 'scout' | 'wingman' | 'own' | 'base' | 'apache';

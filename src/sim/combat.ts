@@ -52,6 +52,8 @@ import { DEG, G, rng } from './math';
 import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
+import type { Vikhr } from './hokum';
+import { HOKUM_GUN_ARMOUR, VIKHR_MAX } from './hokum';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callForFire, createRedleg, stepRedleg, type FireCall, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
@@ -329,6 +331,14 @@ export interface Combat {
   enemyRounds: Round[];
   shells: Shell[];
   enemyMissiles: EnemyMissile[];
+  /** Hokums' Vikhrs in flight, at you, the wingman or the scout (hokum.ts), and when the last left a tube. */
+  vikhrs: Vikhr[];
+  vikhrAt: number;
+  /** A Hokum's laser is on you until this time (the LASER warning), from here. */
+  lasedUntil: number;
+  laseFrom: Vec3;
+  /** A Hokum has been met this flight: it saw one of our helicopters or was spotted (the war remembers it). */
+  hokumMet?: boolean;
   damage: Damage;
   radarJam: boolean;
   irJam: boolean;
@@ -472,7 +482,7 @@ const HIND_REACH = 4000;
 const LOOKS_LIKE: Partial<Record<UnitKind, UnitKind>> = { gi: 'infantry', m2: 'bmp', m113: 'btr', m1: 'tank', m551: 'tank', hmmwv: 'truck', m35: 'truck' };
 /** Tab order among the targets that can reach you: most dangerous first. */
 export const TAB_PRIORITY: Record<UnitKind, number> = {
-  sa9: 0, hind: 1, hip: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
+  sa9: 0, hind: 1, hokum: 1, hip: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7,
   // our own, as what they look like (realistic flight: Tab does not tell them apart)
   m1: 3, m551: 3, m2: 4, m113: 4, m109: 5, hmmwv: 6, m35: 6, gi: 7,
 };
@@ -719,7 +729,7 @@ const FLECHETTE_CORE = 2;
 const FLECHETTE_TAN = Math.tan(7 * DEG);
 const FLECHETTE_DENSE = 16;
 /** Light armour the darts still hurt: the towed gun's open crew, and helicopters. */
-const FLECHETTE_EXPOSED: ReadonlySet<UnitKind> = new Set(['s60', 'hind', 'hip']);
+const FLECHETTE_EXPOSED: ReadonlySet<UnitKind> = new Set(['s60', 'hind', 'hip', 'hokum']);
 const FLECHETTE_EXPOSED_HARM = 3;
 /** Dust kicked up where the sheaf meets the ground. */
 const FLECHETTE_PUFFS = 14;
@@ -894,6 +904,10 @@ export function createCombat(world: World, seed: number, extra: ExtraUnit[] = []
     enemyRounds: [],
     shells: [],
     enemyMissiles: [],
+    vikhrs: [],
+    vikhrAt: -99,
+    lasedUntil: -99,
+    laseFrom: [0, 0, 0],
     damage: createDamage(),
     radarJam: false,
     irJam: false,
@@ -1091,6 +1105,7 @@ function canLock(c: Combat, h: Heli, world: World, id: number): boolean {
 export function reachOf(c: Combat, u: Unit): number {
   const kind = LOOKS_LIKE[u.kind] ?? u.kind;
   if (kind === 'hind') return HIND_REACH;
+  if (kind === 'hokum') return VIKHR_MAX;
   return threatOf(kind, c.line)?.range ?? 0;
 }
 
@@ -2310,6 +2325,8 @@ export function damage(c: Combat, u: Unit, kind: Hit, f: number, by?: 'wing' | '
   if (kind === 'flechette' && FLECHETTE_EXPOSED.has(u.kind)) harm = FLECHETTE_EXPOSED_HARM * f;
   if (kind === 'starstreak' && STARSTREAK_SPARES.has(u.kind)) harm = 0;
   if (kind === 'starstreak' && armorOf(u.kind) === 'light' && !UNIT_TYPES[u.kind].air) harm = STARSTREAK_GROUND * f;
+  // the Hokum's cockpit is armoured against the 30 mm (hokum.ts)
+  if (kind === 'round' && u.kind === 'hokum') harm *= HOKUM_GUN_ARMOUR;
   // the 30 mm stops a tank but cannot destroy it
   if (kind === 'round' && heavy) harm = Math.min(harm, Math.max(0, u.hp - IMMOBILE_HP));
   u.hp -= harm;
@@ -2348,6 +2365,12 @@ export function killUnit(c: Combat, u: Unit, by?: 'wing' | 'mate' | 'troops' | '
     c.lock = null;
     c.destroyedAt = c.time;
     note(c, 'TARGET DESTROYED');
+  }
+  // the Ka-50 has an ejection seat: the blades blown off, then the pilot's out (hokum.ts)
+  if (u.kind === 'hokum') {
+    blast(c, 'flash', [u.x, u.y + 5, u.z]);
+    blast(c, 'flare', [u.x, u.y + 9, u.z]);
+    if (c.destroyedAt === c.time) note(c, 'HOKUM DOWN. PILOT EJECTED');
   }
   c.stored = c.stored.filter((e) => e.id !== u.id);
 }
@@ -2454,7 +2477,7 @@ function wingStations(c: Combat) {
 export interface Blip {
   bearing: number;
   dist: number;
-  kind: 'tracking' | 'firing' | 'hind' | 'missile';
+  kind: 'tracking' | 'firing' | 'hind' | 'missile' | 'laser';
 }
 
 export function threatPicture(c: Combat, h: Heli): Blip[] {
@@ -2468,8 +2491,8 @@ export function threatPicture(c: Combat, h: Heli): Blip[] {
     if (!u.alive || u.post) return;
     const t = c.threats[i];
     if (u.air) {
-      // the radar warning receiver picks up a Hind once it is up and about, or close; a Hip is no threat
-      if (u.kind !== 'hind') return;
+      // the radar warning receiver picks up a Hind or Hokum once it is up and about, or close; a Hip is no threat
+      if (u.kind !== 'hind' && u.kind !== 'hokum') return;
       const b = rel(u.x, u.z);
       if (u.air.mode !== 'wait' || b.dist < 3000) out.push({ ...b, kind: 'hind' });
       return;
@@ -2478,5 +2501,8 @@ export function threatPicture(c: Combat, h: Heli): Blip[] {
     if (t.track > 0.5 && t.seen && !t.mark) out.push({ ...rel(u.x, u.z), kind: t.track >= need ? 'firing' : 'tracking' });
   });
   for (const m of c.enemyMissiles) if (!m.decoyed) out.push({ ...rel(m.p[0], m.p[2]), kind: 'missile' });
+  // a Hokum's laser on you: its bearing, from the laser warning receiver
+  if (c.time < c.lasedUntil) out.push({ ...rel(c.laseFrom[0], c.laseFrom[2]), kind: 'laser' });
+  for (const m of c.vikhrs) if (m.at === 'you' && !m.lost) out.push({ ...rel(m.p[0], m.p[2]), kind: 'missile' });
   return out;
 }

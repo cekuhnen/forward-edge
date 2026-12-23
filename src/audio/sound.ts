@@ -376,6 +376,7 @@ export class Sound {
   /** In the cockpit (outside sounds come through the canopy) or outside it, as in the intro. */
   private inside = false;
   private warnGain: GainNode | null = null;
+  private laserGain: GainNode | null = null;
   enabled = true;
 
   /**
@@ -547,6 +548,25 @@ export class Sound {
     tone.start();
     lfo.start();
     this.warnGain = gate;
+
+    // laser warning (a Hokum ranging you): a fast warble between two high notes, eight times a second
+    const lt = ctx.createOscillator();
+    lt.type = 'triangle';
+    lt.frequency.value = 1900;
+    const wob = ctx.createOscillator();
+    wob.type = 'square';
+    wob.frequency.value = 8;
+    const wobDepth = ctx.createGain();
+    wobDepth.gain.value = 350;
+    wob.connect(wobDepth);
+    wobDepth.connect(lt.frequency);
+    const lgate = ctx.createGain();
+    lgate.gain.value = 0;
+    lt.connect(lgate);
+    lgate.connect(this.master);
+    lt.start();
+    wob.start();
+    this.laserGain = lgate;
   }
 
   /** Sound has been allowed and is playing (the browser lets it start only after a key or click). */
@@ -607,6 +627,12 @@ export class Sound {
   warning(on: boolean) {
     if (!this.ctx || !this.warnGain) return;
     this.warnGain.gain.setTargetAtTime(on ? 0.05 : 0, this.ctx.currentTime, 0.02);
+  }
+
+  /** Laser warning warble on or off (PLAN.md section 33). */
+  laser(on: boolean) {
+    if (!this.ctx || !this.laserGain) return;
+    this.laserGain.gain.setTargetAtTime(on ? 0.06 : 0, this.ctx.currentTime, 0.02);
   }
 
   /** Two short beeps: a radio message has come in. */

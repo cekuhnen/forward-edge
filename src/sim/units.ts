@@ -17,10 +17,15 @@ import type { Troop } from './troops';
 export type Armor = 'soft' | 'light' | 'heavy' | 'bunker' | 'field';
 
 export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60'
+  // the Ka-50, a helicopter hunter: 1997 cockpit, Western Europe only (hokum.ts, PLAN.md section 33)
+  | 'hokum'
   // a transport helicopter, only in the airmobile drop (airmobile.ts)
   | 'hip'
   // our own troops (troops.ts)
   | 'm1' | 'm2' | 'm113' | 'm35' | 'gi' | 'm109' | 'hmmwv' | 'm551';
+
+/** The enemy's attack helicopters: the Hind and the Hokum (not the Hip, which carries troops). */
+export const ATTACK_HELI: ReadonlySet<UnitKind> = new Set<UnitKind>(['hind', 'hokum']);
 
 /** Our own troops' kinds: friend or foe at a glance for the TADS and the map. */
 export const OUR_KINDS: ReadonlySet<UnitKind> = new Set<UnitKind>(['m1', 'm2', 'm113', 'm35', 'gi', 'm109', 'hmmwv', 'm551']);
@@ -47,6 +52,7 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   bunker: { name: 'BUNKER', armor: 'bunker', hp: 10, radius: 5, height: 1.2 },
   hind: { name: 'MI-24 HIND', armor: 'light', hp: 8, radius: 9, height: 2, air: true },
   hip: { name: 'MI-8 HIP', armor: 'light', hp: 6, radius: 10, height: 2.4, air: true },
+  hokum: { name: 'KA-50 HOKUM', armor: 'light', hp: 8, radius: 8, height: 2, air: true },
   s60: { name: 'S-60 57MM', armor: 'light', hp: 5, radius: 4, height: 1.4 },
   /** Friendly air defence guarding each of our bases. */
   vulcan: { name: 'M163 VULCAN', armor: 'light', hp: 6, radius: 3.6, height: 1.3 },
@@ -130,9 +136,10 @@ export interface AirState {
   vz: number;
   /**
    * wait: parked in the open; return: flying back to its spot after losing you; raid: making runs on one of our bases (raid.ts);
-   * lift: a Hip flying its own way (airmobile.ts); search: scrambled to a post's grid to look for you (scramble.ts).
+   * lift: a Hip flying its own way (airmobile.ts); search: scrambled to a post's grid to look for you (scramble.ts);
+   * patrol: a Hokum hopping between lookout spots (hokum.ts).
    */
-  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid' | 'lift' | 'search';
+  mode: 'wait' | 'attack' | 'extend' | 'return' | 'raid' | 'lift' | 'search' | 'patrol';
   /** A raider's target base centre (raid.ts), and seconds left on its run out. Cleared when the raid ends. */
   raidX?: number;
   raidZ?: number;
@@ -166,7 +173,7 @@ export interface AirState {
   /** Anti-tank missiles left (left out: a full load, HIND_ATGM), seconds to the next, and the one in flight. */
   atgm?: number;
   atgmCool?: number;
-  guided?: { p: [number, number, number]; v: [number, number, number]; target: number; hit: boolean; lost: boolean; life: number; trail: number };
+  guided?: { p: [number, number, number]; v: [number, number, number]; target: number; hit: boolean; lost: boolean; life: number; trail: number; speed?: number };
   rocketCool?: number;
   salvo?: { from: [number, number, number]; hits: [number, number, number][]; t0: number; t1: number; trail: number; on: 'team' | 'troops' };
   /** Shot down and falling. */
@@ -184,6 +191,21 @@ export interface AirState {
   duck?: [number, number];
   /** Seconds to its next puff of smoke, crippled. */
   smoke?: number;
+  /**
+   * A Hokum (hokum.ts): Vikhrs left (left out: a full load, HOKUM_VIKHR), its lookout spots and
+   * the one it is going to, and how long it holds there; seconds its laser has been on its prey
+   * and on whom; sliding sideways until this time, to this side (1 right, -1 left); and, for the
+   * second of a pair, the unit id of its lead.
+   */
+  vikhr?: number;
+  spots?: [number, number][];
+  spot?: number;
+  holdUntil?: number;
+  lase?: number;
+  laseOn?: string;
+  slipUntil?: number;
+  slip?: number;
+  lead?: number;
 }
 
 export interface Unit {
@@ -222,7 +244,7 @@ export interface Unit {
   /** Wear on a tank's sights from 30 mm hits (combat.ts wearSights), and blinded by it: it aims poorly, pulls back, and scores half until finished off. */
   sights?: number;
   blind?: boolean;
-  /** A Hind hurt to half its health (enemy.ts): it goes home trailing smoke, fights no more, and scores half until finished off. */
+  /** A Hind or Hokum hurt to half its health (enemy.ts): it goes home trailing smoke, fights no more, and scores half until finished off. */
   crippled?: boolean;
 }
 
@@ -445,6 +467,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       break;
     }
   }
+  if (world.hokums) addHokums(world, seed, units, groups, world.hokums);
   // a Vulcan at the corner of each of our bases
   world.bases.forEach((b, i) => {
     if (!b.friendly) return;
@@ -455,6 +478,37 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   });
   if (world.heights) addPosts(world, seed, units, groups);
   return { units, groups };
+}
+
+/** The second of a pair of Hokums waits this far from its lead, metres. */
+const HOKUM_PAIR = 400;
+
+/**
+ * The Hokum (PLAN.md section 33): it waits at a spot like a Hind's, off one of the far groups and
+ * well clear of our bases; the second of a pair beside it, flying with it (its `lead`). Its own
+ * random stream, so the rest of the sector stays as it was.
+ */
+function addHokums(world: World, seed: number, units: Unit[], groups: UnitGroup[], n: number) {
+  const rand = rng(seed * 13 + 5);
+  // the group farthest from home first: it waits deep on the enemy's side
+  const far = [...groups].sort((p, q) => Math.hypot(q.x - world.home.x, q.z - world.home.z) - Math.hypot(p.x - world.home.x, p.z - world.home.z));
+  for (const g of far) {
+    for (let k = 0; k < 30; k++) {
+      const a = rand() * Math.PI * 2;
+      const x = g.x + Math.sin(a) * 900, z = g.z - Math.cos(a) * 900;
+      if (Math.abs(x) > HALF - 800 || Math.abs(z) > HALF - 800 || !flat(world, x, z, 20)) continue;
+      if (world.bases.some((b) => b.friendly && Math.hypot(x - b.x, z - b.z) < (b.forward ? 4000 : 6000))) continue;
+      const lead = units.length;
+      for (let i = 0; i < Math.min(2, n); i++) {
+        const hx = x + Math.cos(a) * HOKUM_PAIR * i, hz = z + Math.sin(a) * HOKUM_PAIR * i;
+        units.push({
+          id: units.length, kind: 'hokum', x: hx, y: terrainHeight(world, hx, hz) + 15, z: hz, heading: a + Math.PI, hp: UNIT_TYPES.hokum.hp, alive: true, enemy: true, group: g.id,
+          air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false, ...(i > 0 ? { lead } : {}) },
+        });
+      }
+      return;
+    }
+  }
 }
 
 /** Road points that run between high ground on both sides, with the sideways direction. */

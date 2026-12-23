@@ -65,6 +65,7 @@ import { clearPath } from './lowfly';
 import { gridRef, inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
+import { lasedBy, launchVikhr, stepHokum, stepVikhrs } from './hokum';
 
 /**
  * How good the enemy crews are, by the line set on the assignment screen. Each number
@@ -113,8 +114,8 @@ export const JAM_FIX_ERROR = 250;
 export const IR_JAM_NIGHT = 1.15;
 /** By night the eye reaches 1 km instead of 2.5 (PLAN.md section 6). */
 export const NIGHT_EYES = 0.4;
-const CLUTTER_AGL = 12;
-const CLUTTER_RANGE = 1200;
+export const CLUTTER_AGL = 12;
+export const CLUTTER_RANGE = 1200;
 const HELI_RADIUS = 5;
 const ROUND_SPEED = 1000;
 const BURST = 10;
@@ -185,20 +186,20 @@ const MISSILE_ACCEL = 160;
 const MISSILE_TURN = 0.55; // rad/s
 const MISSILE_FUSE = 10;
 const MISSILE_LIFE = 16;
-const HIND_SPEED = 72;
+export const HIND_SPEED = 72;
 const HIND_TURN = 0.3;
 /**
  * Over the hills: it climbs at most this fast, looks this far along its way, slows to no less
  * than this for a slope it can't climb at speed, and never comes lower than HIND_FLOOR over the
  * ground whatever happens.
  */
-const HIND_CLIMB = 20;
-const HIND_LOOK = 400;
+export const HIND_CLIMB = 20;
+export const HIND_LOOK = 400;
 const HIND_SLOW = 8;
-const HIND_FLOOR = 3;
-const HIND_SIGHT = 5000;
+export const HIND_FLOOR = 3;
+export const HIND_SIGHT = 5000;
 /** Hinds see farther than ground crews (they are up high), but by the same rules. */
-const HIND_EYES = 1.8;
+export const HIND_EYES = 1.8;
 /** Our bases' air defence: Hinds won't come within this distance of a friendly base. */
 export const BASE_COVER = 2500;
 /** The Hind's nose gun: a burst every so often while the nose is this close on you, within this range. */
@@ -245,7 +246,7 @@ export const HIND_FLARES = 2;
 export const AAM_DECOY = { sidewinder: 0.45, stinger: 0.35 };
 export const HIND_BREAK = 6;
 const HIND_BREAK_TURN = 0.6;
-const HIND_BREAK_AGL = 8;
+export const HIND_BREAK_AGL = 8;
 /** A break late in the missile's flight throws its aim off by |gauss| x this, metres. */
 const BREAK_MISS = 4;
 /**
@@ -261,8 +262,8 @@ const STREAK_FLASH = 0.6;
 const DUCK_BEARINGS = 12;
 const DUCK_REACH = [0, 50, 100, 160, 230];
 /** Diving for cover it turns this fast (slow and hard on the pedals), rad/s, and sinks this fast, m/s. */
-const DUCK_TURN = 1.2;
-const DUCK_SINK = 14;
+export const DUCK_TURN = 1.2;
+export const DUCK_SINK = 14;
 /** It stays down this long, seconds, then comes back up into the fight. */
 export const HIND_DUCK = 8;
 /**
@@ -276,9 +277,9 @@ export const WARY_WAIT = 6;
 const HIND_AGL = 25;
 const HIND_WAIT = 15;
 /** Crippled, it flies home this much slower and this low, puffing smoke. */
-const CRIPPLED_SPEED = 0.75;
-const CRIPPLED_AGL = 12;
-const SALVO_SPREAD = 25;
+export const CRIPPLED_SPEED = 0.75;
+export const CRIPPLED_AGL = 12;
+export const SALVO_SPREAD = 25;
 /**
  * Anti-tank missiles (AT-6 Spiral) for our armour: four, from this range, radio guided from the
  * Hind, so one at a time and astray if it goes down. This share find their target (troops.ts
@@ -395,7 +396,7 @@ function canSee(m: Mark, u: Unit, dist: number, range: number): boolean {
  * A helicopter the enemy may see and shoot at: you (id 0), and in co-op on the host the other
  * player (id 1), whose fire goes to their computer instead of into this battle.
  */
-interface Mark {
+export interface Mark {
   id: number;
   h: Body;
   los: boolean[];
@@ -429,7 +430,7 @@ function marksFor(c: Combat, h: Heli, world: World): Mark[] {
 }
 
 /** Fire at a mark: here, or sent to the other player's computer. */
-function shoot(c: Combat, m: Mark, e: EnemyFire) {
+export function shoot(c: Combat, m: Mark, e: EnemyFire) {
   if (m.out) {
     m.out.push(e);
     // the guns are heard here too, wherever they point
@@ -486,6 +487,12 @@ export function enemyFire(c: Combat, h: Body, e: EnemyFire) {
     case 'aam':
       aamAnswer(c, e.id, e.lure, e.grow);
       break;
+    case 'lase':
+      lasedBy(c, h, e.from);
+      break;
+    case 'vikhr':
+      launchVikhr(c, h, e.firer, e.from, 'you');
+      break;
   }
 }
 
@@ -494,6 +501,7 @@ export function stepEnemyShots(c: Combat, h: Heli, world: World, dt: number) {
   stepEnemyRounds(c, h, world, dt);
   stepShells(c, h, dt);
   stepEnemyMissiles(c, h, world, dt);
+  stepVikhrs(c, h, world, dt);
 }
 
 export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realistic = false) {
@@ -503,7 +511,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
   for (const u of c.units) {
     const st = c.threats[u.id];
     if (u.air) {
-      stepHind(c, h, marks, world, u, st, dt);
+      stepAir(c, h, marks, world, u, st, dt);
       continue;
     }
     if (u.post) {
@@ -645,6 +653,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
   stepEnemyRounds(c, h, world, dt);
   stepShells(c, h, dt);
   stepEnemyMissiles(c, h, world, dt);
+  stepVikhrs(c, h, world, dt);
 }
 
 /**
@@ -707,7 +716,7 @@ function callAaa(c: Combat, h: Body, from: Vec3, dist: number, what: string) {
   c.alertAt = c.time;
 }
 
-function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, harm?: number, dark?: boolean, mg?: boolean) {
+export function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, harm?: number, dark?: boolean, mg?: boolean) {
   const t = len(sub(hc, from)) / ROUND_SPEED;
   const aim = add(hc, hv, t);
   aim[1] += 0.5 * G * t * t;
@@ -983,11 +992,11 @@ function tellScramble(c: Combat, m: Mark, ans: GridAnswer) {
   if (ans.by !== 'hind' || !ans.sent) return;
   const u = ans.hind;
   const km = Math.hypot(u.x - m.h.x, u.z - m.h.z) / 1000;
-  shoot(c, m, { k: 'alert', text: `HIND LAUNCHED ${clockBearing(m.h, u.x, u.z)} ${km.toFixed(1)} KM` });
+  shoot(c, m, { k: 'alert', text: `${u.kind === 'hokum' ? 'HOKUM' : 'HIND'} LAUNCHED ${clockBearing(m.h, u.x, u.z)} ${km.toFixed(1)} KM` });
 }
 
 /** A Hind's rocket salvo in flight: smoke trails on their way, then bursts round the team or among our troops. */
-function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: number) {
+export function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: number) {
   const s = a.salvo!;
   const f = clamp((c.time - s.t0) / (s.t1 - s.t0), 0, 1);
   s.trail -= dt;
@@ -1004,14 +1013,15 @@ function stepSalvo(c: Combat, world: World, a: NonNullable<Unit['air']>, dt: num
 }
 
 /** A Hind's anti-tank missile in flight: steered onto its target while the Hind lives, on straight once it doesn't. */
-function stepGuided(c: Combat, world: World, u: Unit, a: NonNullable<Unit['air']>, dt: number) {
+export function stepGuided(c: Combat, world: World, u: Unit, a: NonNullable<Unit['air']>, dt: number) {
   const g = a.guided!;
   const t = c.units[g.target];
   if (!u.alive || !t?.alive) g.lost = true;
   const aim = g.lost ? null : unitCentre(t);
+  const speed = g.speed ?? HIND_ATGM_SPEED;
   if (aim) {
     const d = len(sub(aim, g.p));
-    if (d < HIND_ATGM_SPEED * dt * 1.5) {
+    if (d < speed * dt * 1.5) {
       // there: a hit, or a miss that throws up earth beside it
       const p: Vec3 = g.hit ? aim : [aim[0] + gauss(c.rand) * 10, 0, aim[2] + gauss(c.rand) * 10];
       if (!g.hit) p[1] = solidHeight(world, p[0], p[2]) + 1;
@@ -1022,7 +1032,7 @@ function stepGuided(c: Combat, world: World, u: Unit, a: NonNullable<Unit['air']
       return;
     }
     const dir = norm(sub(aim, g.p));
-    g.v = [dir[0] * HIND_ATGM_SPEED, dir[1] * HIND_ATGM_SPEED, dir[2] * HIND_ATGM_SPEED];
+    g.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
   }
   g.p = add(g.p, g.v, dt);
   g.life -= dt;
@@ -1038,7 +1048,7 @@ function stepGuided(c: Combat, world: World, u: Unit, a: NonNullable<Unit['air']
 }
 
 /** Hurt to half its health: it gives up whatever it was doing and goes home, never to fight again (section 23). */
-function cripple(c: Combat, u: Unit) {
+export function cripple(c: Combat, u: Unit) {
   const a = u.air!;
   u.crippled = true;
   a.raidX = a.raidZ = undefined;
@@ -1052,7 +1062,7 @@ function cripple(c: Combat, u: Unit) {
     a.modeTime = 0;
   }
   if (c.lock === u.id) {
-    c.alert = 'HIND IS BREAKING OFF';
+    c.alert = `${u.kind === 'hokum' ? 'HOKUM' : 'HIND'} IS BREAKING OFF`;
     c.alertAt = c.time;
   }
 }
@@ -1092,7 +1102,7 @@ function aamAnswer(c: Combat, id: number, lure?: Vec3, grow?: number) {
  * coming, and if it does it flares and breaks. `you` and `mate`: whether it has seen that
  * helicopter, and whether it is busy with other prey.
  */
-function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
+export function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
   const co = c.coop?.role === 'host' ? c.coop : null;
   if (co) co.aams = co.aams.filter((k) => c.time - k.at < AAM_NEWS);
   const ours = c.missiles.filter((m) => m.kind === 'sidewinder' && m.target === u.id && !m.lure);
@@ -1141,7 +1151,7 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
  * cover from that launch, or with none in reach breaks low across the line as from a Sidewinder
  * (which does nothing against the beam, but the crew doesn't know that).
  */
-function duck(c: Combat, u: Unit, a: NonNullable<Unit['air']>, world: World, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
+export function duck(c: Combat, u: Unit, a: NonNullable<Unit['air']>, world: World, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
   let from: Vec3 | null = null;
   const judge = (m: { judged?: boolean; reactAt?: number }, at: Vec3, who: { seen: boolean; busy: boolean }) => {
     if (!m.judged) {
@@ -1197,18 +1207,22 @@ export function duckSpot(world: World, u: Unit, eye: Vec3): [number, number] | n
  * The height a Hind wants, `agl` over the highest ground within `reach` along its heading, and
  * the speed that still lets it climb over each rise in time: slower toward a steep hill.
  */
-function hindPath(world: World, u: Unit, speed: number, agl: number, reach: number): { wantY: number; speed: number } {
+export function hindPath(world: World, u: Unit, speed: number, agl: number, reach: number): { wantY: number; speed: number } {
   const p = clearPath(world, u.x, u.z, u.y, u.heading, agl, reach, HIND_CLIMB, HIND_SLOW);
   return { wantY: p.wantY, speed: Math.min(speed, p.maxSpeed) };
 }
 
-function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
+/**
+ * What every enemy helicopter does each step before its own flying: its rockets and guided missile
+ * in flight go on, and shot down it falls. True while it is down (nothing more to do).
+ */
+export function stepAirCommon(c: Combat, world: World, u: Unit, dt: number): boolean {
   const a = u.air!;
   // rockets already on their way land, whatever becomes of the Hind; its guided missile needs it
   if (a.salvo) stepSalvo(c, world, a, dt);
   if (a.guided) stepGuided(c, world, u, a, dt);
   if (!u.alive) {
-    if (!a.falling) return;
+    if (!a.falling) return true;
     a.vy -= G * dt;
     u.x += a.vx * dt;
     u.y += a.vy * dt;
@@ -1221,10 +1235,20 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
       c.blasts.push({ kind: 'kill', p: [u.x, ground + 2, u.z], age: 0, life: 2.5 });
       c.events.push({ sound: 'explosion', p: [u.x, ground, u.z] });
     }
-    return;
+    return true;
   }
-  // a Hip flies its own way (airmobile.ts)
-  if (u.kind === 'hip') return;
+  return false;
+}
+
+/** Air units: the Hokum flies its own way (hokum.ts), a Hip its own (airmobile.ts), the rest are Hinds. */
+function stepAir(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
+  if (stepAirCommon(c, world, u, dt)) return;
+  if (u.kind === 'hokum') stepHokum(c, h, marks, world, u, st, dt);
+  else if (u.kind !== 'hip') stepHind(c, h, marks, world, u, st, dt);
+}
+
+function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: ThreatState, dt: number) {
+  const a = u.air!;
   const hc = heliCentre(h);
   const pos: Vec3 = [u.x, u.y + 2, u.z];
   const to = sub(hc, pos);

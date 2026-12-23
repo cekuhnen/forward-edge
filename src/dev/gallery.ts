@@ -15,7 +15,7 @@ const region = (q.get('region') ?? 'europe') as RegionId;
 setRegion(region);
 applyRegionPalette(region);
 
-const KINDS: UnitKind[] = ['tank', 'bmp', 'btr', 'zsu', 'sa9', 's60', 'truck', 'infantry', 'bunker', 'vulcan', 'hind', 'hip', 'm1', 'm2', 'm113', 'm35', 'gi', 'm109', 'hmmwv', 'm551'];
+const KINDS: UnitKind[] = ['tank', 'bmp', 'btr', 'zsu', 'sa9', 's60', 'truck', 'infantry', 'bunker', 'vulcan', 'hind', 'hokum', 'hip', 'm1', 'm2', 'm113', 'm35', 'gi', 'm109', 'hmmwv', 'm551'];
 type Item = { name: string; make: () => THREE.Object3D };
 const building = (name: string, kind: BuildingKind, w: number, l: number, h: number, i: number, friendly = true): Item => ({
   name,

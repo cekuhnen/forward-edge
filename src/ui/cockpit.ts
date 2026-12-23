@@ -196,6 +196,8 @@ export interface Warnings {
   ir: boolean;
   radarJam: boolean;
   irJam: boolean;
+  /** A Hokum's laser is on you (laser warning receiver, PLAN.md section 33). Left out: no. */
+  laser?: boolean;
 }
 
 const art = new CockpitArt({
@@ -454,7 +456,8 @@ function drawCompass(g: Gfx, s: CockpitState) {
 /**
  * Threat scope, nose up. Long range: 6 km to the rim, the inner ring at 3 km. It drops to
  * short range (1.5 km) by itself when a missile or a Hind comes close, as the original did.
- * Trackers amber, shooters red, missiles white, Hinds flashing red and white.
+ * Trackers amber, shooters red, missiles white, Hinds flashing red and white. A Hokum's laser
+ * on you: a red tick at the rim on its bearing (the laser warning gives direction, not range).
  */
 function drawThreat(g: Gfx, blips: Blip[], clock: number) {
   const d = THREAT;
@@ -464,6 +467,12 @@ function drawThreat(g: Gfx, blips: Blip[], clock: number) {
   g.circle(d.x, d.y, (d.r - 2) / 2, undefined, close ? 'rgba(255,200,80,0.45)' : 'rgba(120,255,150,0.35)', 0.4);
   if (close) g.text('S', d.x + d.r - 3, d.y - d.r + 1, '#ffc040', 'small', 'right');
   for (const b of blips) {
+    if (b.kind === 'laser') {
+      const deg = (b.bearing * 180) / Math.PI;
+      const [x1, y1] = g.polar(d.x, d.y, d.r - 6, deg), [x2, y2] = g.polar(d.x, d.y, d.r - 1, deg);
+      g.line(x1, y1, x2, y2, '#ff3020', 1.4);
+      continue;
+    }
     if (b.kind === 'missile' && !blink) continue;
     if (b.dist > rim * 1.05) continue;
     const r = Math.min(1, b.dist / rim) * (d.r - 2);

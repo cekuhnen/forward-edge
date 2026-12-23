@@ -4,6 +4,7 @@
 //   -> debrief -> [medal ceremony] -> service record -> what next
 // and "what next" leads back to a new mission, the assignment pages or the roster.
 
+import { hokumsFor } from '../sim/hokum';
 import { Display } from './display';
 import { Input } from './input';
 import { Sound } from '../audio/sound';
@@ -274,6 +275,8 @@ export class App {
     if (this.front) markFlanks(this.ctx.world, this.front);
     // the enemy line lays out its groups' air defence (units.ts layered)
     this.ctx.world.enemyLine = this.roster.line;
+    // a Hokum hunts in the 1997 cockpit in Western Europe, two on hazardous duty, until the war's is shot down (hokum.ts)
+    this.ctx.world.hokums = hokumsFor(regionFor(this.ctx.settings), this.ctx.settings.cockpit, this.roster.style, war?.hokum?.downTurn !== undefined);
     // the enemy's groups are placed once and remembered from then on (orbat.ts)
     if (war && !war.orbat) {
       war.orbat = seedOrbat(this.ctx.world, seed);
@@ -301,7 +304,7 @@ export class App {
     const war = this.war;
     const frontKm = this.front?.km ?? null;
     const strength = this.front ? frontStrength(this.front) : null;
-    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, sector: this.built.sector, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null, bridges: war?.bridges ?? null });
+    co?.send({ t: 'mission', mission: this.mission, region: regionFor(s), terrain: s.terrain, sector: this.built.sector, frontKm, strength, war: war?.zones ?? null, plan: war?.plan ?? null, orbat: war?.orbat ?? null, habits: war?.habits ?? null, bridges: war?.bridges ?? null, hokums: this.ctx.world.hokums ?? 0 });
     this.briefing();
   }
 
@@ -339,6 +342,8 @@ export class App {
     // an older lead sends no zones: the straight line then
     applyWar(this.ctx.world, m.war ? { key: '', zones: m.war, plan: m.plan ?? undefined, orbat: m.orbat ?? undefined, habits: m.habits ?? undefined, bridges: m.bridges ?? undefined } : null);
     this.ctx.world.enemyLine = m.mission.line;
+    // the same Hokums as the lead, so both place the same units
+    this.ctx.world.hokums = m.hokums ?? 0;
     this.mission = m.mission;
     this.briefing();
   }
@@ -379,6 +384,7 @@ export class App {
     hush();
     this.ctx.sound.update(null);
     this.ctx.sound.warning(false);
+    this.ctx.sound.laser(false);
     this.go(new DebriefScreen(this, r));
   }
 
@@ -396,6 +402,7 @@ export class App {
         input.takeClicks();
         this.ctx.sound.update(null);
         this.ctx.sound.warning(false);
+        this.ctx.sound.laser(false);
         this.turnClock += dt;
       } else this.screen.update(dt);
       this.stepCoop();

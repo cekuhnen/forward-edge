@@ -144,6 +144,8 @@ export interface War {
   bridges?: BridgeRecord[];
   /** Fresh formations held at a cut river last turn (PLAN.md 24.3): they come up this turn, wherever they can reach. */
   heldWave?: number;
+  /** The sector's Hokum (PLAN.md section 33): known once it has been met, and the war turn it was shot down (none come after). */
+  hokum?: { known?: boolean; downTurn?: number };
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */

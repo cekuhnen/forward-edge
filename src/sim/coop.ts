@@ -72,7 +72,10 @@ export type EnemyFire =
   /** A mortar bomb of ours bursting (mortars.ts), sound and all. */
   | { k: 'mortar'; p: Vec3 }
   /** The Hind answered the guest's missile `id` (section 23): it took a flare, here, or the break threw its aim off by `grow` metres more. */
-  | { k: 'aam'; id: number; lure?: Vec3; grow?: number };
+  | { k: 'aam'; id: number; lure?: Vec3; grow?: number }
+  /** A Hokum's laser is on the guest (PLAN.md section 33), and a Vikhr from Hokum `firer` leaving its tube at the guest: it flies on the guest's computer. */
+  | { k: 'lase'; from: Vec3 }
+  | { k: 'vikhr'; firer: number; from: Vec3 };
 
 /**
  * Guest to host: one of the guest's air-to-air missiles leaving the rail at a Hind, so the Hind can

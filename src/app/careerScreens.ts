@@ -444,6 +444,8 @@ export class DebriefScreen extends Menu {
       front.km = warKm(world, war);
       // the enemy learns how you fight (learn.ts), and its groups follow the war till the next mission
       if (own && r.style) war.habits = learn(war.habits, r.style);
+      // the sector's Hokum: known once met, and none come after it is shot down (hokum.ts)
+      if (r.hokum) war.hokum = { known: true, downTurn: r.hokum === 'down' ? war.turn ?? 0 : war.hokum?.downTurn };
       applyWar(world, war);
       markFlanks(world, front);
       evolveOrbat(world, war, frontStrength(front), rng((m?.seed ?? 1) * 31 + 7));

@@ -109,6 +109,8 @@ export interface World {
   enemyStrength?: number;
   /** The enemy's line for the flight (App): how its groups lay out their air defence (units.ts layered). */
   enemyLine?: 1 | 2 | 3;
+  /** Hokums in the sector for the flight (App, PLAN.md section 33): 1997 cockpit in Western Europe, a pair on hazardous duty, none once the war's is down. Left out: none. */
+  hokums?: number;
   /** The war's zones and who holds them (war.ts); replaces `front`. Left out in training and without a war. */
   war?: WarMap;
   /** Smoke clouds on the battlefield now (smoke.ts); lineOfSight looks through them. Reset each flight. */

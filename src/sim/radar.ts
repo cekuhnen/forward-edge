@@ -80,7 +80,7 @@ export function contactKind(u: Unit): ContactKind | null {
     case 'tank': case 'bmp': return 'tracked';
     case 'btr': case 'truck': return 'wheeled';
     case 'zsu': case 'sa9': case 's60': return 'ad';
-    case 'hind': case 'hip': return 'air';
+    case 'hind': case 'hip': case 'hokum': return 'air';
     default: return null;
   }
 }
@@ -95,7 +95,8 @@ function offAxis(axis: number, from: Vec3, x: number, z: number): number {
 
 /** Its own radar or direction finding hears the beam. */
 function listens(c: Combat, u: Unit): boolean {
-  return !!u.post || threatOf(u.kind as UnitKind, c.line)?.track === 'radar';
+  // a Hokum's warning receiver hears the beam too (hokum.ts)
+  return !!u.post || u.kind === 'hokum' || threatOf(u.kind as UnitKind, c.line)?.track === 'radar';
 }
 
 /** Start a sweep; false while one is under way. */
