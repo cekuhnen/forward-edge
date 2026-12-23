@@ -516,8 +516,13 @@ const STARSTREAK_WANDER = 1.2;
  */
 export const STARSTREAK_SURE = 4000;
 const STARSTREAK_WANDER_FAR = 9;
-/** Harm to light armour on the ground: two darts' strikes for any of it. A helicopter takes DAMAGE's 9: one. */
+/** How far below a ground target's centre the beam may stray inside the sure range, metres. */
+const STARSTREAK_LOW = 0.6;
+/** Harm to light armour on the ground: two direct hits for any of it. A helicopter takes DAMAGE's 9: one. */
 const STARSTREAK_GROUND = 4;
+/** The chance one direct hit finds the ammunition or the crew and is enough, and its harm then, times the usual. */
+export const STARSTREAK_LUCK = 0.4;
+const STARSTREAK_LUCKY = 3;
 /** Seconds of motor smoke behind it: the darts leave none. */
 const STARSTREAK_SMOKE = 0.4;
 /** Inside this the blast does its full damage; at the fuse's edge SIDEWINDER_EDGE of it. */
@@ -561,7 +566,7 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
   flechette: { soft: 6, light: 0, heavy: 0, bunker: 0, field: 0 },
   hellfire: { soft: 1.5, light: 12, heavy: 14, bunker: 14, field: 14 },
   // three tungsten darts, each with a small charge: a helicopter in one, light armour on the ground in
-  // two (STARSTREAK_GROUND), not a tank's armour,
+  // one or two (STARSTREAK_GROUND, STARSTREAK_LUCK), not a tank's armour,
   // and nothing to a bunker, concrete, sandbags or logs; troops, see STARSTREAK_SPARES
   starstreak: { soft: 4, light: 9, heavy: 1.5, bunker: 0, field: 0 },
 };
@@ -1495,9 +1500,11 @@ function fireStarstreak(c: Combat, h: Heli, world: World, realistic: boolean) {
   const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
   const far = UNIT_TYPES[t.kind].air ? 0 : Math.max(0, range - STARSTREAK_SURE) / (STARSTREAK_RANGE - STARSTREAK_SURE);
   const wander = Math.abs(gauss(c.rand)) * (STARSTREAK_WANDER + (STARSTREAK_WANDER_FAR - STARSTREAK_WANDER) * far);
+  // inside its sure range the gunner keeps the beam on the hull, not in the dirt short of it
+  const low = (y: number) => (UNIT_TYPES[t.kind].air ? y : Math.max(y, -STARSTREAK_LOW - STARSTREAK_WANDER_FAR * far));
   c.missiles.push({
     kind: 'starstreak', target: t.id, p, v: add([h.vx, h.vy, h.vz], norm(sub(unitCentre(t), p)), 60), life: STARSTREAK_LIFE, travelled: 0, trail: 0,
-    aimOff: [off[0] * wander, off[1] * wander, off[2] * wander], from: [...eye] as Vec3,
+    aimOff: [off[0] * wander, low(off[1] * wander), off[2] * wander], from: [...eye] as Vec3,
   });
   c.events.push({ sound: 'sidewinder', p: eye });
 }
@@ -2229,13 +2236,17 @@ function explode(c: Combat, m: Missile, at: Vec3, direct: Unit | null, miss?: nu
     return;
   }
   const R = SPLASH[m.kind];
+  const streak = m.kind === 'starstreak' ? direct : null;
+  const before = streak?.hp ?? 0;
+  const lucky = streak && armorOf(streak.kind) === 'light' && !UNIT_TYPES[streak.kind].air && c.rand() < STARSTREAK_LUCK;
   for (const u of c.units) {
     if (!u.alive) continue;
     const r = UNIT_TYPES[u.kind].radius;
     const d = u === direct ? 0 : Math.max(0, len(sub(unitCentre(u), at)) - r);
     if (d > R) continue;
-    damage(c, u, m.kind, 1 - d / R, m.by);
+    damage(c, u, m.kind, u === streak && lucky ? STARSTREAK_LUCKY : 1 - d / R, m.by);
   }
+  if (streak?.alive && streak.hp < before && c.lock === streak.id && !m.by) note(c, 'TARGET DAMAGED');
   // a bridge's span under it (PLAN.md 24.2): worn, and dropped when worn through
   // (the darts' small charges do nothing to concrete)
   if (world?.bridges?.length && m.kind !== 'starstreak') {

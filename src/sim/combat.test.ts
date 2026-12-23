@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, unitCentre, rocketCue, easyRocketCue, gunSigma, sheafShare, FLECHETTE_STANDOFF, FLECHETTE_REACH, type Blast, type Combat, type CombatInput, type Weapon } from './combat';
+import { BLIND_WEAR, createCombat, damage, gunAspect, gunBites, gunHit, gunSights, gunState, HELLFIRE_SMOKE_LIFE, IMMOBILE_HP, pinnedNow, PIN_TIME, throughSlit, TRACK_SHARE, lineOfSight, stepCombat, eyePos, unitCentre, rocketCue, easyRocketCue, gunSigma, sheafShare, FLECHETTE_STANDOFF, FLECHETTE_REACH, STARSTREAK_LUCK, type Blast, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
@@ -131,25 +131,34 @@ describe('Starstreak', () => {
     expect(c.missiles.filter((m) => m.kind === 'starstreak')).toHaveLength(0);
   });
 
-  it('light armour on the ground takes two (section 37); it only dents a tank', () => {
-    const shoot = (kind: UnitKind, shots: number) => {
-      const world = flatWorld();
+  it('light armour on the ground falls to one hit at times, to two always (section 37); it only dents a tank', () => {
+    const world = flatWorld();
+    const shoot = (kind: UnitKind, shots: number, seed = 1) => {
       const { c, h } = setup(world, [[kind, 0, -2500]], 40);
       aimAt(h, c.units[0]);
+      c.rand = rng(seed * 7919);
       c.stores.starstreak = 2;
       c.stores.sidewinder = 0;
       select(c, h, world, 'sidewinder');
       c.lock = 0;
       for (let i = 0; i < shots; i++) {
         press(c, h, world);
-        run(c, h, world, 4);
+        let told = false;
+        for (let t = 0; t < 3; t += DT) {
+          stepCombat(c, h, world, idle(), DT);
+          told ||= c.note === 'TARGET DAMAGED';
+        }
+        if (i === 0) expect(told).toBe(c.units[0].alive);
       }
       return c.units[0];
     };
+    let one = 0, n = 0;
     for (const kind of ['bmp', 'btr', 'zsu', 'sa9', 's60'] as UnitKind[]) {
-      expect(shoot(kind, 1).alive, kind).toBe(true);
-      expect(shoot(kind, 2).alive, kind).toBe(false);
+      for (let seed = 1; seed <= 40; seed++, n++) if (!shoot(kind, 1, seed).alive) one++;
+      for (let seed = 1; seed <= 8; seed++) expect(shoot(kind, 2, seed).alive, kind).toBe(false);
     }
+    expect(one / n).toBeGreaterThan(STARSTREAK_LUCK - 0.1);
+    expect(one / n).toBeLessThan(STARSTREAK_LUCK + 0.1);
     const tank = shoot('tank', 1);
     expect(tank.alive).toBe(true);
     expect(tank.hp).toBeLessThan(UNIT_TYPES.tank.hp);
