@@ -294,8 +294,6 @@ export const SCOUT_MISSILE = 50;
 
 /** Chance a seeker takes the flare / is fooled by the IR jammer at launch. */
 export const FLARE_DECOY: Record<Seeker, number> = { poor: 0.85, fair: 0.65, good: 0.45 };
-/** Seconds a flare salvo burns: a missile launched or closing in while it burns gets its chance at it too. */
-export const FLARE_BURN = 2.2;
 export const IR_JAM: Record<Seeker, number> = { poor: 0.6, fair: 0.35, good: 0.2 };
 
 export interface ThreatState {

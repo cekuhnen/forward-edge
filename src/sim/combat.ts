@@ -52,7 +52,7 @@ import { DEG, G, rng } from './math';
 import { gridRef, solidHeight, terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
-import { BASE_SKILL, createThreatStates, decoyMissiles, FLARE_BURN, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
+import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, stepEnemyShots, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callForFire, createRedleg, stepRedleg, type Redleg } from './redleg';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
 import { sendScout } from './scout';
@@ -714,6 +714,10 @@ const GUN_SPLASH = 4;
 const GUN_SPLASH_HARM = 0.4;
 /** Seconds the dust a 30 mm round throws up hangs over where it burst: a walked burst leaves a haze. */
 export const GUN_DUST_LIFE = 4;
+
+/** Seconds a flare salvo burns: a missile launched or closing in while it burns gets its chance at it too.
+ * Kept here, not in enemy.ts: the two import each other, and BLAST_LIFE needs it while they load. */
+const FLARE_BURN = 2.2;
 
 const BLAST_LIFE: Record<BlastKind, number> = { darts: 0.9, spark: 0.15, dust: 0.8, rocket: 4.5, hellfire: 5.5, kill: 6, smoke: 4, trail: 3.5, dud: 0.4, flare: FLARE_BURN, chaff: 6, flash: 0.2, flak: 4, earth: 3, shell: 0.7, pall: 20, hedp: 0.12 };
 
