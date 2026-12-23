@@ -29,6 +29,7 @@ import { BLIND_WEAR, IMMOBILE_HP, killUnit, note } from './combat';
 import { MATE_TIMEOUT, type Body } from './coop';
 import { gauss } from './math';
 import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, stepMortars, type Mortars } from './mortars';
+import { ICM_MISSIONS, ICM_SHEAF, icmBurst, shellSet, stepShell, type Shell } from './icm';
 import { callCopperhead, createCopperheads, stepCopperhead, type Copperheads } from './copperhead';
 import { liveFixes } from './postfix';
 import { PRONE_REACH, proneNow, shelledAt } from './react';
@@ -38,7 +39,7 @@ import type { Vec3 } from './vec';
 
 export type FireKind = 'fire' | 'barrage';
 /** What the player asked for: K (the mortars if they can, else the guns), Shift+K (the guns), a barrage. */
-export type FireCall = 'fire' | 'guns' | 'barrage' | 'copperhead';
+export type FireCall = 'fire' | 'guns' | 'barrage' | 'copperhead' | 'shell';
 /** Where the call came from: how well the battery knows the target. */
 export type FireSource = 'lock' | 'stored' | 'map' | 'fix';
 
@@ -67,6 +68,8 @@ export interface OurMission {
   calledAt: number;
   /** Fire for effect at once (36.2): no ranging round, the first shell of the effect lands in its place. */
   atOnce?: boolean;
+  /** The fire for effect is ICM (39.2); the ranging shell is HE all the same. */
+  icm?: boolean;
 }
 
 export interface Redleg {
@@ -87,10 +90,13 @@ export interface Redleg {
   knocked: Map<number, number>;
   /** The guns' laser-guided shells (copperhead.ts, 36.4). */
   copperhead: Copperheads;
+  /** The shell set for the next call, and the ICM missions left this flight (icm.ts, 39.1). */
+  shell: Shell;
+  icmLeft: number;
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads() };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS };
 }
 
 /** The battery reaches this far from its guns, metres. */
@@ -187,7 +193,12 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
     return false;
   }
   if (call === 'copperhead') return callCopperhead(c, h, world, r.free);
-  if (call === 'fire') {
+  if (call === 'shell') {
+    say(c, stepShell(c));
+    return false;
+  }
+  // the mortars have no ICM: K with it set goes to the guns
+  if (call === 'fire' && shellSet(c) === 'he') {
     const t = fireTarget(c, mapIns, world);
     const why = t ? mortarsUnable(c, t.aim) : hasMortars(c) ? 'NO TARGET. LOCK, STORE OR MARK ONE' : 'NO MORTARS';
     if (t && !why) return callMortars(c, h, world, t, realistic, r.free);
@@ -209,6 +220,10 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
   if (Math.hypot(t.aim[0] - g[0].x, t.aim[2] - g[0].z) > REACH) return unable(c, 'OUT OF RANGE');
   if (nearOurs(c, t.aim)) return unable(c, 'DANGER CLOSE, UNABLE');
   const once = kind === 'fire' && left >= AT_ONCE_COST && atOnceOn(c, t);
+  // ICM on a fire mission only; the setting goes back to HE once it is fired
+  const icm = kind === 'fire' && shellSet(c) === 'icm';
+  if (icm) r.icmLeft--;
+  r.shell = 'he';
   r.missions = Math.max(0, left - (once ? AT_ONCE_COST : spec.cost));
   // asking for the guns is asking for help: it costs points, unless the orders sent them
   if (kind === 'barrage') c.help.barrage++;
@@ -217,12 +232,13 @@ export function callForFire(c: Combat, h: Body, world: World, call: FireCall, ma
   const aim = ground(world, t.aim[0] + gauss(c.rand) * err, t.aim[2] + gauss(c.rand) * err);
   r.mission = {
     atOnce: once,
+    icm,
     kind, source: t.source, target: t.source === 'fix' ? null : t.target, aim, phase: 'flight', shot: false,
     next: c.time + SHOT_AFTER, rangingAt: aim, rangingDue: c.time + (realistic ? RANGING_AFTER.realistic : RANGING_AFTER.easy), left: spec.perGun * g.length, volleyEvery: spec.perGun * g.length / spec.volleys,
-    sheaf: spec.sheaf, whistled: false, p: aim, calledAt: c.time,
+    sheaf: icm ? ICM_SHEAF : spec.sheaf, whistled: false, p: aim, calledAt: c.time,
   };
   r.mission.rangingAt = r.mission.p = ground(world, aim[0] + gauss(c.rand) * spec.sheaf * 0.5, aim[2] + gauss(c.rand) * spec.sheaf * 0.5);
-  const what = kind === 'barrage' ? 'BARRAGE' : once ? 'FIRE FOR EFFECT' : 'FIRE MISSION';
+  const what = (kind === 'barrage' ? 'BARRAGE' : once ? 'FIRE FOR EFFECT' : 'FIRE MISSION') + (icm ? ', ICM' : '');
   const close = Math.hypot(aim[0] - h.x, aim[2] - h.z) < DANGER_CLOSE_YOU ? ', DANGER CLOSE' : '';
   say(c, `${what}, GRID ${gridRef(aim[0], aim[2])}${close}, OUT`);
   holdBarrage(c);
@@ -240,8 +256,10 @@ function makeBarrage(c: Combat): boolean {
   c.help.barrage++;
   const n = guns(c).length;
   m.kind = 'barrage';
-  // a barrage is adjusted: it fires its ranging shell
+  // a barrage is adjusted: it fires its ranging shell; and it is HE, the ICM goes back
   m.atOnce = false;
+  if (m.icm) r.icmLeft++;
+  m.icm = false;
   m.left = BARRAGE.perGun * n;
   m.volleyEvery = (BARRAGE.perGun * n) / BARRAGE.volleys;
   m.sheaf = BARRAGE.sheaf;
@@ -289,7 +307,8 @@ export function stepRedleg(c: Combat, h: Body, world: World) {
   }
   if (!m.whistled && c.time >= m.next - WHISTLE) whistle(c, m);
   if (c.time < m.next) return;
-  burst(c, h, m.p);
+  if (m.icm) icmBurst(c, h, m.p);
+  else burst(c, h, m.p);
   m.left--;
   if (m.left <= 0) {
     say(c, 'ROUNDS COMPLETE');
@@ -329,16 +348,21 @@ function burst(c: Combat, h: Body, p: Vec3) {
  * `scale`) it may be destroyed; in the near ring past it a tank is immobilized or blinded and light
  * armour hurt, and a SAM's or AA gun's radar or launcher is knocked out (section 36.3).
  */
-export function shellHits(c: Combat, u: Unit, d: number, kill: Record<Armor, number>, near: Partial<Record<Armor, number>>, scale: number) {
+export function shellHits(c: Combat, u: Unit, d: number, kill: Record<Armor, number>, near: Partial<Record<Armor, number>>, scale: number, opt: ShellOptions = {}) {
   const a = armorOf(u.kind);
+  // a grenade through a tank's roof (ICM, section 39.2)
+  if (a === 'heavy' && opt.roof && d < opt.roof.reach && c.rand() < opt.roof.chance) {
+    killUnit(c, u, 'arty');
+    return;
+  }
   // flat on the ground, men are only hit close in (react.ts, 36.2)
-  const reach = kill[a] * scale * (proneNow(c, u) ? PRONE_REACH : 1);
+  const reach = kill[a] * scale * (proneNow(c, u) ? (opt.prone ?? PRONE_REACH) : 1);
   if (d < reach) {
-    if (c.rand() < KILL_CHANCE * (1 - d / reach)) killUnit(c, u, 'arty');
+    if (c.rand() < (opt.killChance?.[a] ?? KILL_CHANCE) * (1 - d / reach)) killUnit(c, u, 'arty');
     return;
   }
   const outer = (near[a] ?? 0) * scale;
-  if (d >= outer || c.rand() >= NEAR_CHANCE * (1 - (d - reach) / (outer - reach))) return;
+  if (d >= outer || c.rand() >= (opt.nearChance?.[a] ?? NEAR_CHANCE) * (1 - (d - reach) / (outer - reach))) return;
   if (a === 'heavy') {
     // tracks and road wheels, or the sights and periscopes; one already gone, the other
     const legs = u.immobile ? false : u.blind ? true : c.rand() < 0.5;
@@ -355,6 +379,14 @@ export function shellHits(c: Combat, u: Unit, d: number, kill: Record<Armor, num
   u.hp -= NEAR_HARM[0] + c.rand() * (NEAR_HARM[1] - NEAR_HARM[0]);
   if (u.hp <= 0) return killUnit(c, u, 'arty');
   if (AIR_DEFENCE.has(u.kind)) c.redleg.knocked.set(u.id, c.time + KNOCKED_TIME);
+}
+
+/** How a shell other than HE differs in shellHits (ICM, section 39.2): its chances by armour, what lying flat leaves of its reach, a roof hit on a tank. */
+export interface ShellOptions {
+  killChance?: Partial<Record<Armor, number>>;
+  nearChance?: Partial<Record<Armor, number>>;
+  prone?: number;
+  roof?: { reach: number; chance: number };
 }
 
 /** A SAM or AA gun whose radar or launcher a near miss has put out: it neither tracks nor fires. */

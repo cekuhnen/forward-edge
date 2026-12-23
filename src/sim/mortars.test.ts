@@ -57,6 +57,16 @@ const radio = (c: Combat) => c.troops.radio.splice(0);
 
 describe('our mortars', () => {
   afterEach(() => setRegion('europe'));
+  it('pass K to the guns with ICM set: the mortars have none', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.lock = 0;
+    c.redleg.shell = 'icm';
+    expect(callForFire(c, h, world, 'fire', null, false)).toBe(true);
+    expect(c.redleg.mortars.mission).toBeNull();
+    expect(c.redleg.mission?.icm).toBe(true);
+  });
+
   it('take K when the target is in reach: SHOT, ranging round, adjustment, fire for effect, rest; quicker than the guns', () => {
     const { c, h, world } = setup();
     c.lock = 0;

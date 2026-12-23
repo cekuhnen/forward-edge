@@ -63,6 +63,7 @@ import type { MapArty } from '../ui/mapdraw';
 import { hasMortars, SHEAF as MORTAR_SHEAF } from '../sim/mortars';
 import { BARRAGE_DOUBLE, hasBattery, missionsLeft, type FireCall } from '../sim/redleg';
 import { hasCopperhead } from '../sim/copperhead';
+import { hasIcm, shellSet } from '../sim/icm';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -421,7 +422,7 @@ export class Game {
   }
 
   /** Our battery and mortars on the sector map: the calls on their way and missions left; null with neither. */
-  private mapArty(): { calls: MapArty[]; missions: string; mortars: string | null } | null {
+  private mapArty(): { calls: MapArty[]; missions: string; mortars: string | null; shell: string | null } | null {
     const c = this.combat;
     const guns = hasBattery(c), tubes = hasMortars(c);
     if (this.training || (!guns && !tubes)) return null;
@@ -434,8 +435,12 @@ export class Game {
     return {
       calls,
       // the Copperheads left ride along, the panel is short: "3 + 2 CPHD" is 3 missions and 2 Copperheads
-      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING' : hasCopperhead(c) ? `${missionsLeft(c)} + ${cu.left} CPHD` : `${missionsLeft(c)} LEFT`,
+      // with ICM set, its missions left in the Copperheads' place: "3 + 2 ICM"
+      missions: !guns ? '' : m || cu.shell ? 'FIRING' : c.time < c.redleg.readyAt ? 'RELAYING'
+        : shellSet(c) === 'icm' ? `${missionsLeft(c)} + ${c.redleg.icmLeft} ICM`
+        : hasCopperhead(c) ? `${missionsLeft(c)} + ${cu.left} CPHD` : `${missionsLeft(c)} LEFT`,
       mortars: !tubes ? null : mo.mission ? 'FIRING' : c.time < mo.readyAt ? 'RELAYING' : `${mo.missions} LEFT`,
+      shell: guns && hasIcm() ? `SHELL ${shellSet(c).toUpperCase()}` : null,
     };
   }
 
@@ -1262,7 +1267,8 @@ export class Game {
   /** What K, Shift+K, the pad's barrage and Semicolon (a Copperhead) ask of our fire this step. */
   private fireCall(edges: string[]): FireCall | undefined {
     if (edges.includes('PadBarrage')) return 'barrage';
-    if (edges.includes('Semicolon')) return 'copperhead';
+    // Semicolon: a Copperhead in flight; with the map up, the guns' next shell (icm.ts)
+    if (edges.includes('Semicolon')) return this.mode === 'map' ? 'shell' : 'copperhead';
     if (edges.includes('Shift+KeyK')) {
       const again = this.combat.time - this.gunsCalledAt < BARRAGE_DOUBLE;
       this.gunsCalledAt = again ? -99 : this.combat.time;

@@ -12,6 +12,7 @@ import { IMMOBILE_HP } from './combat';
 import { BALLISTIC_ERROR, COPPERHEAD_FLIGHT, COPPERHEAD_TERMINAL, COPPERHEADS, HIT_RADIUS } from './copperhead';
 import { proneNow, PRONE_DELAY, SHELLED_DELAY, shelledAt, stepReactions } from './react';
 import { setRegion } from './region';
+import { ICM_KILL, ICM_MISSIONS, ICM_SHEAF, icmBurst, ROOF, shellSet } from './icm';
 import { KILL_REACH as BOMB_KILL, NEAR_REACH as BOMB_NEAR, TUBES } from './mortars';
 import { helpCost, scoreMission } from './scoring';
 import { generateWorld, type World } from './terrain';
@@ -444,6 +445,94 @@ describe('Copperhead (section 36.4)', () => {
     old.c.lock = 3;
     expect(callForFire(old.c, old.h, old.world, 'copperhead', null, false)).toBe(false);
     expect(radio(old.c)).toEqual(['REDLEG: NO COPPERHEAD IN THEATER']);
+    setRegion('europe');
+  });
+});
+
+describe('ICM, the cluster shell (section 39)', () => {
+  it('Semicolon on the map steps HE and ICM, and says so', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    expect(callForFire(c, h, world, 'shell', null, false)).toBe(false);
+    expect(radio(c)).toEqual([`REDLEG: ICM, ${ICM_MISSIONS} LEFT`]);
+    expect(shellSet(c)).toBe('icm');
+    callForFire(c, h, world, 'shell', null, false);
+    expect(radio(c)).toEqual(['REDLEG: HE']);
+    expect(shellSet(c)).toBe('he');
+    setRegion('camerica');
+    callForFire(c, h, world, 'shell', null, false);
+    expect(radio(c)).toEqual(['REDLEG: HE ONLY']);
+    setRegion('europe');
+  });
+
+  it('a fire mission with ICM: HE ranging shell, ICM effect, one of two used, back to HE', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.lock = 0;
+    c.redleg.shell = 'icm';
+    expect(callForFire(c, h, world, 'guns', null, false)).toBe(true);
+    expect(radio(c)).toEqual([expect.stringMatching(/^REDLEG: FIRE MISSION, ICM, GRID /)]);
+    const m = c.redleg.mission!;
+    expect(m.icm).toBe(true);
+    expect(m.sheaf).toBe(ICM_SHEAF);
+    expect(c.redleg.icmLeft).toBe(ICM_MISSIONS - 1);
+    expect(shellSet(c)).toBe('he');
+    run(c, h, world, RANGING_AFTER.easy + 0.1);
+    // the ranging shell was HE: earth thrown up, no grenades yet
+    expect(c.blasts.some((b) => b.kind === 'earth')).toBe(true);
+    expect(c.blasts.some((b) => b.kind === 'hedp')).toBe(false);
+    run(c, h, world, 12);
+    expect(c.blasts.some((b) => b.kind === 'hedp')).toBe(true);
+  });
+
+  it('none left: the setting falls back to HE; a barrage made of an ICM mission is HE and gives it back', () => {
+    setRegion('europe');
+    const { c, h, world } = setup();
+    c.lock = 0;
+    c.redleg.shell = 'icm';
+    callForFire(c, h, world, 'guns', null, false);
+    expect(c.redleg.icmLeft).toBe(ICM_MISSIONS - 1);
+    callForFire(c, h, world, 'barrage', null, false);
+    expect(c.redleg.mission!.kind).toBe('barrage');
+    expect(c.redleg.mission!.icm).toBe(false);
+    expect(c.redleg.icmLeft).toBe(ICM_MISSIONS);
+    c.redleg.icmLeft = 0;
+    c.redleg.shell = 'icm';
+    expect(shellSet(c)).toBe('he');
+  });
+
+  it('reaches APCs and flat infantry HE spares, and pierces a tank roof now and then; not concrete', () => {
+    setRegion('europe');
+    const { c, h } = setup([['btr', 0, -2970], ['bunker', 10, -3000]]);
+    c.rand = () => 0;
+    const men = c.units[2], tank = c.units[3], apc = c.units[7], bunker = c.units[8];
+    shelledAt(c, [0, 0, -3000]);
+    c.time += PRONE_DELAY + 0.1;
+    // the APC is 30 m off: past HE's kill reach, inside ICM's
+    expect(30).toBeGreaterThan(KILL_REACH.light);
+    expect(30).toBeLessThan(ICM_KILL.light);
+    tank.x = 15;
+    tank.z = -3000;
+    icmBurst(c, h, [0, 0, -3000]);
+    expect(apc.alive).toBe(false);
+    expect(men.alive).toBe(false);
+    expect(tank.alive).toBe(false);
+    expect(15).toBeLessThan(ROOF.reach);
+    expect(bunker.hp).toBe(UNIT_TYPES.bunker.hp);
+  });
+
+  it('APICM in 1966: men only, the rest as HE', () => {
+    setRegion('seasia');
+    const { c, h } = setup([['btr', 0, -2975]]);
+    c.rand = () => 0;
+    const men = c.units[2], apc = c.units[7];
+    men.x = 35;
+    men.z = -3000;
+    icmBurst(c, h, [0, 0, -3000]);
+    expect(men.alive).toBe(false);
+    // 25 m: HE's near ring, hurt but standing
+    expect(apc.alive).toBe(true);
+    expect(apc.hp).toBeLessThan(UNIT_TYPES.btr.hp);
     setRegion('europe');
   });
 });
