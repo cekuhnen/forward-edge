@@ -69,7 +69,7 @@ describe('Input with a pad', () => {
     expect(i.padActive).toBe(true);
   });
 
-  it('held LB calls the guns, held R3 a barrage', () => {
+  it('held LB calls the guns, held R3 a barrage, held L3 a Copperhead; a tap on L3 is still the laser', () => {
     const i = input();
     for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.LB])]);
     expect(i.takePressed()).toEqual(['KeyK']);
@@ -77,6 +77,15 @@ describe('Input with a pad', () => {
     expect(i.takePressed()).toEqual([]);
     for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.R3])]);
     expect(i.takePressed()).toEqual(['PadBarrage']);
+    i.poll('flight', 1 / 60, [pad()]);
+    i.takePressed();
+    for (let t = 0; t < 0.7; t += 1 / 60) i.poll('flight', 1 / 60, [pad([BTN.L3])]);
+    expect(i.takePressed()).toEqual(['Semicolon']);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 1 / 60, [pad([BTN.L3])]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.takePressed()).toEqual(['KeyG']);
   });
 
   it('turns buttons into the flight keys, with the trigger held as Space', () => {
