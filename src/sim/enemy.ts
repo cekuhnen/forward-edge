@@ -1094,7 +1094,7 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
   const co = c.coop?.role === 'host' ? c.coop : null;
   if (co) co.aams = co.aams.filter((k) => c.time - k.at < AAM_NEWS);
   const ours = c.missiles.filter((m) => m.kind === 'sidewinder' && m.target === u.id && !m.lure);
-  const theirs = co ? co.aams.filter((k) => k.target === u.id && !k.gone) : [];
+  const theirs = co ? co.aams.filter((k) => k.target === u.id && !k.gone && !k.streak) : [];
   // the line the first missile it reacts to comes in on
   let line: Vec3 | null = null;
   const judge = (m: { judged?: boolean; reactAt?: number }, from: Vec3, who: { seen: boolean; busy: boolean }) => {
@@ -1139,19 +1139,20 @@ function defend(c: Combat, u: Unit, a: NonNullable<Unit['air']>, you: { seen: bo
  * cover from that launch, or with none in reach breaks low across the line as from a Sidewinder
  * (which does nothing against the beam, but the crew doesn't know that).
  */
-function duck(c: Combat, u: Unit, a: NonNullable<Unit['air']>, world: World, you: { seen: boolean; busy: boolean }) {
+function duck(c: Combat, u: Unit, a: NonNullable<Unit['air']>, world: World, you: { seen: boolean; busy: boolean }, mate: { seen: boolean; busy: boolean }) {
   let from: Vec3 | null = null;
-  for (const m of c.missiles) {
-    if (m.kind !== 'starstreak' || m.target !== u.id || m.lost) continue;
+  const judge = (m: { judged?: boolean; reactAt?: number }, at: Vec3, who: { seen: boolean; busy: boolean }) => {
     if (!m.judged) {
       m.judged = true;
-      if (c.rand() < STREAK_FLASH * launchSeen(u, m.from ?? m.p, you.seen, you.busy, c.skill)) m.reactAt = c.time + LAUNCH_REACT * (1 + c.rand()) * c.skill.reload;
+      if (c.rand() < STREAK_FLASH * launchSeen(u, at, who.seen, who.busy, c.skill)) m.reactAt = c.time + LAUNCH_REACT * (1 + c.rand()) * c.skill.reload;
     }
-    if (m.reactAt !== undefined && c.time >= m.reactAt) {
-      from ??= m.from ?? m.p;
-      m.reactAt = undefined;
-    }
-  }
+    if (m.reactAt === undefined || c.time < m.reactAt) return;
+    from ??= at;
+    m.reactAt = undefined;
+  };
+  for (const m of c.missiles) if (m.kind === 'starstreak' && m.target === u.id && !m.lost) judge(m, m.from ?? m.p, you);
+  // on a co-op host, the guest's: its beam is on the guest's computer, which sees where the Hind goes
+  if (c.coop?.role === 'host') for (const k of c.coop.aams) if (k.streak && k.target === u.id) judge(k, k.from, mate);
   if (!from) return;
   const spot = duckSpot(world, u, from);
   if (spot) {
@@ -1322,7 +1323,7 @@ function stepHind(c: Combat, h: Heli, marks: Mark[], world: World, u: Unit, st: 
   const other = onScout || onWing || onMate !== null || onTeam || onTroop;
   // its prey is the other player, or someone else
   defend(c, u, a, { seen: st.seen, busy: other }, { seen: mateSeen, busy: onMate === null && (st.seen || other) });
-  duck(c, u, a, world, { seen: st.seen, busy: other });
+  duck(c, u, a, world, { seen: st.seen, busy: other }, { seen: mateSeen, busy: onMate === null && (st.seen || other) });
   const breaking = a.breakUntil !== undefined && c.time < a.breakUntil;
   if (!breaking) a.duck = undefined;
   // its prey on the ground is gone, or it is spent or hurt, and nothing else is in sight: home

@@ -5,6 +5,7 @@ import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
 import { UNIT_TYPES, type Unit } from './units';
 import { spot } from './spotting';
+import { createCoop } from './coop';
 
 // PLAN.md section 32: a Hind that catches a Starstreak's launch flash dives for cover.
 
@@ -157,6 +158,43 @@ describe('Hinds after losing one to a Starstreak (section 34)', () => {
     }
     expect(far).toBeLessThan(WARY_AGL + 1.5);
     expect(near).toBeGreaterThan(25);
+  });
+});
+
+describe("a co-op guest's Starstreaks (section 35)", () => {
+  it('the guest tells the host when it fires one at a Hind', () => {
+    const world = flatWorld();
+    const { c, h } = shot(world, 1, RANGE);
+    c.coop = createCoop('guest');
+    stepCombat(c, h, world, idle(), DT);
+    stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    expect(c.stores.starstreak).toBe(0);
+    expect(c.coop.launches).toEqual([{ id: 1, target: 0, from: expect.any(Array), streak: 1 }]);
+  });
+
+  it("the host's Hind may catch the guest's flash and duck behind the hill; no flares for it", () => {
+    const tally = (world: World) => {
+      let ducked = 0, broke = 0, flared = 0;
+      for (let seed = 1; seed <= 80; seed++) {
+        const { c, h, hind } = shot(world, seed, RANGE);
+        c.missiles = [];
+        c.coop = createCoop('host');
+        c.coop.aams.push({ id: 1, target: 0, from: [600, 30, 0], streak: 1, at: c.time });
+        for (let t = 0; t < 4; t += DT) stepCombat(c, h, world, idle(), DT);
+        if (hind.air!.duck) ducked++;
+        else if (hind.air!.breakUntil !== undefined) broke++;
+        if (hind.air!.flares !== undefined) flared++;
+      }
+      return { ducked, broke, flared };
+    };
+    const hill = tally(hillWorld());
+    expect(hill.ducked).toBeGreaterThan(3);
+    expect(hill.flared).toBe(0);
+    // with no cover it only breaks
+    const open = tally(flatWorld());
+    expect(open.ducked).toBe(0);
+    expect(open.broke).toBeGreaterThan(3);
+    expect(open.flared).toBe(0);
   });
 });
 

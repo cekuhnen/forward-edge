@@ -1476,6 +1476,9 @@ function fireStarstreak(c: Combat, h: Heli, world: World) {
   if (!UNIT_TYPES[t.kind].air && launchMasked(world, eye, nose)) return note(c, 'STARSTREAK MASKED. CLIMB');
   s.starstreak--;
   c.firedAt = c.time;
+  // a co-op guest's Hind is the host's: tell it, so it may catch the flash and duck (section 35)
+  const co = c.coop;
+  if (co?.role === 'guest' && UNIT_TYPES[t.kind].air) co.launches.push({ id: ++co.launchNo, target: t.id, from: [...eye] as Vec3, streak: 1 });
   const p = add(add(eye, nose.right, launchSide(c, 'starstreak') * 2.5), nose.up, -1.8);
   const off = norm([gauss(c.rand), gauss(c.rand), gauss(c.rand)]);
   const wander = Math.abs(gauss(c.rand)) * STARSTREAK_WANDER;

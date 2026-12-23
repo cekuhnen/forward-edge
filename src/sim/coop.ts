@@ -74,12 +74,16 @@ export type EnemyFire =
   /** The Hind answered the guest's missile `id` (section 23): it took a flare, here, or the break threw its aim off by `grow` metres more. */
   | { k: 'aam'; id: number; lure?: Vec3; grow?: number };
 
-/** Guest to host: one of the guest's air-to-air missiles leaving the rail at a Hind, so the Hind can see it coming (section 23). */
+/**
+ * Guest to host: one of the guest's air-to-air missiles leaving the rail at a Hind, so the Hind can
+ * see it coming (section 23); `streak`: a Starstreak, which the Hind can only duck (section 32).
+ */
 export interface MateLaunch {
   id: number;
   target: number;
   from: Vec3;
   stinger?: 1;
+  streak?: 1;
 }
 
 /** Host: a missile the guest fired at a Hind, as the host knows it: when it heard of it, and the Hind's answer so far. */
