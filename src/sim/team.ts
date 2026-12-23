@@ -30,6 +30,7 @@ import type { Heli } from './flight';
 import { createScout, scoutBusy, scoutHit, scoutHop, stepScout, type Scout } from './scout';
 import { lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import { rng } from './math';
+import { inDuds } from './duds';
 import { gridRef, terrainHeight, HALF, type World } from './terrain';
 import { REGION } from './region';
 import { ATTACK_HELI, THREATS, UNIT_TYPES, unitName, type Unit, type UnitGroup } from './units';
@@ -154,6 +155,8 @@ function placeGround(world: World, seed: number, primary: UnitGroup, groups: Uni
     if (Math.abs(x) > HALF - 300 || Math.abs(z) > HALF - 300) continue;
     if (groups.some((g) => g.id !== primary.id && Math.hypot(g.x - x, g.z - z) < 2000)) continue;
     if (world.bases.some((b) => Math.hypot(b.x - x, b.z - z) < 800)) continue;
+    // never in a dud field (duds.ts, 39.3)
+    if (inDuds(world.war?.duds ?? [], x, z, 30)) continue;
     const y = terrainHeight(world, x, z);
     if (!lineOfSight(world, [x, y + EYE, z], target)) continue;
     if (!best || y > best.y) best = { x, z, y };

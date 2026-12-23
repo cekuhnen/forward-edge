@@ -25,6 +25,7 @@ import { KeysScreen } from './keysScreen';
 import { WING_CALLSIGN } from '../sim/wingman';
 import { frontStrength, MAX_STRENGTH, moveFront, moveNews, START_STRENGTH, strengthNews, wearDown, type FrontMove } from '../sim/front';
 import { applyWar, bridgeStates, droppedNews, settleWar, WAVE_FRONT, warKm, warNews, type Settlement } from '../sim/war';
+import { dudsForWar } from '../sim/duds';
 import { bridgesAfter, droppedIn } from '../sim/bridges';
 import { markFlanks, theaterTurn, type NeighbourChange } from '../sim/theater';
 import { evolveOrbat } from '../sim/orbat';
@@ -408,6 +409,8 @@ export class DebriefScreen extends Menu {
       // the enemy's sappers' work is not yours (PLAN.md 24.5): the debrief says it on its own
       const dropped = droppedIn(world, before).filter((i) => !r.sapped?.includes(i));
       war.bridges = bridgesAfter(world, before);
+      // the flight's dud fields (39.3): in the war from now on, the turn they fell in; a co-op wingman's are the lead's
+      if (own && r.duds?.length) war.duds = [...(war.duds ?? []), ...dudsForWar(r.duds, war.turn ?? 0)];
       this.bridgeNews = droppedNews(world, dropped, war.plan, war.bridges);
       const zones = settleWar(world, war, {
         kills: r.killsAt, losses: r.lossesAt, strength: frontStrength(front), dugIn: r.dugIn, troops: r.troops, line: app.roster.line, easy: !app.ctx.settings.realisticFlight, unflown: app.unflown, flanks: world.war?.flanks,

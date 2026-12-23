@@ -65,6 +65,7 @@ import { BARRAGE_DOUBLE, hasBattery, missionsLeft, type FireCall } from '../sim/
 import { hasCopperhead } from '../sim/copperhead';
 import { hasIcm, shellSet } from '../sim/icm';
 import { FIELD_RADIUS, hasMines, minefields } from '../sim/mines';
+import { dudFields, dudLanding } from '../sim/duds';
 import { contactPass, createContact, stepContact, type Contact } from '../sim/contact';
 import { airmobilePass, createAirmobile, stepAirmobile, type Airmobile } from '../sim/airmobile';
 import { createSupply, stepSupply, supplyPass, type Supply } from '../sim/supply';
@@ -159,6 +160,8 @@ export interface FlightReport {
   dugIn: XZ[];
   /** Bridges the enemy's sappers dropped (sappers.ts): not yours, in the debrief. */
   sapped: number[];
+  /** Dud fields this flight's ICM left (duds.ts, PLAN.md 39.3): the war keeps them. */
+  duds: XZ[];
   /** Our troops (troops.ts): each zone's change in our strength, and a line on how they did. */
   troops: { zone: number; change: number }[];
   troopNews: string;
@@ -440,6 +443,7 @@ export class Game {
     const fa = c.redleg.mines.fascam;
     if (fa) calls.push({ x: fa.aim[0], z: fa.aim[2], r: FIELD_RADIUS, label: 'FASCAM' });
     for (const f of minefields(this.world)) calls.push({ x: f.x, z: f.z, r: f.r, label: 'MINES', mine: true });
+    for (const d of dudFields(c, this.world)) calls.push({ x: d.x, z: d.z, r: d.r, label: 'DUDS', dud: true });
     return {
       calls,
       // the Copperheads left ride along, the panel is short: "3 + 2 CPHD" is 3 missions and 2 Copperheads
@@ -475,6 +479,7 @@ export class Game {
         ...(this.combat.troops.column?.seize?.state === 'blown' ? [this.combat.troops.column.seize.bridge] : []),
         ...(this.raid?.state === 'lost' && this.raid.bridge >= 0 ? [this.raid.bridge] : []),
       ],
+      duds: [...this.combat.redleg.duds],
       troops: this.world.war ? troopChange(this.combat, this.world.war) : [],
       troopNews: troopNews(this.combat),
       destroyed: this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind),
@@ -1363,6 +1368,8 @@ export class Game {
     this.stepChatter();
     if (ev.liftoff) mark(this.log, { t: h.time, x: h.x, z: h.z, kind: 'liftoff', label: 'TAKE-OFF' });
     if (ev.touchdown) mark(this.log, { t: h.time, x: h.x, z: h.z, kind: 'landed', label: ev.touchdown === 'perfect' ? 'LANDED' : 'HARD LANDING' });
+    // a dud field (39.3): one may go off under you
+    if (ev.touchdown) dudLanding(this.combat, this.world, h.x, h.z);
     if (ev.touchdown) {
       const txt = ev.touchdown === 'perfect' ? 'PERFECT LANDING' : 'HARD LANDING';
       this.radio(`${txt}. 1 AND 2 SHUT DOWN ENGINES`);

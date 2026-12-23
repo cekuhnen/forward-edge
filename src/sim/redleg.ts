@@ -32,10 +32,11 @@ import { callMortars, createMortars, hasMortars, mortarsRefuse, mortarsUnable, s
 import { ICM_MISSIONS, ICM_SHEAF, icmBurst, shellSet, stepShell, type Shell } from './icm';
 import { callCopperhead, createCopperheads, stepCopperhead, type Copperheads } from './copperhead';
 import { callFascam, createMines, stepMines, type Mines } from './mines';
+import { noteDuds } from './duds';
 import { liveFixes } from './postfix';
 import { PRONE_REACH, proneNow, shelledAt } from './react';
 import { REGION, type RegionId } from './region';
-import { gridRef, terrainHeight, type World } from './terrain';
+import { gridRef, terrainHeight, type World, type XZ } from './terrain';
 import { armorOf, type Armor, type Unit } from './units';
 import type { Vec3 } from './vec';
 
@@ -97,10 +98,12 @@ export interface Redleg {
   icmLeft: number;
   /** The FASCAM missions and the minefields' strikes (mines.ts, 39.4). */
   mines: Mines;
+  /** Dud fields this flight's ICM missions left (duds.ts, 39.3): the debrief gives them to the war. */
+  duds: XZ[];
 }
 
 export function createRedleg(): Redleg {
-  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS, mines: createMines() };
+  return { missions: null, mission: null, readyAt: 0, free: false, suppressed: new Map(), mortars: createMortars(), moved: new Map(), knocked: new Map(), copperhead: createCopperheads(), shell: 'he', icmLeft: ICM_MISSIONS, mines: createMines(), duds: [] };
 }
 
 /**
@@ -319,8 +322,10 @@ export function stepRedleg(c: Combat, h: Body, world: World) {
   }
   if (!m.whistled && c.time >= m.next - WHISTLE) whistle(c, m);
   if (c.time < m.next) return;
-  if (m.icm) icmBurst(c, h, m.p);
-  else burst(c, h, m.p);
+  if (m.icm) {
+    icmBurst(c, h, m.p);
+    noteDuds(c, [m.aim[0], m.aim[2]]);
+  } else burst(c, h, m.p);
   m.left--;
   if (m.left <= 0) {
     say(c, 'ROUNDS COMPLETE');

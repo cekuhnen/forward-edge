@@ -528,14 +528,18 @@ export interface MapArty {
   label: string;
   /** A minefield of ours (mines.ts): amber, not blue. */
   mine?: boolean;
+  /** A dud field our ICM left (duds.ts): dotted, grey-green. */
+  dud?: boolean;
 }
 
 /** Our fire on its way or falling: a blue dashed circle, REDLEG and what it is doing; a minefield amber, MINES. */
 export function drawArty(g: Gfx, v: MapView, a: MapArty, labels?: MapLabels) {
-  if (a.mine) drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, MINE_AMBER, 'rgba(255,176,32,0.14)', labels);
+  if (a.dud) drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, DUD_GREY, 'rgba(190,200,150,0.10)', labels, [1, 2]);
+  else if (a.mine) drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, MINE_AMBER, 'rgba(255,176,32,0.14)', labels);
   else drawArea(g, v, a.x, a.z, Math.max(a.r, 3 * v.scale), a.label, '#70b0ff', 'rgba(112,176,255,0.15)', labels);
 }
 const MINE_AMBER = '#ffb020';
+const DUD_GREY = '#c8d0a0';
 
 /** A post's fix: a small dashed gold circle, OP?, at least a few pixels across so it is seen. */
 export function drawFix(g: Gfx, v: MapView, f: MapFix, labels?: MapLabels) {
@@ -543,13 +547,13 @@ export function drawFix(g: Gfx, v: MapView, f: MapFix, labels?: MapLabels) {
 }
 
 /** A circle on the ground, dashed over a dark one, lightly filled, with its label over it (or under). */
-export function drawArea(g: Gfx, v: MapView, wx: number, wz: number, wr: number, text: string, color: string, fill: string, labels?: MapLabels) {
+export function drawArea(g: Gfx, v: MapView, wx: number, wz: number, wr: number, text: string, color: string, fill: string, labels?: MapLabels, dash = [3, 2]) {
   const [x, y] = toScreen(v, wx, wz);
   const r = wr / v.scale;
   const ctx = g.ctx;
   ctx.save();
   g.circle(x, y, r, fill, 'rgba(0,0,0,0.6)', 2.2);
-  ctx.setLineDash([3, 2]);
+  ctx.setLineDash(dash);
   g.circle(x, y, r, undefined, color, 1);
   ctx.restore();
   // over the circle, or under it when something is there

@@ -27,6 +27,7 @@ import { HALF, terrainHeight, type World, type XZ } from './terrain';
 import type { UnitKind } from './units';
 import { lessons, type Habits, type Lessons } from './learn';
 import { setBridges } from './bridges';
+import { DUD_ATTACK, liveDuds, type DudField } from './duds';
 import type { Orbat } from './orbat';
 import type { OfferKind } from './offers';
 import type { Flanks, Side } from './theater';
@@ -146,6 +147,8 @@ export interface War {
   heldWave?: number;
   /** The sector's Hokum (PLAN.md section 33): known once it has been met, and the war turn it was shot down (none come after). */
   hokum?: { known?: boolean; downTurn?: number };
+  /** Dud fields our ICM left (duds.ts, PLAN.md 39.3): on the map for the rest of this war, slowing attacks for DUD_TURNS. */
+  duds?: DudField[];
 }
 
 /** The war on the world for a flight: where each side is. Left out in training and without a war. */
@@ -162,6 +165,8 @@ export interface WarMap {
   flanks?: Flanks;
   /** Each of `world.bridges`, in its order (PLAN.md 24.1). Missing: all standing. */
   bridges?: BridgeRecord[];
+  /** Dud fields from earlier flights (duds.ts, 39.3): the ground team keeps out, landing in one is a risk. */
+  duds?: DudField[];
 }
 
 export const MIN_ZONES = 12;
@@ -628,7 +633,7 @@ export function applyWar(world: World, war: War | null) {
     return;
   }
   // the flanks come from the theater (theater.ts markFlanks), not the war: kept across a re-apply
-  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks, bridges: bridgeStates(world, war) };
+  world.war = { layout, zones: war.zones, plan: war.plan, orbat: war.orbat, lessons: lessons(war.habits), flanks: world.war?.flanks, bridges: bridgeStates(world, war), duds: war.duds };
   // and the bridges stand or lie as the war has them
   setBridges(world, world.war.bridges);
   world.front = undefined;
@@ -838,6 +843,9 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   const bridges = (war.bridges = bridgeStates(world, war));
   let cuts = cutsOf(layout, bridges);
   const river = (a: number, b: number) => (acrossCut(cuts, a, b) ? RIVER_HALF : 1);
+  // dud fields (39.3): an attack into a zone with live ones goes in weaker, whoever makes it
+  const dudded = new Set(liveDuds(war.duds, war.turn ?? 0).map((d) => zoneAt(layout, d.x, d.z)));
+  const duds = (i: number) => (dudded.has(i) ? DUD_ATTACK : 1);
   const zs = war.zones;
   const start = snapshot(zs);
   // the line that runs the enemy's war (20.1 waves, 20.3): none in Easy flight
@@ -907,7 +915,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   // river); the enemy HQ holds its own ground but sends nobody
   const strongestZone = (i: number, side: Owner): number | null => {
     let best: number | null = null;
-    const hits = (n: number) => power(before[n], side) * river(n, i);
+    const hits = (n: number) => power(before[n], side) * river(n, i) * duds(i);
     for (const n of layout.zones[i].neighbours) {
       if (before[n].owner !== side || n === layout.hq) continue;
       if (best === null || hits(n) > hits(best)) best = n;
@@ -916,7 +924,7 @@ export function settleWar(world: World, war: War, b: Battle): Settlement {
   };
   const strongest = (i: number, side: Owner) => {
     const n = strongestZone(i, side);
-    return n === null ? 0 : Math.max(0, power(before[n], side) * river(n, i));
+    return n === null ? 0 : Math.max(0, power(before[n], side) * river(n, i) * duds(i));
   };
   const planned = (side: 'us' | 'enemy', from: number, to: number) =>
     (side === 'us' ? [plan.ours] : [plan.enemy, plan.second]).some((t) => !!t && t.to === to && (t.from === from || t.from === to));
