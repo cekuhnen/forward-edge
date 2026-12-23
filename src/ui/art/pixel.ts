@@ -66,10 +66,45 @@ function pixelated(g: Gfx): boolean {
   return !baking && ART_PX > 0 && typeof document !== 'undefined' && g.ctx.getTransform().a >= ART_PX * 1.5;
 }
 
+/** How many times the size pictures are baked at. */
+const OVER = 4;
+
+/**
+ * The pixel grid under a canvas while a picture is baked, for drawing that lines up with it:
+ * the transform, in pixels. Null when drawing smooth, or turned so nothing can line up.
+ */
+export interface Grid {
+  /** Pixels per unit across and down, and where the origin is. */
+  sx: number;
+  sy: number;
+  ox: number;
+  oy: number;
+}
+
+export function grid(c: Ctx): Grid | null {
+  if (!baking) return null;
+  const t = c.getTransform();
+  if (Math.abs(t.b) > 1e-6 || Math.abs(t.c) > 1e-6) return null;
+  return { sx: t.a / OVER, sy: t.d / OVER, ox: t.e / OVER, oy: t.f / OVER };
+}
+
+/** Pixels a length of one unit covers while a picture is baked, turned or not; 0 when drawing smooth. */
+export function pixelsPerUnit(c: Ctx): number {
+  if (!baking) return 0;
+  const t = c.getTransform();
+  return Math.hypot(t.a, t.b) / OVER;
+}
+
+/** Whether a detail `size` units across still shows: always when smooth, from one pixel when baked. */
+export function shows(c: Ctx, size: number): boolean {
+  const k = pixelsPerUnit(c);
+  return k === 0 || size * k >= 1;
+}
+
 /** Draw at four times the size, then halve twice: each halving averages every 2 x 2 exactly. */
 function bake<T>(pw: number, ph: number, x0: number, y0: number, draw: (g: Gfx) => T): Baked<T> {
-  const big = work(0, pw * 4, ph * 4);
-  const k = ART_PX * 4;
+  const big = work(0, pw * OVER, ph * OVER);
+  const k = ART_PX * OVER;
   big.save();
   big.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
   baking = true;
@@ -82,7 +117,7 @@ function bake<T>(pw: number, ph: number, x0: number, y0: number, draw: (g: Gfx) 
   }
   const half = work(1, pw * 2, ph * 2);
   half.imageSmoothingEnabled = true;
-  half.drawImage(big.canvas, 0, 0, pw * 4, ph * 4, 0, 0, pw * 2, ph * 2);
+  half.drawImage(big.canvas, 0, 0, pw * OVER, ph * OVER, 0, 0, pw * 2, ph * 2);
   const out = context(pw, ph);
   out.imageSmoothingEnabled = true;
   out.drawImage(half.canvas, 0, 0, pw * 2, ph * 2, 0, 0, pw, ph);

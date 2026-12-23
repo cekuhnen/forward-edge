@@ -5,7 +5,7 @@
 import type { Medal } from '../../sim/career';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
-import { pixelArt } from './pixel';
+import { grid, pixelArt, pixelsPerUnit, shows } from './pixel';
 import { arcText, at, box, ellipse, facetStar, INK, line, medallion, oval, path, relief, scene, shape, starPts, within, type Ctx, type Pt, type Tones } from './paint';
 
 type Stripes = [string, number][];
@@ -32,25 +32,49 @@ export const RIBBONS: Record<Medal, Stripes> = {
   mecm: [[SAND, 6], [G, 1], [WH, 1], [K, 1], [R, 1], [SAND, 2], [R, 1], [K, 1], [WH, 1], [G, 1], [SAND, 6]],
 };
 
-
-function stripes(g: Gfx, x: number, y: number, w: number, h: number, s: Stripes) {
-  const total = s.reduce((a, [, n]) => a + n, 0);
-  let cx = x;
-  for (const [c, n] of s) {
-    const sw = (n / total) * w;
-    g.rect(cx, y, sw + 0.05, h, c);
-    cx += sw;
+/**
+ * Stripe widths in whole pixels, `total` across: never less than one, and the same on both sides,
+ * as every ribbon mirrors about its middle stripe. The middle takes what is left.
+ */
+export function stripePixels(s: Stripes, total: number): number[] {
+  const units = s.reduce((a, [, n]) => a + n, 0);
+  const mid = (s.length - 1) / 2;
+  const want = s.map(([, n]) => (n / units) * total);
+  const side = want.slice(0, mid).map((v) => Math.max(1, Math.round(v)));
+  const left = () => total - 2 * side.reduce((a, v) => a + v, 0);
+  // too much rounded up: the widest stripes give way, so the middle keeps its share
+  while (left() < Math.max(1, want[mid] - 1.5)) {
+    const k = side.indexOf(Math.max(...side));
+    if (side[k] <= 1) break;
+    side[k]--;
   }
+  return [...side, Math.max(1, left()), ...[...side].reverse()];
+}
+
+/** The stripes of a ribbon over a box. */
+function stripes(c: Ctx, x: number, y: number, w: number, h: number, s: Stripes) {
+  const m = grid(c);
+  const units = s.reduce((a, [, n]) => a + n, 0);
+  const px = m && stripePixels(s, Math.round(w * m.sx));
+  let cx = x;
+  s.forEach(([col, n], i) => {
+    const sw = px ? px[i] / m.sx : (n / units) * w;
+    c.fillStyle = col;
+    c.fillRect(cx, y, px ? sw : sw + 0.05, h);
+    cx += sw;
+  });
 }
 
 /** A ribbon bar as worn on the chest: the stripes, a lit top edge and a shaded bottom one. */
 export function drawRibbon(g: Gfx, b: Box, m: Medal) {
   pixelArt(g, b, `ribbon:${m}`, (g) => {
-    stripes(g, b.x, b.y, b.w, b.h, RIBBONS[m]);
-    const t = Math.min(0.6, b.h * 0.14);
-    g.rect(b.x, b.y, b.w, t, 'rgba(255,255,255,0.3)');
-    g.rect(b.x, b.y + b.h - t, b.w, t, 'rgba(0,0,0,0.3)');
-    g.frame(b.x, b.y, b.w, b.h, 'rgba(0,0,0,0.55)', 0.4);
+    // a dark edge one pixel of the art wide, the ribbon inside it
+    const e = 0.5;
+    g.rect(b.x, b.y, b.w, b.h, '#1c1c1c');
+    const x = b.x + e, y = b.y + e, w = b.w - e * 2, h = b.h - e * 2;
+    stripes(g.ctx, x, y, w, h, RIBBONS[m]);
+    g.rect(x, y, w, e, 'rgba(255,255,255,0.3)');
+    g.rect(x, y + h - e, w, e, 'rgba(0,0,0,0.3)');
   });
 }
 
@@ -73,14 +97,24 @@ function eagle(c: Ctx, x: number, y: number, k: number, t: Tones, pose: keyof ty
 
 /** A raised line on a struck face: its shadow, its lit edge, itself. */
 function ridge(c: Ctx, pts: Pt[], t: Tones, w: number) {
+  const k = pixelsPerUnit(c);
+  if (k > 0 && w * k < 2) {
+    line(c, pts.map(([x, y]) => [x, y + 1 / k] as Pt), t.lo, 1 / k);
+    line(c, pts, t.hi, 1 / k);
+    return;
+  }
   const d = w * 0.35;
   line(c, pts.map(([x, y]) => [x + d, y + d] as Pt), t.lo, w);
   line(c, pts.map(([x, y]) => [x - d * 0.6, y - d * 0.6] as Pt), t.hi, w);
   line(c, pts, t.mid, w);
 }
 
+/** Whether a medal of radius `r` is big enough for the small things on its face; in the game's lists it is not. */
+const fine = (c: Ctx, r: number) => shows(c, r * 0.035);
+
 /** Lettering round the top of a medal's face, struck in: the shaded tone of the metal. */
 function rim(c: Ctx, x: number, y: number, r: number, text: string, t: Tones) {
+  if (!fine(c, r)) return;
   arcText(c, text, x, y, r * 0.7, -Math.PI / 2, `bold ${(r * 0.15).toFixed(2)}px Arial, Helvetica, sans-serif`, t.lo);
 }
 
@@ -109,21 +143,34 @@ function facetPoly(c: Ctx, x: number, y: number, r: number, n: number, t: Tones,
 
 /** The suspension ribbon: stripes, the sheen of silk down one side, the fold through the ring. */
 function hangingRibbon(c: Ctx, m: Medal, rh: number) {
-  const s = RIBBONS[m];
-  const total = s.reduce((a, [, n]) => a + n, 0);
-  const x0 = 10, w = 80;
-  let x = x0;
-  for (const [col, n] of s) {
-    const sw = (n / total) * w;
-    box(c, x, 0, sw + 0.3, rh, col);
-    x += sw;
+  let x0 = 10, w = 80;
+  const px = grid(c);
+  if (px) {
+    // whole pixels, the same distance in from both sides
+    const inset = Math.round(x0 * px.sx) / px.sx;
+    w = 100 - inset * 2;
+    x0 = inset;
+    rh = Math.round(rh * px.sy) / px.sy;
+    // the dark outline first, round the ribbon rather than over its edge stripes
+    c.fillStyle = INK;
+    c.fillRect(x0 - 1 / px.sx, 0, w + 2 / px.sx, rh + 1 / px.sy);
   }
-  box(c, x0, 0, w * 0.18, rh, 'rgba(255,255,255,0.14)');
-  box(c, x0 + w * 0.82, 0, w * 0.18, rh, 'rgba(0,0,0,0.16)');
+  stripes(c, x0, 0, w, rh, RIBBONS[m]);
+  // the sheen ends where a stripe does, if one ends near: not halfway across it
+  let sheen = w * 0.18;
+  if (px) {
+    let edge = 0;
+    for (const n of stripePixels(RIBBONS[m], Math.round(w * px.sx))) {
+      edge += n / px.sx;
+      if (Math.abs(edge - w * 0.18) < w * 0.07) sheen = edge;
+    }
+  }
+  box(c, x0, 0, sheen, rh, 'rgba(255,255,255,0.14)');
+  box(c, x0 + w - sheen, 0, sheen, rh, 'rgba(0,0,0,0.16)');
   // the fold at the bottom where it loops through the ring
   box(c, x0, rh - 7, w, 7, 'rgba(0,0,0,0.3)');
   line(c, [[x0, rh - 7], [x0 + w, rh - 7]], 'rgba(255,255,255,0.35)', 0.8);
-  box(c, x0, 0, w, rh, undefined, 0, INK, 1);
+  if (!px) box(c, x0, 0, w, rh, undefined, 0, INK, 1);
 }
 
 /** The Medal of Honor's neck ribbon: light blue, thirteen white stars in three chevrons, narrowing to the eagle bar. */
@@ -195,6 +242,12 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
   nds: (c, x, y, r) => {
     medallion(c, x, y, r, BRONZE);
     rim(c, x, y, r, 'NATIONAL DEFENSE', BRONZE);
+    if (!fine(c, r)) {
+      // the eagle over its sword
+      ridge(c, [[x - r * 0.5, y + r * 0.46], [x + r * 0.5, y + r * 0.46]], BRONZE, r * 0.045);
+      eagle(c, x, y - r * 0.02, r / 27, BRONZE);
+      return;
+    }
     // the palm branch curving below, its fronds; the sword across it, hilt to the left
     ridge(c, [[x - r * 0.42, y + r * 0.56], [x - r * 0.1, y + r * 0.5], [x + r * 0.36, y + r * 0.56]], BRONZE, r * 0.035);
     for (let i = 0; i < 6; i++) {
@@ -213,7 +266,7 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
   // Army Commendation: a hexagon, point up, the eagle grasping three crossed arrows
   acm: (c, x, y, r) => {
     facetPoly(c, x, y, r, 6, BRONZE, -Math.PI / 2);
-    for (const a of [-0.35, 0, 0.35]) {
+    if (fine(c, r)) for (const a of [-0.35, 0, 0.35]) {
       const dx = Math.cos(a) * r * 0.5, dy = Math.sin(a) * r * 0.5;
       ridge(c, [[x - dx, y + r * 0.32 - dy], [x + dx, y + r * 0.32 + dy]], BRONZE, r * 0.035);
       shape(c, [[x + dx * 1.12, y + r * 0.32 + dy * 1.12], [x + dx - r * 0.04, y + r * 0.32 + dy - r * 0.06], [x + dx - r * 0.04, y + r * 0.32 + dy + r * 0.06]], BRONZE.mid, BRONZE.lo, 0.4);
@@ -276,7 +329,7 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
       oval(c, lx, ly, r * 0.13, r * 0.06, LAUREL.mid, LAUREL.lo, 0.4, a);
     }
     medallion(c, x, y, r * 0.4, GOLDEN, INK, 0.8);
-    arcText(c, 'UNITED STATES OF AMERICA', x, y, r * 0.3, -Math.PI / 2, `bold ${(r * 0.07).toFixed(2)}px Arial, sans-serif`, GOLDEN.lo);
+    if (shows(c, r * 0.0175)) arcText(c, 'UNITED STATES OF AMERICA', x, y, r * 0.3, -Math.PI / 2, `bold ${(r * 0.07).toFixed(2)}px Arial, sans-serif`, GOLDEN.lo);
     // Minerva in her crested helmet, in profile to the left
     at(c, x, y + r * 0.02, 0, r / 100, () => {
       relief(c, 'M -10 22 L -9 12 L -15 8 L -13.6 4 L -17 1 L -12.6 -3.6 C -15 -12 -9 -20 2 -20 C 12 -20 17 -12 16 -2 C 15 6 12 12 13 22 Z', GOLDEN, 1.4);
@@ -345,6 +398,16 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
   }),
   // Middle East, ours, after the Southwest Asia Service medal: armor in the desert, aircraft over it
   mecm: campaign('MIDDLE EAST CAMPAIGN', (c, x, y, r) => {
+    if (!fine(c, r)) {
+      // small: the tank alone, large, on a shaded dune
+      const p = (pts: Pt[]) => pts.map(([u, v]) => [x + u * r, y + v * r] as Pt);
+      shape(c, p([[-1, 0.42], [-0.3, 0.32], [0.4, 0.4], [1, 0.3], [1, 1], [-1, 1]]), BRONZE.lo);
+      shape(c, p([[-0.6, 0.16], [-0.5, 0.04], [0.44, 0.04], [0.56, 0.16], [0.44, 0.36], [-0.5, 0.36]]), BRONZE.hi);
+      box(c, x - r * 0.46, y + r * 0.2, r * 0.88, r * 0.1, BRONZE.lo);
+      shape(c, p([[-0.32, 0.04], [-0.24, -0.2], [0.14, -0.2], [0.26, 0.04]]), BRONZE.hi);
+      ridge(c, [[x + r * 0.2, y - r * 0.1], [x + r * 0.76, y - r * 0.1]], BRONZE, r * 0.05);
+      return;
+    }
     relief(c, [[x - r, y + r * 0.44], [x - r * 0.4, y + r * 0.3], [x + r * 0.2, y + r * 0.42], [x + r, y + r * 0.3], [x + r, y + r], [x - r, y + r]], BRONZE, r * 0.03);
     // the tank on the dune: hull, turret, gun
     relief(c, [[x - r * 0.42, y + r * 0.32], [x - r * 0.36, y + r * 0.2], [x + r * 0.06, y + r * 0.2], [x + r * 0.12, y + r * 0.32]], BRONZE, r * 0.02);
@@ -359,6 +422,17 @@ const PENDANT: Record<Medal, (c: Ctx, x: number, y: number, r: number) => void> 
   }),
   // Southeast Asia, ours, after the Vietnam Service medal: a dragon behind a grove of bamboo
   seacm: campaign('SOUTHEAST ASIA CAMPAIGN', (c, x, y, r) => {
+    if (!fine(c, r)) {
+      // small: the dragon's coils and head, bright, before dark stalks of bamboo
+      for (const [dx, top] of [[-0.42, -0.5], [0, -0.66], [0.42, -0.5]]) box(c, x + r * (dx - 0.04), y + r * top, r * 0.09, r * 1.6, BRONZE.lo);
+      const coil: Pt[] = [];
+      for (let i = 0; i <= 20; i++) coil.push([x - r * 0.68 + r * 1.2 * (i / 20), y + r * 0.1 + Math.sin((i / 20) * Math.PI * 3) * r * 0.2]);
+      line(c, coil.map(([u, v]) => [u, v + r * 0.06] as Pt), BRONZE.lo, r * 0.18);
+      line(c, coil, BRONZE.hi, r * 0.15);
+      // its head up on the right, jaws open
+      shape(c, [[x + r * 0.4, y - r * 0.02], [x + r * 0.46, y - r * 0.24], [x + r * 0.78, y - r * 0.14], [x + r * 0.6, y - r * 0.02], [x + r * 0.74, y + r * 0.08], [x + r * 0.5, y + r * 0.14]], BRONZE.hi);
+      return;
+    }
     // the dragon's body winding across, spines along its back, its head on the right
     const upper: Pt[] = [], lower: Pt[] = [];
     for (let i = 0; i <= 16; i++) {
@@ -446,9 +520,18 @@ function paintInsignia(g: Gfx, b: Box, rank: number) {
         break;
       }
       default: // colonel: the silver eagle
-        at(c, 52, cy + 3, 0, h / 26, () => shape(c, EAGLES.spread, 'rgba(0,0,0,0.3)'));
-        eagle(c, 50, cy, h / 26, SILVERY);
-        at(c, 50, cy, 0, h / 26, () => shape(c, EAGLES.spread, undefined, INK, 0.5));
+      {
+        // its wings just inside the box
+        const k = Math.min(h / 26, 2.3);
+        at(c, 52, cy + 3, 0, k, () => shape(c, EAGLES.spread, 'rgba(0,0,0,0.3)'));
+        at(c, 50, cy, 0, k, () => {
+          shape(c, EAGLES.spread, SILVERY.hi);
+          // the undersides of the wings and the tail in shade
+          within(c, EAGLES.spread, () => shape(c, [[-20, -9], [-8, -1.6], [0, 1], [8, -1.6], [20, -9], [20, 12], [-20, 12]], SILVERY.mid));
+          within(c, EAGLES.spread, () => shape(c, [[-20, -5.5], [-9, 0.6], [0, 4.4], [9, 0.6], [20, -5.5], [20, 12], [-20, 12]], SILVERY.lo));
+          shape(c, EAGLES.spread, undefined, INK, 0.5);
+        });
+      }
     }
   }, false);
 }

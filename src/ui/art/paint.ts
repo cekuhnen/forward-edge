@@ -6,6 +6,7 @@
 
 import { PIXEL_ASPECT, type Gfx } from '../gfx';
 import type { Box } from '../widgets';
+import { grid, pixelsPerUnit } from './pixel';
 
 export type Ctx = CanvasRenderingContext2D;
 export type Pt = [number, number];
@@ -46,6 +47,15 @@ export function path(s: Shape): Path2D {
   return p;
 }
 
+/**
+ * A line's width once baked to pixels (pixel.ts): one meant to be seen, from half a pixel up, is
+ * drawn a whole pixel wide, as a thinner one only comes out as a grey smudge.
+ */
+function weight(c: Ctx, width: number): number {
+  const px = width * pixelsPerUnit(c);
+  return px >= 0.45 && px < 1 ? width / px : width;
+}
+
 /** Fill and/or outline a polygon, an SVG path string or a Path2D. */
 export function shape(c: Ctx, s: Shape, fill?: string, edge?: string, width = 1) {
   const p = path(s);
@@ -55,7 +65,7 @@ export function shape(c: Ctx, s: Shape, fill?: string, edge?: string, width = 1)
   }
   if (edge) {
     c.strokeStyle = edge;
-    c.lineWidth = width;
+    c.lineWidth = weight(c, width);
     c.lineJoin = 'round';
     c.stroke(p);
   }
@@ -71,18 +81,62 @@ export function oval(c: Ctx, x: number, y: number, rx: number, ry: number, fill?
   shape(c, ellipse(x, y, rx, ry, rot), fill, edge, width);
 }
 
-/** An open line through the points, round ends. */
+/** An open line through the points, round ends. A level or upright one is baked onto whole pixels. */
 export function line(c: Ctx, pts: Pt[], color: string, width = 1) {
+  const m = pts.length === 2 ? grid(c) : null;
+  if (m) {
+    const [[x0, y0], [x1, y1]] = pts;
+    const across = y0 === y1, k = across ? m.sy : m.sx;
+    const px = Math.abs(width * k);
+    if ((across || x0 === x1) && px >= 0.45) {
+      const n = Math.max(1, Math.round(px)), o = across ? m.oy : m.ox;
+      const a = (Math.round((across ? y0 : x0) * k + o - n / 2) - o) / k, t = n / k;
+      c.fillStyle = color;
+      if (across) c.fillRect(Math.min(x0, x1), a, Math.abs(x1 - x0), t);
+      else c.fillRect(a, Math.min(y0, y1), t, Math.abs(y1 - y0));
+      return;
+    }
+  }
   c.beginPath();
   pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
   c.strokeStyle = color;
-  c.lineWidth = width;
+  c.lineWidth = weight(c, width);
   c.lineCap = 'round';
   c.lineJoin = 'round';
   c.stroke();
 }
 
+/** A box, its corners rounded by `r`. Baked, its sides and its outline fall on whole pixels. */
 export function box(c: Ctx, x: number, y: number, w: number, h: number, fill: string | undefined, r = 0, edge?: string, width = 1) {
+  const m = grid(c);
+  if (m && Math.abs(w * m.sx) >= 0.5 && Math.abs(h * m.sy) >= 0.5) {
+    const side = (v: number, n: number, k: number, o: number): [number, number] => {
+      const a = Math.round(v * k + o), len = Math.round((v + n) * k + o) - a;
+      return [(a - o) / k, (len || Math.sign(n * k)) / k];
+    };
+    [x, w] = side(x, w, m.sx, m.ox);
+    [y, h] = side(y, h, m.sy, m.oy);
+    const px = Math.abs(width * m.sx);
+    if (edge && px >= 0.45) {
+      // the outline as a box of its own under the fill, or a frame when there is none
+      const n = Math.max(1, Math.round(px)), ex = n / Math.abs(m.sx), ey = n / Math.abs(m.sy);
+      const p = new Path2D();
+      if (r) p.roundRect(x, y, w, h, r);
+      else p.rect(x, y, w, h);
+      const inner = new Path2D();
+      if (r > ex) inner.roundRect(x + ex, y + ey, w - ex * 2, h - ey * 2, r - ex);
+      else inner.rect(x + ex, y + ey, w - ex * 2, h - ey * 2);
+      if (fill) {
+        shape(c, p, edge);
+        shape(c, inner, fill);
+      } else {
+        p.addPath(inner);
+        c.fillStyle = edge;
+        c.fill(p, 'evenodd');
+      }
+      return;
+    }
+  }
   const p = new Path2D();
   if (r) p.roundRect(x, y, w, h, r);
   else p.rect(x, y, w, h);
@@ -117,8 +171,10 @@ export function drop(c: Ctx, s: Shape, dx: number, dy: number, color = 'rgba(0,0
 
 /** Horizontal bands of flat colour from the top: [fraction of h where the band starts, colour]. */
 export function bands(c: Ctx, w: number, h: number, stops: [number, string][]) {
+  const m = grid(c);
+  const snap = (y: number) => (m ? (Math.round(y * m.sy + m.oy) - m.oy) / m.sy : y);
   stops.forEach(([t, col], i) => {
-    const y0 = t * h, y1 = (stops[i + 1]?.[0] ?? 1) * h;
+    const y0 = snap(t * h), y1 = snap((stops[i + 1]?.[0] ?? 1) * h);
     // overlap a hair so no seam shows between bands
     c.fillStyle = col;
     c.fillRect(0, y0, w, y1 - y0 + 0.3);
@@ -171,6 +227,13 @@ export function medallion(c: Ctx, x: number, y: number, r: number, t: Tones, edg
 
 /** Something raised on a struck face: its shadow down-right, its lit edge up-left, then itself. */
 export function relief(c: Ctx, s: Shape, t: Tones, d = 1) {
+  const k = pixelsPerUnit(c);
+  if (k > 0 && d * k < 1) {
+    // no room for a lit edge: a bright figure with a shadow one pixel off it
+    drop(c, s, 1 / k, 1 / k, t.lo);
+    shape(c, s, t.hi);
+    return;
+  }
   drop(c, s, d, d, t.lo);
   drop(c, s, -d * 0.6, -d * 0.6, t.hi);
   shape(c, s, t.mid);
@@ -178,6 +241,22 @@ export function relief(c: Ctx, s: Shape, t: Tones, d = 1) {
 
 /** Letters set round a circle centred at (cx, cy), upright to it, centred on the angle `mid`. */
 export function arcText(c: Ctx, text: string, cx: number, cy: number, r: number, mid: number, font: string, color: string, below = false) {
+  // too small to read as pixels: a broken line where the words are, as lettering is hinted at
+  const size = Number(/([\d.]+)px/.exec(font)?.[1] ?? 10);
+  const k = pixelsPerUnit(c);
+  if (k > 0 && size * k < 4.5) {
+    c.save();
+    c.font = font;
+    const half = c.measureText(text).width / 2 / r;
+    c.beginPath();
+    c.arc(cx, cy, r, mid - half, mid + half);
+    c.setLineDash([2 / k, 1 / k]);
+    c.strokeStyle = color;
+    c.lineWidth = 1.4 / k;
+    c.stroke();
+    c.restore();
+    return;
+  }
   c.save();
   c.font = font;
   c.fillStyle = color;

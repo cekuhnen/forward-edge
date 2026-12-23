@@ -6,7 +6,7 @@
 
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
-import { pixelArt } from './pixel';
+import { pixelArt, shows } from './pixel';
 import { arcText, at, box, ellipse, INK, line, oval, path, scene, shape, starPts, within, type Ctx, type Pt } from './paint';
 
 export type Duty = 'training' | 'seasia' | 'camerica' | 'mideast' | 'europe';
@@ -260,7 +260,10 @@ function airborne101(c: Ctx) {
     c.font = 'bold 15.6px Arial, Helvetica, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'alphabetic';
-    for (const [ch, x, y] of E101_LETTERS) at(c, x, y, 0, 1, () => {
+    if (!shows(c, 2.2)) {
+      // too small for letters: a block of gold for each
+      for (const [, x, y] of E101_LETTERS) box(c, x - 2, y - 9, 4, 8, '#f0b820');
+    } else for (const [ch, x, y] of E101_LETTERS) at(c, x, y, 0, 1, () => {
       c.scale(0.62, 1);
       c.fillText(ch, 0, 0);
     });

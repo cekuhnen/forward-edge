@@ -7,7 +7,7 @@ import type { Style } from '../../sim/scoring';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
 import { drawDutyPatch } from './badges';
-import { pixelArt } from './pixel';
+import { pixelArt, shows } from './pixel';
 import { paintPortrait } from './portraits';
 import { at, bands, box, drop, ellipse, INK, line, oval, path, scene, shape, within, type Ctx, type Pt, type Tones } from './paint';
 
@@ -31,7 +31,8 @@ export function drawIcon(g: Gfx, b: Box, icon: Icon, dim = false) {
 
 /** A crisp edge round the tile, and the wash over it when the choice cannot be taken. */
 function finish(g: Gfx, b: Box, dim: boolean) {
-  g.frame(b.x, b.y, b.w, b.h, INK, 0.4);
+  // half a logical pixel: exactly one pixel of the art
+  g.frame(b.x, b.y, b.w, b.h, INK, 0.5);
   if (dim) {
     g.ctx.globalAlpha = 0.62;
     g.rect(b.x, b.y, b.w, b.h, '#ffffff');
@@ -288,8 +289,10 @@ function transfer(g: Gfx, b: Box) {
   scene(g, b, (c, h) => {
     box(c, 0, 0, 100, h, '#5c6440');
     // the weave of the cloth
-    for (let y = 1; y < h; y += 2.5) line(c, [[0, y], [100, y]], 'rgba(0,0,0,0.12)', 0.5);
-    for (let x = 1; x < 100; x += 2.5) line(c, [[x, 0], [x, h]], 'rgba(255,255,255,0.06)', 0.5);
+    if (shows(c, 0.5)) {
+      for (let y = 1; y < h; y += 2.5) line(c, [[0, y], [100, y]], 'rgba(0,0,0,0.12)', 0.5);
+      for (let x = 1; x < 100; x += 2.5) line(c, [[x, 0], [x, h]], 'rgba(255,255,255,0.06)', 0.5);
+    }
     // a seam down the sleeve
     line(c, [[0, h * 0.94], [100, h * 0.9]], '#3e4428', 1.2);
     line(c, [[0, h * 0.92], [100, h * 0.88]], 'rgba(255,255,255,0.12)', 0.4);
@@ -380,7 +383,7 @@ function inspect(c: Ctx, h: number) {
     const seams: [Pt, Pt][] = [[[0, h * 0.3], [100, h * 0.26]], [[0, h * 0.68], [100, h * 0.64]], [[40, 0], [42, h]], [[82, 0], [83, h]]];
     for (const [p, q] of seams) {
       line(c, [p, q], light ? '#5a6038' : '#0c0e08', 1);
-      for (let t = 0.03; t < 1; t += 0.06) oval(c, p[0] + (q[0] - p[0]) * t + 2, p[1] + (q[1] - p[1]) * t + 2, 0.7, 0.7, light ? '#d8dcb0' : '#3e4630');
+      if (shows(c, 1.4)) for (let t = 0.03; t < 1; t += 0.06) oval(c, p[0] + (q[0] - p[0]) * t + 2, p[1] + (q[1] - p[1]) * t + 2, 0.7, 0.7, light ? '#d8dcb0' : '#3e4630');
     }
   };
   panels(false);

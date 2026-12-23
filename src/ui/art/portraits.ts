@@ -7,7 +7,7 @@ import type { Style } from '../../sim/scoring';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
 import { artImage, PORTRAIT_IMAGES } from './images';
-import { pixelArt } from './pixel';
+import { pixelArt, shows } from './pixel';
 import { box, ellipse, INK, line, oval, path, scene, shape, within, type Ctx, type Tones } from './paint';
 
 const SKIN: Tones = { hi: '#f8c8a0', mid: '#e8a878', lo: '#c07a4c' };
@@ -107,7 +107,15 @@ function head(c: Ctx, style: Style) {
   if (style === 'hazardous') return; // the visor covers the eyes
   if (style === 'regular') return aviators(c);
   // eyes, level and steady
+  const small = !shows(c, 0.8);
   for (const sx of [-1, 1]) {
+    if (small) {
+      // a few whole pixels each: the white, the iris in it, a clear row, the brow above
+      box(c, sx * 8 - 3.8, -76.4, 7.6, 3.4, '#f6f0e6');
+      box(c, sx * 8 - 1.4, -76.4, 2.8, 3.4, '#3a2a18');
+      line(c, [[sx * 3.8, -80.4], [sx * 12.6, -80.4]], '#5e3c20', 1.6);
+      continue;
+    }
     oval(c, sx * 8, -75, 3.8, 2.2, '#f6f0e6');
     oval(c, sx * 8 + 0.4, -75, 1.9, 1.9, '#3a2a18');
     oval(c, sx * 8 + 0.9, -75.6, 0.6, 0.6, '#ffffff');
